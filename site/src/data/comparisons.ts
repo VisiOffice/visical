@@ -11,6 +11,7 @@ export interface ComparisonSpec {
   category: string;
   selfHostable: boolean;
   headline: string;
+  seoTitle: string;
   summary: string;
   seoDescription: string;
   pullSize?: {
@@ -41,10 +42,11 @@ export const comparisons: ComparisonSpec[] = [
     category: 'Open-source scheduling',
     selfHostable: true,
     headline: 'VisiCal vs Cal.com',
+    seoTitle: 'VisiCal vs Cal.com — 200× Smaller, No CLA, AGPL-3.0',
     summary:
       'A 19 MB static binary that runs on ~5 MB RAM under AGPL-3.0 with no CLA—versus a 1.7 GB Next.js monorepo with a contributor relicensing agreement and enterprise feature gates.',
     seoDescription:
-      'Compare VisiCal and Cal.com for self-hosting size, RAM usage, licensing (no CLA vs CLA), Microsoft Outlook sync, Slots email picking, and API/CLI/MCP parity.',
+      'Compare VisiCal vs Cal.com: ~8 MB vs 1.7 GB Docker pull, ~5 MB vs 4 GB RAM, AGPL-3.0 with no CLA, Outlook secondary calendars, Slots, and API/CLI/MCP parity.',
     pullSize: {
       competitorLabel: '~1.7 GB',
       competitorMb: 1700,
@@ -105,10 +107,11 @@ export const comparisons: ComparisonSpec[] = [
     category: 'Proprietary SaaS scheduling',
     selfHostable: false,
     headline: 'VisiCal vs Calendly',
+    seoTitle: 'VisiCal vs Calendly — Open Source & $3.50/user/mo Suite',
     summary:
       'Open-source scheduling you can self-host for free—or run hosted for $3.50/user/month with spreadsheets, docs, decks, drive & e-sign—instead of $10–$16/seat/month closed SaaS.',
     seoDescription:
-      'Compare VisiCal and Calendly on pricing, self-hosting, custom domains, drag-to-paste email Slots, two-way calendar move sync, and AI agent MCP control.',
+      'Compare VisiCal vs Calendly: free AGPL-3.0 self-hosting or $3.50/user/mo hosted with Visi Office, custom domains included, email Slots, and MCP agent control.',
     pricingHighlight: {
       visical: '$0 self-hosted · $3.50/user/mo hosted (includes spreadsheets, docs, decks, drive & e-sign)',
       competitor: '$10–$16/seat/mo (Standard & Teams) · Closed source, no self-hosting',
@@ -157,10 +160,11 @@ export const comparisons: ComparisonSpec[] = [
     category: 'Open-source PHP scheduling',
     selfHostable: true,
     headline: 'VisiCal vs Easy!Appointments',
+    seoTitle: 'VisiCal vs Easy!Appointments — 1 Binary, Outlook Sync',
     summary:
       'A single 19 MB static binary with built-in SQLite, Microsoft 365 + Google sync, React embedding, and MCP—versus a classic PHP + Apache + MySQL stack.',
     seoDescription:
-      'Compare VisiCal and Easy!Appointments on Docker size, RAM, database setup, Microsoft 365 calendar sync, modern embedding, and API/CLI/MCP support.',
+      'Compare VisiCal vs Easy!Appointments: ~8 MB single binary with SQLite vs ~320 MB PHP + MySQL, native Microsoft 365 Graph sync, React SDK, and CLI/MCP.',
     pullSize: {
       competitorLabel: '~320 MB',
       competitorMb: 320,
@@ -217,10 +221,11 @@ export const comparisons: ComparisonSpec[] = [
     category: 'Open-source meeting polls',
     selfHostable: true,
     headline: 'VisiCal vs Rallly',
+    seoTitle: 'VisiCal vs Rallly — Live Calendar Sync vs Meeting Polls',
     summary:
       'Full 1-on-1 & resource scheduling with live calendar sync in an 8 MB container—versus a 440 MB Next.js + Postgres meeting-poll tool.',
     seoDescription:
-      'Compare VisiCal and Rallly on scheduling capabilities, calendar conflict sync, Docker size (~8 MB vs ~440 MB), RAM requirements (~5 MB vs 2 GB), and self-hosting.',
+      'Compare VisiCal vs Rallly: live 1-on-1 booking links and Google/Outlook conflict sync in an ~8 MB SQLite container vs a ~440 MB Next.js + Postgres poll app.',
     pullSize: {
       competitorLabel: '~440 MB',
       competitorMb: 440,

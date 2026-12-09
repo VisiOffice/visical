@@ -133,6 +133,7 @@ export function App() {
           eventSlug={route.eventSlug}
           initialSlotUTC={initialSlotUTC}
           hideBranding={route.embed}
+          updateDocumentTitle={!route.embed}
         />
       </div>
     );
@@ -273,6 +274,21 @@ function HostApp() {
       window.removeEventListener("keydown", onEsc);
     };
   }, [accountMenuOpen]);
+
+  // Keep browser tab title synced to active workspace view.
+  useEffect(() => {
+    const titles: Record<TabKey, string> = {
+      "event-types": "Event Types",
+      slots: "Slots",
+      bookings: "Bookings",
+      calendars: "Calendars",
+      schedules: "Schedules",
+      resources: "Resources",
+      agents: "Developers",
+      settings: "Settings",
+    };
+    document.title = authStatus?.signed_in ? `${titles[tab]} — VisiCal` : "Sign in — VisiCal";
+  }, [tab, authStatus?.signed_in]);
 
   // Linear-style numeric keyboard shortcuts (1–8) when not focused in a form field.
   useEffect(() => {

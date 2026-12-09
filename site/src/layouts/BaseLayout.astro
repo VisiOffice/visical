@@ -6,12 +6,24 @@ import Footer from '../components/Footer.astro';
 interface Props {
   title?: string;
   description?: string;
+  ogType?: 'website' | 'article';
+  noindex?: boolean;
+  jsonLd?: Record<string, unknown> | Array<Record<string, unknown>>;
 }
 
 const {
-  title = 'VisiCal — Open-source scheduling that stays open',
-  description = 'Booking links on your domain, drag-to-paste open times, rock-solid Google & Outlook sync, and full API / CLI / MCP agent parity. Free to self-host under AGPL-3.0, or hosted in the Visi Office bundle.',
+  title = 'VisiCal — Open-Source Scheduling Built for Real Sync',
+  description = 'Open-source Calendly alternative under AGPL-3.0 with no CLA. Clean visical.app/you/30min links, drag-to-paste email Slots, Google & Outlook sync, and API/CLI/MCP parity.',
+  ogType = 'website',
+  noindex = false,
+  jsonLd,
 } = Astro.props;
+
+const siteOrigin = Astro.site ?? new URL('https://visical.app');
+const cleanPath = Astro.url.pathname === '/' ? '/' : Astro.url.pathname.replace(/\/+$/, '');
+const canonicalURL = new URL(cleanPath, siteOrigin).toString();
+const ogImageURL = new URL('/og-image.png', siteOrigin).toString();
+const ldBlocks = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
 ---
 <!doctype html>
 <html lang="en" class="dark">
@@ -20,7 +32,33 @@ const {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{title}</title>
     <meta name="description" content={description} />
+    <meta name="robots" content={noindex ? 'noindex, nofollow' : 'index, follow'} />
+    <meta name="theme-color" content="#050814" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
+    <link rel="canonical" href={canonicalURL} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content={ogType} />
+    <meta property="og:site_name" content="VisiCal" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonicalURL} />
+    <meta property="og:image" content={ogImageURL} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="VisiCal — Open-source scheduling built for real sync" />
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImageURL} />
+
+    {ldBlocks.map((block) => (
+      <script type="application/ld+json" set:html={JSON.stringify(block)} />
+    ))}
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

@@ -66,9 +66,52 @@ const faqs = [
     a: 'Hosted VisiCal is included in the Visi Office bundle—spreadsheets (VisiGrid), docs (VisiWrite), decks (VisiDeck), Drive, e-sign (VisiSign), and VisiCal—for $3.50/user/month billed annually ($42/year) or $5/user/month. No separate team tier upsell, one-click cancellation, and an email reminder before renewal.',
   },
 ];
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: 'VisiCal',
+    applicationCategory: 'BusinessApplication',
+    operatingSystem: 'Linux, macOS, Windows, Web',
+    url: 'https://visical.app',
+    license: 'https://www.gnu.org/licenses/agpl-3.0.en.html',
+    description:
+      'Open-source scheduling engine with clean root booking links, drag-to-paste email Slots, Google & Microsoft 365 sync, React embedding, and full API/CLI/MCP parity.',
+    offers: [
+      {
+        '@type': 'Offer',
+        name: 'Self-Hosted (AGPL-3.0)',
+        price: '0',
+        priceCurrency: 'USD',
+      },
+      {
+        '@type': 'Offer',
+        name: 'Hosted (Visi Office Suite)',
+        price: '3.50',
+        priceCurrency: 'USD',
+      },
+    ],
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: faqs.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: item.a,
+      },
+    })),
+  },
+];
 ---
 
-<BaseLayout>
+<BaseLayout
+  title="VisiCal — Open-Source Scheduling Built for Real Sync"
+  description="Open-source Calendly alternative under AGPL-3.0 with no CLA. Clean visical.app/you/30min links, drag-to-paste email Slots, Google & Outlook sync, and API/CLI/MCP parity."
+  jsonLd={jsonLd}
+>
   <!-- HERO -->
   <section class="section pt-28 md:pt-36 pb-16 relative overflow-hidden" aria-labelledby="hero-heading">
     <HeroBackdrop />

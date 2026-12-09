@@ -58,6 +58,8 @@ export interface BookingProps {
   hideBranding?: boolean;
   /** Optional live branding override (used by host Settings live preview) */
   brandingOverride?: BookingBranding;
+  /** Update document.title when rendered as a standalone booking page */
+  updateDocumentTitle?: boolean;
 }
 
 function contrastInk(hex: string): string {
@@ -116,6 +118,7 @@ export function Booking({
   onBooked,
   hideBranding = false,
   brandingOverride,
+  updateDocumentTitle = false,
 }: BookingProps) {
   const base = apiBaseUrl.replace(/\/$/, "");
   const [ownerName, setOwnerName] = useState("");
@@ -160,6 +163,12 @@ export function Booking({
         setOwnerName(meta.owner_name || ownerSlug);
         setBranding(meta.branding || {});
         setEventType(meta.event_type);
+        if (updateDocumentTitle && meta.event_type?.name) {
+          const hide = hideBranding || Boolean(meta.branding?.hide_branding);
+          document.title = hide
+            ? `${meta.event_type.name} — ${meta.owner_name || ownerSlug}`
+            : `${meta.event_type.name} — ${meta.owner_name || ownerSlug} | VisiCal`;
+        }
         const list: SlotInterval[] = slotsData.slots || [];
         setSlots(list);
 
