@@ -18,6 +18,7 @@ const RESERVED_FIRST_SEGMENTS = new Set([
   "calendar",
   "changelog",
   "cli",
+  "compare",
   "contact",
   "dashboard",
   "docs",
@@ -54,6 +55,7 @@ const RESERVED_FIRST_SEGMENTS = new Set([
   "terms",
   "visical",
   "visioffice",
+  "vs",
   "webhooks",
   "well-known",
 ]);

@@ -1,0 +1,253 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { comparisons, type ComparisonSpec } from '../../data/comparisons';
+
+export function getStaticPaths() {
+  return comparisons.map((spec) => ({
+    params: { slug: spec.slug },
+    props: { spec },
+  }));
+}
+
+interface Props {
+  spec: ComparisonSpec;
+}
+
+const { spec } = Astro.props;
+const others = comparisons.filter((c) => c.slug !== spec.slug);
+
+const pullRatio = spec.pullSize ? Math.round(spec.pullSize.competitorMb / 8) : null;
+const visicalPullPct = spec.pullSize ? Math.max(1.4, Math.round((8 / spec.pullSize.competitorMb) * 1000) / 10) : 0;
+const visicalRamPct = spec.pullSize ? Math.max(3, Math.round((128 / spec.pullSize.ramMb) * 1000) / 10) : 0;
+---
+
+<BaseLayout
+  title={`${spec.headline} — Open-Source Scheduling Comparison`}
+  description={spec.seoDescription}
+>
+  <!-- HERO -->
+  <section class="section pt-28 md:pt-36 pb-12">
+    <div class="container-wide">
+      <div class="max-w-3xl">
+        <div class="flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
+          <a href="/" class="hover:text-teal-400">visical.app</a>
+          <span>/</span>
+          <a href="/compare" class="hover:text-teal-400">compare</a>
+          <span>/</span>
+          <span class="text-teal-500 dark:text-teal-400">{spec.slug}</span>
+        </div>
+
+        <h1 class="mt-4 text-4xl sm:text-5xl font-extrabold tracking-tight text-balance text-slate-900 dark:text-white leading-[1.08]">
+          {spec.headline}
+        </h1>
+        <p class="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
+          {spec.summary}
+        </p>
+
+        <div class="mt-7 flex flex-wrap gap-3">
+          <a href="/self-host" class="btn btn-primary">Self-host VisiCal free</a>
+          <a href="https://app.visical.app" class="btn btn-secondary">Try hosted ($3.50/mo suite)</a>
+        </div>
+      </div>
+
+      <!-- Visual head-to-head bars (for self-hostable competitors) or pricing highlight (for SaaS) -->
+      {spec.pullSize ? (
+        <div class="mt-12 grid md:grid-cols-2 gap-6">
+          <div class="surface-card">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold text-slate-900 dark:text-white">Self-host Docker pull size</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Compressed download (app + required database)</p>
+              </div>
+              {pullRatio && (
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-teal-500/15 text-teal-600 dark:text-teal-300 border border-teal-500/30">
+                  ~{pullRatio}× smaller
+                </span>
+              )}
+            </div>
+            <div class="mt-5 space-y-4">
+              <div>
+                <div class="flex justify-between text-xs mb-1.5">
+                  <span class="font-semibold text-teal-600 dark:text-teal-300">VisiCal</span>
+                  <span class="font-mono font-semibold text-teal-600 dark:text-teal-300">~8 MB <span class="text-slate-400 font-normal">· ~20 MB disk</span></span>
+                </div>
+                <div class="h-3 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                  <div class="h-full rounded-full bg-gradient-to-r from-teal-400 to-sky-400" style={`width: ${visicalPullPct}%; min-width: 10px;`} />
+                </div>
+              </div>
+              <div>
+                <div class="flex justify-between text-xs mb-1.5">
+                  <span class="font-medium text-slate-700 dark:text-slate-300">{spec.name}</span>
+                  <span class="font-mono text-slate-500 dark:text-slate-400">{spec.pullSize.competitorLabel} <span class="text-slate-400 dark:text-slate-500">· {spec.pullSize.diskLabel} disk</span></span>
+                </div>
+                <div class="h-3 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                  <div class="h-full w-full rounded-full bg-slate-400/75 dark:bg-slate-600" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="surface-card">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold text-slate-900 dark:text-white">Recommended server RAM</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Runs on a $15 Raspberry Pi Zero or 10-year-old laptop</p>
+              </div>
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-500/30">
+                ~5 MB idle
+              </span>
+            </div>
+            <div class="mt-5 space-y-4">
+              <div>
+                <div class="flex justify-between text-xs mb-1.5">
+                  <span class="font-semibold text-teal-600 dark:text-teal-300">VisiCal</span>
+                  <span class="font-mono font-semibold text-teal-600 dark:text-teal-300">128 MB <span class="text-slate-400 font-normal">· ~5 MB idle live</span></span>
+                </div>
+                <div class="h-3 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                  <div class="h-full rounded-full bg-gradient-to-r from-teal-400 to-sky-400" style={`width: ${visicalRamPct}%; min-width: 14px;`} />
+                </div>
+              </div>
+              <div>
+                <div class="flex justify-between text-xs mb-1.5">
+                  <span class="font-medium text-slate-700 dark:text-slate-300">{spec.name}</span>
+                  <span class="font-mono text-slate-500 dark:text-slate-400">{spec.pullSize.ramLabel} <span class="text-slate-400 dark:text-slate-500">· {spec.pullSize.ramNote}</span></span>
+                </div>
+                <div class="h-3 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                  <div class="h-full w-full rounded-full bg-slate-400/75 dark:bg-slate-600" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div class="mt-12 grid md:grid-cols-2 gap-6">
+          <div class="surface-card border-teal-500/40 bg-teal-500/[0.06]">
+            <div class="text-xs font-mono uppercase tracking-wider text-teal-500 dark:text-teal-400">VisiCal</div>
+            <p class="mt-2 text-base font-semibold text-slate-900 dark:text-white">{spec.pricingHighlight.visical}</p>
+          </div>
+          <div class="surface-card">
+            <div class="text-xs font-mono uppercase tracking-wider text-slate-400">{spec.name}</div>
+            <p class="mt-2 text-base font-semibold text-slate-700 dark:text-slate-300">{spec.pricingHighlight.competitor}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  </section>
+
+  <!-- FEATURE TABLE -->
+  <section class="section pt-8 border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide">
+      <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+        Side-by-side breakdown
+      </h2>
+
+      <div class="mt-6 surface-card p-0 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="border-b border-slate-200 dark:border-slate-800 text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/60">
+                <th class="py-3.5 px-4 font-medium">Area</th>
+                <th class="py-3.5 px-4 font-medium text-teal-600 dark:text-teal-300">VisiCal</th>
+                <th class="py-3.5 px-4 font-medium">{spec.name}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+              {spec.table.map((row) => (
+                <tr class="hover:bg-slate-50/50 dark:hover:bg-slate-900/40">
+                  <td class="py-3.5 px-4 font-medium text-slate-900 dark:text-white">{row.feature}</td>
+                  <td class:list={[
+                    'py-3.5 px-4',
+                    row.winner === 'visical'
+                      ? 'text-teal-700 dark:text-teal-300 font-medium bg-teal-500/[0.04]'
+                      : 'text-slate-600 dark:text-slate-300',
+                  ]}>
+                    {row.visical}
+                  </td>
+                  <td class:list={[
+                    'py-3.5 px-4',
+                    row.winner === 'competitor'
+                      ? 'text-slate-900 dark:text-white font-medium'
+                      : 'text-slate-600 dark:text-slate-400',
+                  ]}>
+                    {row.competitor}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- KEY DIFFERENCES -->
+  <section class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide">
+      <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+        What’s different in practice
+      </h2>
+
+      <div class="mt-8 grid md:grid-cols-2 gap-6">
+        {spec.keyDifferences.map((d) => (
+          <div class="surface-card">
+            <h3 class="text-lg font-semibold text-slate-900 dark:text-white">{d.title}</h3>
+            <p class="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{d.body}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- HONEST FIT SECTION -->
+  <section class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide grid md:grid-cols-2 gap-6">
+      <div class="surface-card border-teal-500/40">
+        <div class="text-xs font-mono uppercase tracking-wider text-teal-500 dark:text-teal-400">
+          Choose VisiCal when…
+        </div>
+        <ul class="mt-4 space-y-3 text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+          {spec.whenChooseVisiCal.map((item) => (
+            <li class="flex gap-2.5">
+              <span class="text-teal-400 font-mono">✓</span>
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div class="surface-card">
+        <div class="text-xs font-mono uppercase tracking-wider text-slate-400">
+          Choose {spec.name} when…
+        </div>
+        <ul class="mt-4 space-y-3 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+          {spec.whenChooseCompetitor.map((item) => (
+            <li class="flex gap-2.5">
+              <span class="text-slate-400 font-mono">→</span>
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+
+    <!-- Cross-links to other comparisons -->
+    <div class="container-wide mt-12">
+      <div class="surface-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div class="text-xs font-mono uppercase tracking-wider text-slate-400">More comparisons</div>
+          <div class="mt-2 flex flex-wrap gap-3">
+            {others.map((o) => (
+              <a
+                href={`/compare/${o.slug}`}
+                class="text-sm font-medium text-teal-600 dark:text-teal-400 hover:underline"
+              >
+                {o.headline} →
+              </a>
+            ))}
+          </div>
+        </div>
+        <a href="/self-host" class="btn btn-primary shrink-0">Self-hosting guide</a>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

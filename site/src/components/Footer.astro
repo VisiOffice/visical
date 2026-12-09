@@ -1,19 +1,33 @@
 <footer class="border-t border-slate-200 dark:border-slate-800/80 py-12 mt-12">
-  <div class="container-wide flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 text-sm text-slate-500 dark:text-slate-400">
+  <div class="container-wide grid md:grid-cols-3 gap-8 text-sm text-slate-500 dark:text-slate-400">
     <div>
       <div class="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
         <img src="/favicon.svg" alt="" class="w-5 h-5" />
         <span>VisiCal</span>
       </div>
-      <p class="mt-2 max-w-md text-xs leading-relaxed">
+      <p class="mt-2 max-w-sm text-xs leading-relaxed">
         Part of the <a href="https://visioffice.app" class="underline hover:text-teal-400">Visi Office</a> suite alongside VisiGrid, VisiWrite, VisiDeck, and VisiSign. Licensed AGPL-3.0 with no contributor relicensing agreement.
       </p>
     </div>
-    <div class="flex flex-wrap gap-5 text-xs font-mono">
-      <a href="https://app.visical.app" class="hover:text-teal-400">app.visical.app</a>
-      <a href="/openapi.yaml" class="hover:text-teal-400">openapi.yaml</a>
-      <a href="https://visigrid.app" class="hover:text-teal-400">VisiGrid</a>
-      <a href="https://visioffice.app" class="hover:text-teal-400">VisiOffice</a>
+
+    <div>
+      <div class="text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-3">Compare</div>
+      <ul class="space-y-2 text-xs font-mono">
+        <li><a href="/compare/cal-com" class="hover:text-teal-400">VisiCal vs Cal.com</a></li>
+        <li><a href="/compare/calendly" class="hover:text-teal-400">VisiCal vs Calendly</a></li>
+        <li><a href="/compare/easy-appointments" class="hover:text-teal-400">VisiCal vs Easy!Appointments</a></li>
+        <li><a href="/compare/rallly" class="hover:text-teal-400">VisiCal vs Rallly</a></li>
+      </ul>
+    </div>
+
+    <div>
+      <div class="text-[11px] font-mono uppercase tracking-wider text-slate-400 mb-3">Product &amp; Docs</div>
+      <ul class="space-y-2 text-xs font-mono">
+        <li><a href="/self-host" class="hover:text-teal-400">Self-hosting &amp; benchmarks</a></li>
+        <li><a href="https://app.visical.app" class="hover:text-teal-400">app.visical.app</a></li>
+        <li><a href="/openapi.yaml" class="hover:text-teal-400">openapi.yaml</a></li>
+        <li><a href="https://github.com/VisiOffice/visical" class="hover:text-teal-400">GitHub (AGPL-3.0)</a></li>
+      </ul>
     </div>
   </div>
 </footer>

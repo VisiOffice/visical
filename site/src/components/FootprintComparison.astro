@@ -1,6 +1,7 @@
 ---
 interface Competitor {
   name: string;
+  slug?: string;
   tagline: string;
   highlight?: boolean;
   pullLabel: string;
@@ -29,6 +30,7 @@ const rows: Competitor[] = [
   },
   {
     name: 'Easy!Appointments',
+    slug: 'easy-appointments',
     tagline: 'PHP + Apache + MySQL / MariaDB',
     pullLabel: '~320 MB',
     pullMb: 320,
@@ -41,6 +43,7 @@ const rows: Competitor[] = [
   },
   {
     name: 'Rallly',
+    slug: 'rallly',
     tagline: 'Next.js + PostgreSQL (meeting polls)',
     pullLabel: '~440 MB',
     pullMb: 440,
@@ -53,6 +56,7 @@ const rows: Competitor[] = [
   },
   {
     name: 'Cal.com',
+    slug: 'cal-com',
     tagline: 'Next.js monorepo + Prisma + PostgreSQL',
     pullLabel: '~1.7 GB',
     pullMb: 1700,
@@ -191,6 +195,7 @@ const maxRam = 4096;
             <th class="py-3 px-4 font-medium">Rec. RAM</th>
             <th class="py-3 px-4 font-medium">Minimum Stack</th>
             <th class="py-3 px-4 font-medium">License</th>
+            <th class="py-3 px-4 font-medium text-right">Details</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
@@ -229,6 +234,18 @@ const maxRam = 4096;
               </td>
               <td class="py-3.5 px-4 font-mono text-xs whitespace-nowrap text-slate-600 dark:text-slate-400">
                 {r.license}
+              </td>
+              <td class="py-3.5 px-4 text-right whitespace-nowrap">
+                {r.slug ? (
+                  <a
+                    href={`/compare/${r.slug}`}
+                    class="text-xs font-mono text-teal-600 dark:text-teal-400 hover:underline"
+                  >
+                    Compare →
+                  </a>
+                ) : (
+                  <span class="text-[11px] font-mono text-slate-400">You are here</span>
+                )}
               </td>
             </tr>
           ))}

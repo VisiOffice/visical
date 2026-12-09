@@ -55,19 +55,13 @@
     <!-- Left column: glowing teal slot drag-selection -->
     <div class="cal-card cal-card-slot cal-left-drag">
       <div class="cal-card-title">Open · Offer slot</div>
-      <div class="cal-card-time">10:30 – 11:30 AM</div>
-    </div>
-
-    <!-- Left column: afternoon busy block -->
-    <div class="cal-card cal-card-busy cal-left-busy-2">
-      <div class="cal-card-title">Dentist · Secondary</div>
-      <div class="cal-card-time">1:00 – 2:00 PM</div>
+      <div class="cal-card-time">10:00 – 11:00 AM</div>
     </div>
 
     <!-- Right column: Outlook busy block -->
     <div class="cal-card cal-card-outlook cal-right-busy">
       <div class="cal-card-title">Team Sync · Outlook</div>
-      <div class="cal-card-time">9:30 – 10:30 AM</div>
+      <div class="cal-card-time">9:00 – 9:45 AM</div>
     </div>
 
     <!-- Right column: VisiCal booking that glides down when host moves it -->
@@ -76,7 +70,7 @@
         <span class="cal-card-title">Intro Call · Jamie</span>
         <span class="cal-sync-tag">✓ synced</span>
       </div>
-      <div class="cal-card-time">Moved → 1:00 PM</div>
+      <div class="cal-card-time">Moved → 11:00 AM</div>
     </div>
   </div>
 </div>
@@ -85,7 +79,7 @@
   .cal-bg {
     position: absolute;
     inset: 0 0 auto 0;
-    height: 44rem;
+    height: 30rem;
     overflow: hidden;
     pointer-events: none;
     --cal-col-line: rgba(15, 23, 42, 0.055);
@@ -133,11 +127,11 @@
     background-size: 220px 72px;
     background-position: calc(50% + 110px) 0;
     -webkit-mask-image:
-      linear-gradient(to bottom, black 0%, black 60%, transparent 100%),
+      linear-gradient(to bottom, black 0%, black 48%, transparent 94%),
       linear-gradient(to right, black 0%, black 22%, rgba(0, 0, 0, 0.14) 38%, rgba(0, 0, 0, 0.14) 62%, black 78%, black 100%);
     -webkit-mask-composite: source-in;
     mask-image:
-      linear-gradient(to bottom, black 0%, black 60%, transparent 100%),
+      linear-gradient(to bottom, black 0%, black 48%, transparent 94%),
       linear-gradient(to right, black 0%, black 22%, rgba(0, 0, 0, 0.14) 38%, rgba(0, 0, 0, 0.14) 62%, black 78%, black 100%);
     mask-composite: intersect;
   }
@@ -296,7 +290,7 @@
     color: var(--cal-teal);
   }
 
-  /* Left margin placement (aligned to 108px = 9:00 AM, 72px per hour) */
+  /* Left margin placement (kept well above TryVisiCal demo) */
   .cal-left-busy {
     left: calc(50% - 648px);
     top: 110px;
@@ -305,27 +299,21 @@
 
   .cal-left-drag {
     left: calc(50% - 648px);
-    top: 216px;
-    height: 70px;
+    top: 184px;
+    height: 64px;
   }
 
-  .cal-left-busy-2 {
-    left: calc(50% - 648px);
-    top: 398px;
-    height: 68px;
-  }
-
-  /* Right margin placement */
+  /* Right margin placement (lowest animated state ends at 314px, 150px clear of TryVisiCal) */
   .cal-right-busy {
     left: calc(50% + 452px);
-    top: 144px;
-    height: 68px;
+    top: 110px;
+    height: 56px;
   }
 
   .cal-right-move {
     left: calc(50% + 452px);
-    top: 254px;
-    height: 68px;
+    top: 184px;
+    height: 58px;
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -369,8 +357,8 @@
 
   @keyframes cal-event-move {
     0%, 26% { transform: translateY(0px); opacity: 0.78; }
-    44%, 82% { transform: translateY(144px); opacity: 0.88; }
-    92% { transform: translateY(144px); opacity: 0; }
+    44%, 82% { transform: translateY(72px); opacity: 0.88; }
+    92% { transform: translateY(72px); opacity: 0; }
     96% { transform: translateY(0px); opacity: 0; }
     100% { transform: translateY(0px); opacity: 0.78; }
   }

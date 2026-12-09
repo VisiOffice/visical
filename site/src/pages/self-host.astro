@@ -1,0 +1,193 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import FootprintComparison from '../components/FootprintComparison.astro';
+
+const hardware = [
+  {
+    name: '$15 Raspberry Pi Zero 2 W',
+    arch: 'linux/arm64 · 512 MB RAM',
+    detail: 'An 18 MB static ARM64 binary with zero C toolchain. Uses ~1% of the Pi’s RAM at idle, with SQLite right on the SD card.',
+  },
+  {
+    name: 'A 10-year-old laptop in your closet',
+    arch: 'linux/amd64 · 4 GB RAM',
+    detail: 'Any 64-bit ThinkPad, Mac Mini, or old desktop from the last 15 years runs VisiCal effortlessly—using less memory than one browser tab.',
+  },
+  {
+    name: 'A $4/month VPS alongside other apps',
+    arch: '1 vCPU · 1–2 GB RAM',
+    detail: 'No dedicated 4 GB box or swap file hacks required. Drop one container behind Caddy, Nginx, or Traefik and forget about it.',
+  },
+];
+
+const guarantees = [
+  {
+    title: 'Zero build-time URL lock-in',
+    body: 'Change your domain with VISICAL_PUBLIC_URL at runtime. No rebuilding a giant Next.js container because your hostname changed.',
+  },
+  {
+    title: 'Zero mandatory identity server',
+    body: 'Set VISICAL_OWNER_EMAIL and VISICAL_OWNER_PASSWORD for solo self-hosting, or point VISICAL_OIDC_ISSUER at Authelia, Authentik, Keycloak, or VisiGrid.',
+  },
+  {
+    title: 'SQLite first, PostgreSQL anytime',
+    body: 'Pure-Go SQLite works with a single mounted volume and zero extra containers. Pass DATABASE_URL=postgres://... whenever you want to scale out.',
+  },
+  {
+    title: 'Simple HTTP email—no blocked SMTP',
+    body: 'Most cloud hosts block outbound port 25. Self-hosters connect Resend with one API key (or AWS SES v2 API) for confirmations, .ics invites, and reminders.',
+  },
+  {
+    title: 'Every feature unlocked in AGPL-3.0',
+    body: 'No enterprise paywall flags, no CLA that lets anyone relicense the repo closed later. Embedding, webhooks, API/CLI/MCP, and custom domains are all open.',
+  },
+  {
+    title: 'Hardened scratch container',
+    body: 'Runs as UID 65534 (non-root) in a FROM scratch image with zero shell, zero package manager, and --read-only root filesystem support.',
+  },
+];
+---
+
+<BaseLayout
+  title="Self-Host VisiCal — 19 MB binary, ~5 MB RAM, zero bloat"
+  description="Self-host VisiCal on a $15 Raspberry Pi Zero, a 10-year-old laptop, or a $4 VPS. Compare Docker size and RAM against Cal.com, Rallly, and Easy!Appointments."
+>
+  <!-- HEADER -->
+  <section class="section pt-28 md:pt-36 pb-12">
+    <div class="container-wide">
+      <div class="max-w-3xl">
+        <a href="/" class="inline-flex items-center gap-1.5 text-xs font-mono text-teal-500 dark:text-teal-400 hover:underline">
+          ← Back to visical.app
+        </a>
+        <h1 class="mt-4 text-4xl sm:text-5xl font-extrabold tracking-tight text-balance text-slate-900 dark:text-white leading-[1.08]">
+          Runs on a $15 Raspberry Pi Zero or a 10-year-old laptop.
+        </h1>
+        <p class="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
+          Self-hosting a scheduling page shouldn’t require a 4 GB server, a Next.js rebuild, and three containers. VisiCal ships as one static Go binary with a 13 KB Odin WebAssembly engine and pure-Go SQLite baked in—using <strong class="text-slate-900 dark:text-white font-semibold">~5 MB RAM at idle</strong>.
+        </p>
+
+        <div class="mt-7 flex flex-wrap gap-3">
+          <a href="#quickstart" class="btn btn-primary">5-minute Docker setup</a>
+          <a href="/compare" class="btn btn-secondary">Compare vs competitors</a>
+        </div>
+      </div>
+
+      <!-- Hardware cards -->
+      <div class="mt-12 grid md:grid-cols-3 gap-6">
+        {hardware.map((h) => (
+          <div class="surface-card">
+            <div class="text-[11px] font-mono uppercase tracking-wider text-teal-500 dark:text-teal-400">
+              {h.arch}
+            </div>
+            <h2 class="mt-2 text-lg font-semibold text-slate-900 dark:text-white">{h.name}</h2>
+            <p class="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{h.detail}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- FOOTPRINT BENCHMARK -->
+  <section class="section pt-8 border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide space-y-6">
+      <div class="max-w-2xl">
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Real Footprint</span>
+        <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          How VisiCal compares to other open-source schedulers
+        </h2>
+        <p class="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400">
+          Measured by compressed Docker Hub pull size (app + required database) and recommended server RAM. Click any project for a full feature-by-feature breakdown.
+        </p>
+      </div>
+
+      <FootprintComparison />
+    </div>
+  </section>
+
+  <!-- QUICKSTART -->
+  <section id="quickstart" class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide space-y-8">
+      <div class="max-w-2xl">
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Quickstart</span>
+        <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Up and running in one command
+        </h2>
+        <p class="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400">
+          Start with SQLite and built-in owner sign-in, then optionally connect Resend, Google Calendar, Microsoft 365, or PostgreSQL.
+        </p>
+      </div>
+
+      <div class="grid lg:grid-cols-2 gap-6">
+        <!-- Docker SQLite -->
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-mono">
+            <span class="font-semibold text-slate-900 dark:text-white">1. Docker (SQLite · zero extra containers)</span>
+            <span class="text-teal-500 dark:text-teal-400">~8 MB pull</span>
+          </div>
+          <pre class="p-5 text-xs font-mono text-teal-300 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`docker run -d --name visical --restart unless-stopped \\
+  -p 8080:8080 \\
+  -v visical-data:/data \\
+  -e VISICAL_PUBLIC_URL="https://cal.yourdomain.com" \\
+  -e VISICAL_ENCRYPTION_KEY="$(openssl rand -hex 32)" \\
+  -e VISICAL_OWNER_EMAIL="you@yourdomain.com" \\
+  -e VISICAL_OWNER_PASSWORD="choose-a-strong-password" \\
+  -e VISICAL_RESEND_API_KEY="re_..." \\
+  ghcr.io/visioffice/visical:latest`}</code></pre>
+        </div>
+
+        <!-- Single binary / Raspberry Pi -->
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-mono">
+            <span class="font-semibold text-slate-900 dark:text-white">2. Single binary (Linux, macOS, Raspberry Pi)</span>
+            <span class="text-sky-500 dark:text-sky-400">18–19 MB</span>
+          </div>
+          <pre class="p-5 text-xs font-mono text-sky-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`# Build from source (zero C toolchain required)
+git clone https://github.com/VisiOffice/visical.git
+cd visical
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o visical ./cmd/visical
+
+# Run anywhere (x86_64 or ARM64 Raspberry Pi)
+export VISICAL_PUBLIC_URL="https://cal.yourdomain.com"
+export VISICAL_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+./visical serve --addr :8080 --db ./visical.db`}</code></pre>
+        </div>
+      </div>
+
+      <!-- Postgres & OIDC note -->
+      <div class="surface-card p-0 overflow-hidden">
+        <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-mono">
+          <span class="font-semibold text-slate-900 dark:text-white">3. Scaling to PostgreSQL &amp; OIDC (optional)</span>
+          <span class="text-violet-400">Same binary</span>
+        </div>
+        <pre class="p-5 text-xs font-mono text-slate-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`# Swap SQLite for PostgreSQL anytime—migrations run automatically under advisory lock:
+export DATABASE_URL="postgres://visical:secret@db:5432/visical?sslmode=require"
+
+# Optional OIDC SSO (Authelia, Authentik, Keycloak, VisiGrid):
+export VISICAL_OIDC_ISSUER="https://auth.yourdomain.com"
+export VISICAL_OIDC_CLIENT_ID="visical"
+export VISICAL_OIDC_CLIENT_SECRET="..."`}</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- SELF-HOST GUARANTEES -->
+  <section class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide">
+      <div class="max-w-2xl">
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Designed for Operators</span>
+        <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Built to be boring to run
+        </h2>
+      </div>
+
+      <div class="mt-10 grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        {guarantees.map((g) => (
+          <div class="surface-card">
+            <h3 class="text-base font-semibold text-slate-900 dark:text-white">{g.title}</h3>
+            <p class="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{g.body}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+</BaseLayout>

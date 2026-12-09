@@ -22,6 +22,7 @@ var reservedSlugs = map[string]struct{}{
 	"calendar":    {},
 	"changelog":   {},
 	"cli":         {},
+	"compare":     {},
 	"contact":     {},
 	"dashboard":   {},
 	"docs":        {},
@@ -56,6 +57,7 @@ var reservedSlugs = map[string]struct{}{
 	"terms":       {},
 	"visical":     {},
 	"visioffice":  {},
+	"vs":          {},
 	"webhooks":    {},
 	"well-known":  {},
 }

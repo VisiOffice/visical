@@ -2,7 +2,6 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import HeroBackdrop from '../components/HeroBackdrop.astro';
 import TryVisiCal from '../components/TryVisiCal.astro';
-import FootprintComparison from '../components/FootprintComparison.astro';
 
 const badges = [
   'AGPL-3.0 · No CLA',
@@ -93,7 +92,7 @@ const faqs = [
           <a href="https://app.visical.app" class="btn btn-primary px-6 py-2.5 text-sm sm:text-base">
             Open VisiCal
           </a>
-          <a href="#self-host" class="btn btn-secondary px-6 py-2.5 text-sm sm:text-base">
+          <a href="/self-host" class="btn btn-secondary px-6 py-2.5 text-sm sm:text-base">
             Self-host free
           </a>
         </div>
@@ -201,38 +200,52 @@ visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
 
   <!-- SELF-HOST -->
   <section id="self-host" class="section border-t border-slate-200 dark:border-slate-800/70">
-    <div class="container-wide space-y-8">
-      <div class="max-w-2xl">
-        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Self-Hosting Footprint</span>
-        <h2 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Tiny enough for a $4 VPS. Running in five minutes.
-        </h2>
-        <p class="mt-3 text-slate-600 dark:text-slate-400 leading-relaxed">
-          Most open-source schedulers ship gigabyte Node or PHP stacks that demand a separate database and 2–4 GB of RAM just to boot. VisiCal is one 19 MB static binary with SQLite and a 13 KB Odin WASM engine baked in—no build-time URLs, no C toolchain, and ~5 MB RAM at idle.
-        </p>
-      </div>
-
-      <FootprintComparison />
-
-      <div class="surface-card p-6 md:p-8">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 class="text-base font-semibold text-slate-900 dark:text-white">
-              One container, zero Compose file required
-            </h3>
-            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              SQLite works out of the box. Switch to PostgreSQL anytime with a single <code class="font-mono text-xs">DATABASE_URL</code>.
+    <div class="container-narrow">
+      <div class="surface-card p-8 md:p-10">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div class="max-w-2xl">
+            <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Self-Hosting</span>
+            <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Runs on a $15 Raspberry Pi Zero or a 10-year-old laptop.
+            </h2>
+            <p class="mt-3 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+              One 19 MB static binary with SQLite and a 13 KB Odin WASM engine baked in—no 4 GB RAM minimum, no build-time URLs, and ~5 MB RAM at idle.
             </p>
           </div>
-          <span class="badge-pill">FROM scratch · ~8 MB pull</span>
+          <a href="/self-host" class="btn btn-secondary shrink-0">
+            Self-host guide &amp; benchmarks →
+          </a>
         </div>
 
-        <pre class="mt-5 rounded-xl bg-slate-950 border border-slate-800 p-4 text-xs sm:text-sm font-mono text-teal-300 overflow-x-auto leading-relaxed"><code>{`docker run -d --name visical -p 8080:8080 \\
+        <div class="mt-6 grid sm:grid-cols-3 gap-3 text-xs font-mono">
+          <div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-4 py-3">
+            <div class="text-teal-600 dark:text-teal-400 text-base font-bold">~8 MB pull</div>
+            <div class="text-slate-500 dark:text-slate-400 mt-0.5">vs ~1.7 GB for Cal.com</div>
+          </div>
+          <div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-4 py-3">
+            <div class="text-sky-600 dark:text-sky-400 text-base font-bold">~5 MB RAM</div>
+            <div class="text-slate-500 dark:text-slate-400 mt-0.5">Measured live idle on Hetzner</div>
+          </div>
+          <div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-4 py-3">
+            <div class="text-violet-600 dark:text-violet-400 text-base font-bold">1 container</div>
+            <div class="text-slate-500 dark:text-slate-400 mt-0.5">SQLite built in · Postgres optional</div>
+          </div>
+        </div>
+
+        <pre class="mt-6 rounded-xl bg-slate-950 border border-slate-800 p-4 text-xs sm:text-sm font-mono text-teal-300 overflow-x-auto leading-relaxed"><code>{`docker run -d --name visical -p 8080:8080 \\
   -v visical-data:/data \\
   -e VISICAL_PUBLIC_URL="https://cal.yourdomain.com" \\
   -e VISICAL_ENCRYPTION_KEY="$(openssl rand -hex 32)" \\
   -e VISICAL_RESEND_API_KEY="re_..." \\
   ghcr.io/visioffice/visical:latest`}</code></pre>
+
+        <div class="mt-6 pt-5 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono">
+          <span class="text-slate-400">Compare:</span>
+          <a href="/compare/cal-com" class="text-teal-600 dark:text-teal-400 hover:underline">vs Cal.com</a>
+          <a href="/compare/calendly" class="text-teal-600 dark:text-teal-400 hover:underline">vs Calendly</a>
+          <a href="/compare/easy-appointments" class="text-teal-600 dark:text-teal-400 hover:underline">vs Easy!Appointments</a>
+          <a href="/compare/rallly" class="text-teal-600 dark:text-teal-400 hover:underline">vs Rallly</a>
+        </div>
       </div>
     </div>
   </section>
@@ -270,7 +283,7 @@ visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
               <li>✓ SQLite out of the box or PostgreSQL</li>
             </ul>
           </div>
-          <a href="#self-host" class="btn btn-secondary mt-8 w-full">Self-host instructions</a>
+          <a href="/self-host" class="btn btn-secondary mt-8 w-full">Self-host instructions</a>
         </div>
 
         <div class="surface-card border-teal-500/50 bg-gradient-to-b from-teal-500/10 to-slate-900/60 flex flex-col justify-between">
