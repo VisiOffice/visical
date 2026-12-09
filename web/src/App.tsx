@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Booking } from "@visical/booking";
 import {
   apiFetch,
@@ -23,6 +22,16 @@ import { SlotsTab } from "./components/SlotsTab";
 
 type TabKey = "event-types" | "slots" | "bookings" | "calendars" | "schedules" | "resources" | "agents";
 
+const TAB_ORDER: TabKey[] = [
+  "event-types",
+  "slots",
+  "bookings",
+  "calendars",
+  "schedules",
+  "resources",
+  "agents",
+];
+
 function parsePublicRoute(pathname: string) {
   const parts = pathname.split("/").filter(Boolean);
   if (parts.length === 3 && parts[0] === "bookings" && (parts[1] === "cancel" || parts[1] === "reschedule")) {
@@ -35,6 +44,67 @@ function parsePublicRoute(pathname: string) {
     return { kind: "booking" as const, ownerSlug: parts[0], eventSlug: parts[1], embed: false };
   }
   return null;
+}
+
+function NavIcon({ name }: { name: TabKey }) {
+  const props = {
+    className: "nav-icon",
+    viewBox: "0 0 16 16",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.5,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  switch (name) {
+    case "event-types":
+      return (
+        <svg {...props}>
+          <path d="M6.5 9.5l3-3M5 7.5L3.8 8.7a2.5 2.5 0 003.5 3.5L8.5 11M11 8.5l1.2-1.2a2.5 2.5 0 00-3.5-3.5L7.5 5" />
+        </svg>
+      );
+    case "slots":
+      return (
+        <svg {...props}>
+          <rect x="2" y="2.5" width="12" height="11" rx="2" />
+          <path d="M6 2.5v11M10 2.5v11M2 6.5h12" />
+        </svg>
+      );
+    case "bookings":
+      return (
+        <svg {...props}>
+          <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+          <path d="M5.5 8l1.7 1.7L10.8 6" />
+        </svg>
+      );
+    case "calendars":
+      return (
+        <svg {...props}>
+          <rect x="2" y="3.5" width="12" height="10" rx="2" />
+          <path d="M5 2v2.5M11 2v2.5M2 7h12" />
+        </svg>
+      );
+    case "schedules":
+      return (
+        <svg {...props}>
+          <circle cx="8" cy="8" r="5.5" />
+          <path d="M8 5v3.2l2.2 1.3" />
+        </svg>
+      );
+    case "resources":
+      return (
+        <svg {...props}>
+          <path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z" />
+          <path d="M2.5 5L8 8l5.5-3M8 8v6" />
+        </svg>
+      );
+    case "agents":
+      return (
+        <svg {...props}>
+          <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3.5l-2 9" />
+        </svg>
+      );
+  }
 }
 
 export function App() {
@@ -70,12 +140,16 @@ function HostApp() {
     turnstile_site_key?: string;
     account?: Account;
   } | null>(null);
+
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+  });
+
   const [tab, setTab] = useState<TabKey>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
-    const valid: TabKey[] = ["event-types", "slots", "bookings", "calendars", "schedules", "resources", "agents"];
-    return q && valid.includes(q as TabKey) ? (q as TabKey) : "event-types";
+    return q && TAB_ORDER.includes(q as TabKey) ? (q as TabKey) : "event-types";
   });
-  const [notice, setNotice] = useState<string | null>(null);
+
   const [eventTypes, setEventTypes] = useState<EventType[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
@@ -86,8 +160,12 @@ function HostApp() {
   const [domains, setDomains] = useState<CustomDomainItem[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookItem[]>([]);
   const [audit, setAudit] = useState<AuditItem[]>([]);
+
+  const [showNewET, setShowNewET] = useState(false);
+  const [showNewRes, setShowNewRes] = useState(false);
   const [previewET, setPreviewET] = useState<EventType | null>(null);
-  const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Event type form state
@@ -109,9 +187,22 @@ function HostApp() {
   const [newDomain, setNewDomain] = useState("");
   const [newWebhookURL, setNewWebhookURL] = useState("");
 
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("visical-theme", next);
+  }
+
+  async function copyText(key: string, text: string) {
+    await navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1500);
+  }
+
   async function refreshAll() {
     try {
-      const status = await apiFetch<typeof authStatus & {}>("/api/v1/auth/status");
+      const status = await apiFetch<NonNullable<typeof authStatus>>("/api/v1/auth/status");
       setAuthStatus(status);
       if (!status.signed_in) return;
       const [ets, schs, conns, bks, rss, toks, doms, whs, aud] = await Promise.all([
@@ -125,15 +216,15 @@ function HostApp() {
         apiFetch<{ webhooks: WebhookItem[] }>("/api/v1/webhooks"),
         apiFetch<{ audit: AuditItem[] }>("/api/v1/audit?limit=25"),
       ]);
-      setEventTypes(ets.event_types);
-      setSchedules(schs.schedules);
-      setConnections(conns.connections);
-      setBookings(bks.bookings);
-      setResources(rss.resources);
-      setTokens(toks.tokens);
-      setDomains(doms.custom_domains);
-      setWebhooks(whs.webhooks);
-      setAudit(aud.audit);
+      setEventTypes(ets.event_types || []);
+      setSchedules(schs.schedules || []);
+      setConnections(conns.connections || []);
+      setBookings(bks.bookings || []);
+      setResources(rss.resources || []);
+      setTokens(toks.tokens || []);
+      setDomains(doms.custom_domains || []);
+      setWebhooks(whs.webhooks || []);
+      setAudit(aud.audit || []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load");
     }
@@ -156,6 +247,21 @@ function HostApp() {
     refreshAll();
   }, []);
 
+  // Linear-style numeric keyboard shortcuts (1–7) when not focused in a form field.
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const idx = Number(e.key) - 1;
+      if (idx >= 0 && idx < TAB_ORDER.length) {
+        setTab(TAB_ORDER[idx]);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   async function handleCreateEventType(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -175,6 +281,8 @@ function HostApp() {
       });
       setNewETName("");
       setNewETSlug("");
+      setShowNewET(false);
+      setNotice("Event type created.");
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create event type");
@@ -195,6 +303,8 @@ function HostApp() {
       });
       setNewResName("");
       setNewResSlug("");
+      setShowNewRes(false);
+      setNotice("Resource created.");
       await refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create resource");
@@ -248,7 +358,11 @@ function HostApp() {
   }
 
   if (!authStatus) {
-    return <div className="app-shell">Loading VisiCal…</div>;
+    return (
+      <div className="auth-page">
+        <div className="muted mono">Loading VisiCal…</div>
+      </div>
+    );
   }
 
   if (!authStatus.signed_in) {
@@ -268,280 +382,478 @@ function HostApp() {
     window.location.hostname === "app.visical.app" ? "https://visical.app" : window.location.origin;
   const pendingCount = bookings.filter((b) => b.status === "pending_approval").length;
   const filteredBookings = bookings.filter((b) => (bookingFilter === "all" ? true : b.status === bookingFilter));
+  const initials = (acc.name || acc.slug || "V")
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+  const viewMeta: Record<TabKey, { title: string; sub: string }> = {
+    "event-types": { title: "Event Types", sub: `${eventTypes.length} active booking links` },
+    slots: { title: "Slots", sub: "Drag across open times to copy one-click email links" },
+    bookings: {
+      title: "Bookings",
+      sub: pendingCount > 0 ? `${pendingCount} pending approval · ${bookings.length} total` : `${bookings.length} total`,
+    },
+    calendars: { title: "Calendars", sub: `${connections.length} connected account${connections.length === 1 ? "" : "s"}` },
+    schedules: { title: "Schedules", sub: `${schedules.length} availability rule set${schedules.length === 1 ? "" : "s"}` },
+    resources: { title: "Resources", sub: "Calendar-free bookable units, rooms, and windows" },
+    agents: { title: "Developers", sub: "API tokens, CLI, MCP, embeds, domains & webhooks" },
+  };
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div>
-          <div className="brand">VisiCal</div>
-          <div className="muted">
-            {acc.name} · <code>/{acc.slug}</code> · {acc.timezone}
+    <div className="workspace">
+      {/* Linear-inspired left sidebar */}
+      <aside className="sidebar" aria-label="Workspace navigation">
+        <div className="sidebar-head">
+          <div className="brand-mark">
+            <span className="brand-glyph">V</span>
+            <span>VisiCal</span>
           </div>
-        </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <a href="/openapi.yaml" target="_blank" rel="noreferrer" className="btn" style={{ textDecoration: "none" }}>
-            OpenAPI
-          </a>
-          <Button
-            className="btn"
-            onClick={async () => {
-              if (authStatus.mode === "oidc") {
-                await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-              } else {
-                await apiFetch("/api/v1/auth/logout", { method: "POST" });
-              }
-              await refreshAll();
-            }}
+          <button
+            type="button"
+            className="handle-pill"
+            title="Copy your primary booking link"
+            onClick={() => copyText("handle", `${bookingOrigin}/${acc.slug}/${eventTypes[0]?.slug || "30min"}`)}
           >
-            Sign out
-          </Button>
+            {copiedKey === "handle" ? "copied" : `/${acc.slug}`}
+          </button>
         </div>
-      </header>
 
-      {notice && <div className="banner-ok" style={{ marginBottom: 16 }}>{notice}</div>}
-      {error && <div className="vc-error" style={{ marginBottom: 16 }}>{error}</div>}
-
-      <Tabs
-        value={tab}
-        onValueChange={(v) => {
-          if (v) setTab(v as TabKey);
-        }}
-      >
-        <TabsList className="nav-tabs" aria-label="VisiCal sections">
-          {(
-            [
-              ["event-types", "Event Types"],
-              ["slots", "Slots"],
-              ["bookings", pendingCount > 0 ? `Bookings (${pendingCount} pending)` : `Bookings (${bookings.length})`],
-              ["calendars", `Calendars (${connections.length})`],
-              ["schedules", "Schedules"],
-              ["resources", "Resources"],
-              ["agents", "Agents & Embeds"],
-            ] as Array<[TabKey, string]>
-          ).map(([k, label]) => (
-            <TabsTab key={k} value={k} className="tab-btn">
-              {label}
-            </TabsTab>
-          ))}
-        </TabsList>
-
-        <TabsPanel value="event-types">
-          <div className="grid-2">
-            <div className="card">
-              <h2 style={{ marginTop: 0 }}>Your Event Types</h2>
-              {eventTypes.map((et) => {
-                const link = `${bookingOrigin}/${acc.slug}/${et.slug}`;
-                return (
-                  <div className="row" key={et.id}>
-                    <div>
-                      <strong>{et.name}</strong>{" "}
-                      <span className="badge">{et.duration_min}m</span>
-                      {et.requires_approval && <span className="badge badge-warn" style={{ marginLeft: 6 }}>Approval</span>}
-                      <div className="muted" style={{ fontSize: "0.82rem", marginTop: 2 }}>
-                        <a href={link} target="_blank" rel="noreferrer">
-                          {bookingOrigin.replace(/^https?:\/\//, "")}/{acc.slug}/{et.slug}
-                        </a>
-                        {et.location_value ? ` · ${et.location_value}` : ""}
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <Button
-                        className="btn"
-                        onClick={async () => {
-                          await navigator.clipboard.writeText(link);
-                          setCopiedSlug(et.slug);
-                          setTimeout(() => setCopiedSlug(null), 1500);
-                        }}
-                      >
-                        {copiedSlug === et.slug ? "Copied" : "Copy link"}
-                      </Button>
-                      <Button className="btn" onClick={() => setPreviewET(et)}>Preview</Button>
-                    </div>
-                  </div>
-                );
-              })}
+        <nav className="sidebar-nav">
+          <div>
+            <div className="nav-group-label">Scheduling</div>
+            <div className="nav-list">
+              {(
+                [
+                  ["event-types", "Event Types", eventTypes.length, false, "1"],
+                  ["slots", "Slots", null, false, "2"],
+                  ["bookings", "Bookings", pendingCount > 0 ? pendingCount : bookings.length, pendingCount > 0, "3"],
+                ] as Array<[TabKey, string, number | null, boolean, string]>
+              ).map(([key, label, count, warn, shortcut]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`nav-item ${tab === key ? "active" : ""}`}
+                  onClick={() => setTab(key)}
+                >
+                  <span className="nav-item-left">
+                    <NavIcon name={key} />
+                    <span>{label}</span>
+                  </span>
+                  <span className="nav-item-right">
+                    {count !== null && count > 0 && <span className={`nav-count ${warn ? "warn" : ""}`}>{count}</span>}
+                    <kbd className="kbd">{shortcut}</kbd>
+                  </span>
+                </button>
+              ))}
             </div>
-
-            <div className="card">
-              <h2 style={{ marginTop: 0 }}>New Event Type</h2>
-              <form onSubmit={handleCreateEventType} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <input className="input" placeholder="Name (e.g. Intro Call)" required value={newETName} onChange={(e) => setNewETName(e.target.value)} />
-                <input className="input" placeholder="Slug (e.g. intro)" required value={newETSlug} onChange={(e) => setNewETSlug(e.target.value)} />
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                  <div>
-                    <label className="muted" style={{ fontSize: "0.78rem" }}>Duration (min)</label>
-                    <input className="input" type="number" min={5} max={480} value={newETDuration} onChange={(e) => setNewETDuration(Number(e.target.value))} />
-                  </div>
-                  <div>
-                    <label className="muted" style={{ fontSize: "0.78rem" }}>Min notice (min)</label>
-                    <input className="input" type="number" min={0} value={newETNotice} onChange={(e) => setNewETNotice(Number(e.target.value))} />
-                  </div>
-                  <div>
-                    <label className="muted" style={{ fontSize: "0.78rem" }}>Buffer before (min)</label>
-                    <input className="input" type="number" min={0} value={newETBufferBefore} onChange={(e) => setNewETBufferBefore(Number(e.target.value))} />
-                  </div>
-                  <div>
-                    <label className="muted" style={{ fontSize: "0.78rem" }}>Buffer after (min)</label>
-                    <input className="input" type="number" min={0} value={newETBufferAfter} onChange={(e) => setNewETBufferAfter(Number(e.target.value))} />
-                  </div>
-                </div>
-                <input className="input" placeholder="Location (Google Meet, Zoom, Phone, Address)" value={newETLocation} onChange={(e) => setNewETLocation(e.target.value)} />
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.9rem" }}>
-                  <input type="checkbox" checked={newETApproval} onChange={(e) => setNewETApproval(e.target.checked)} />
-                  Require host approval before confirming
-                </label>
-                <Button className="btn btn-primary" type="submit">Create Event Type</Button>
-              </form>
-            </div>
-
-            {previewET && (
-              <div className="card" style={{ gridColumn: "1 / -1" }}>
-                <div className="section-header" style={{ marginBottom: 12 }}>
-                  <strong>Live Embed Preview: {previewET.name}</strong>
-                  <Button className="btn" onClick={() => setPreviewET(null)}>Close</Button>
-                </div>
-                <Booking ownerSlug={acc.slug} eventSlug={previewET.slug} onBooked={() => refreshAll()} />
-              </div>
-            )}
           </div>
-        </TabsPanel>
 
-        <TabsPanel value="slots">
-          <SlotsTab account={acc} eventTypes={eventTypes} onError={setError} />
-        </TabsPanel>
+          <div>
+            <div className="nav-group-label">Workspace</div>
+            <div className="nav-list">
+              {(
+                [
+                  ["calendars", "Calendars", connections.length, "4"],
+                  ["schedules", "Schedules", null, "5"],
+                  ["resources", "Resources", resources.length || null, "6"],
+                  ["agents", "Developers", null, "7"],
+                ] as Array<[TabKey, string, number | null, string]>
+              ).map(([key, label, count, shortcut]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`nav-item ${tab === key ? "active" : ""}`}
+                  onClick={() => setTab(key)}
+                >
+                  <span className="nav-item-left">
+                    <NavIcon name={key} />
+                    <span>{label}</span>
+                  </span>
+                  <span className="nav-item-right">
+                    {count !== null && <span className="nav-count">{count}</span>}
+                    <kbd className="kbd">{shortcut}</kbd>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </nav>
 
-        <TabsPanel value="bookings">
-          <div className="card">
-            <div className="section-header" style={{ marginBottom: 12 }}>
-              <h2 style={{ margin: 0 }}>Bookings</h2>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <div className="sidebar-foot">
+          <div className="user-meta">
+            <span className="avatar">{initials}</span>
+            <div style={{ minWidth: 0 }}>
+              <div className="user-name">{acc.name}</div>
+              <div className="user-tz">{acc.timezone}</div>
+            </div>
+          </div>
+          <div className="sidebar-actions">
+            <button type="button" className="btn btn-sm btn-ghost" onClick={toggleTheme} title="Toggle dark/light theme">
+              {theme === "dark" ? "Light" : "Dark"}
+            </button>
+            <a href="/openapi.yaml" target="_blank" rel="noreferrer" className="btn btn-sm btn-ghost" style={{ textDecoration: "none" }}>
+              OpenAPI
+            </a>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              style={{ marginLeft: "auto" }}
+              onClick={async () => {
+                if (authStatus.mode === "oidc") {
+                  await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+                } else {
+                  await apiFetch("/api/v1/auth/logout", { method: "POST" });
+                }
+                await refreshAll();
+              }}
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main view canvas */}
+      <main className="main-pane">
+        <header className="view-header">
+          <div className="view-title-group">
+            <h1 className="view-title">{viewMeta[tab].title}</h1>
+            <span className="view-sub">{viewMeta[tab].sub}</span>
+          </div>
+          <div className="view-actions">
+            {tab === "event-types" && (
+              <Button className="btn btn-primary" onClick={() => setShowNewET((v) => !v)}>
+                {showNewET ? "Cancel" : "+ New event type"}
+              </Button>
+            )}
+            {tab === "resources" && (
+              <Button className="btn btn-primary" onClick={() => setShowNewRes((v) => !v)}>
+                {showNewRes ? "Cancel" : "+ New resource"}
+              </Button>
+            )}
+            {tab === "bookings" && (
+              <div className="segmented">
                 {["all", "pending_approval", "confirmed", "cancelled", "no_show"].map((st) => (
                   <button
                     key={st}
                     type="button"
-                    className={`slot-chip ${bookingFilter === st ? "selected" : ""}`}
+                    className={`seg-btn ${bookingFilter === st ? "active" : ""}`}
                     onClick={() => setBookingFilter(st)}
                   >
-                    {st.replace("_", " ")}
+                    {st === "pending_approval" ? "Pending" : st === "no_show" ? "No-show" : st.charAt(0).toUpperCase() + st.slice(1)}
                   </button>
                 ))}
               </div>
-            </div>
-            {filteredBookings.length === 0 ? (
-              <p className="muted">No bookings matching this filter.</p>
-            ) : (
-              filteredBookings.map((b) => (
-                <div className="row" key={b.id}>
-                  <div>
-                    <strong>{b.attendees?.[0]?.name || "Invitee"}</strong> ({b.attendees?.[0]?.email}){" "}
-                    <span className={`badge ${b.status === "confirmed" ? "badge-ok" : "badge-warn"}`}>{b.status}</span>
-                    {b.external_event_id && <span className="badge" style={{ marginLeft: 6 }}>Synced</span>}
-                    <div className="muted" style={{ marginTop: 2 }}>
-                      {new Date(b.start_utc * 1000).toLocaleString(undefined, { timeZone: acc.timezone })} ({acc.timezone})
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {b.status === "pending_approval" && (
-                      <>
-                        <Button className="btn btn-primary" onClick={async () => { await apiFetch(`/api/v1/bookings/${b.id}/approve`, { method: "POST" }); await refreshAll(); }}>Approve</Button>
-                        <Button className="btn btn-danger" onClick={async () => { await apiFetch(`/api/v1/bookings/${b.id}/decline`, { method: "POST" }); await refreshAll(); }}>Decline</Button>
-                      </>
-                    )}
-                    {b.status === "confirmed" && (
-                      <>
-                        <Button className="btn" onClick={async () => { await apiFetch(`/api/v1/bookings/${b.id}/no-show`, { method: "POST" }); await refreshAll(); }}>No-show</Button>
-                        <Button className="btn btn-danger" onClick={async () => { await apiFetch(`/api/v1/bookings/${b.id}/cancel`, { method: "POST" }); await refreshAll(); }}>Cancel</Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              ))
             )}
           </div>
-        </TabsPanel>
+        </header>
 
-        <TabsPanel value="calendars">
-          <CalendarsTab connections={connections} onRefresh={refreshAll} onError={setError} />
-        </TabsPanel>
-
-        <TabsPanel value="schedules">
-          <SchedulesTab schedules={schedules} defaultTimezone={acc.timezone} onRefresh={refreshAll} onError={setError} />
-        </TabsPanel>
-
-        <TabsPanel value="resources">
-          <div className="grid-2">
-            <div className="card">
-              <h2 style={{ marginTop: 0 }}>Bookable Resources</h2>
-              <p className="muted">
-                Units, rooms, or delivery windows with no Google/Outlook account required.
-              </p>
-              {resources.length === 0 ? (
-                <p className="muted">No resources created yet.</p>
-              ) : (
-                resources.map((r) => (
-                  <div className="row" key={r.id}>
-                    <div>
-                      <strong>{r.name}</strong> <span className="badge">/{r.slug}</span>
-                      <div className="muted" style={{ fontSize: "0.8rem" }}>{r.timezone}</div>
-                    </div>
-                    <Button
-                      className="btn btn-danger"
-                      onClick={async () => {
-                        await apiFetch(`/api/v1/resources/${r.id}`, { method: "DELETE" });
-                        await refreshAll();
-                      }}
-                    >
-                      Delete
-                    </Button>
-                  </div>
-                ))
-              )}
-            </div>
-            <div className="card">
-              <h2 style={{ marginTop: 0 }}>New Resource</h2>
-              <form onSubmit={handleCreateResource} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <input className="input" placeholder="Name (e.g. Unit 4B)" required value={newResName} onChange={(e) => setNewResName(e.target.value)} />
-                <input className="input" placeholder="Slug (e.g. unit-4b)" required value={newResSlug} onChange={(e) => setNewResSlug(e.target.value)} />
-                <Button className="btn btn-primary" type="submit">Create Resource</Button>
-              </form>
-            </div>
+        {notice && (
+          <div className="alert alert-ok">
+            <span>{notice}</span>
+            <button type="button" className="alert-dismiss" onClick={() => setNotice(null)} aria-label="Dismiss">×</button>
           </div>
-        </TabsPanel>
+        )}
+        {error && (
+          <div className="alert alert-error">
+            <span>{error}</span>
+            <button type="button" className="alert-dismiss" onClick={() => setError(null)} aria-label="Dismiss">×</button>
+          </div>
+        )}
 
-        <TabsPanel value="agents">
-          <div className="grid-2">
-            <div className="card">
-              <h2 style={{ marginTop: 0 }}>Agent Tokens (CLI / MCP / API)</h2>
-              <form onSubmit={handleCreateToken} style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>
-                <input className="input" placeholder="Token name" required value={newTokenName} onChange={(e) => setNewTokenName(e.target.value)} />
-                <select className="input" value={newTokenScope} onChange={(e) => setNewTokenScope(e.target.value as "read" | "propose" | "act")}>
-                  <option value="read">read — inspect schedules and bookings</option>
-                  <option value="propose">propose — propose bookings (requires host approval)</option>
-                  <option value="act">act — full management</option>
-                </select>
-                <Button className="btn btn-primary" type="submit">Create Token</Button>
-              </form>
-              {createdRawToken && (
-                <pre className="code-box">export VISICAL_TOKEN="{createdRawToken}"</pre>
-              )}
-              {tokens.map((t) => (
-                <div className="row" key={t.id}>
-                  <div>
-                    <strong>{t.name}</strong> <span className="badge">{t.scope}</span>
+        {/* Slots gets a full-bleed 2-pane Linear/Cron canvas with zero nested card bloat */}
+        {tab === "slots" ? (
+          <div className="view-scroll flush">
+            <SlotsTab account={acc} eventTypes={eventTypes} onError={setError} />
+          </div>
+        ) : (
+          <div className="view-scroll">
+            <div className="content-narrow stack">
+              {tab === "event-types" && (
+                <>
+                  {showNewET && (
+                    <div className="panel">
+                      <div className="panel-head">
+                        <h2 className="panel-title">New event type</h2>
+                      </div>
+                      <form onSubmit={handleCreateEventType} className="panel-pad stack" style={{ gap: 12 }}>
+                        <div className="grid-2" style={{ gap: 12 }}>
+                          <div>
+                            <label className="field-label">Name</label>
+                            <input className="input" placeholder="Intro Call" required value={newETName} onChange={(e) => setNewETName(e.target.value)} />
+                          </div>
+                          <div>
+                            <label className="field-label">URL Slug</label>
+                            <input className="input mono" placeholder="intro" required value={newETSlug} onChange={(e) => setNewETSlug(e.target.value)} />
+                          </div>
+                        </div>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 10 }}>
+                          <div>
+                            <label className="field-label">Duration (min)</label>
+                            <input className="input mono" type="number" min={5} max={480} value={newETDuration} onChange={(e) => setNewETDuration(Number(e.target.value))} />
+                          </div>
+                          <div>
+                            <label className="field-label">Min notice (min)</label>
+                            <input className="input mono" type="number" min={0} value={newETNotice} onChange={(e) => setNewETNotice(Number(e.target.value))} />
+                          </div>
+                          <div>
+                            <label className="field-label">Buffer before</label>
+                            <input className="input mono" type="number" min={0} value={newETBufferBefore} onChange={(e) => setNewETBufferBefore(Number(e.target.value))} />
+                          </div>
+                          <div>
+                            <label className="field-label">Buffer after</label>
+                            <input className="input mono" type="number" min={0} value={newETBufferAfter} onChange={(e) => setNewETBufferAfter(Number(e.target.value))} />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="field-label">Location</label>
+                          <input className="input" placeholder="Google Meet, Zoom, Phone, or address" value={newETLocation} onChange={(e) => setNewETLocation(e.target.value)} />
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--text-secondary)", cursor: "pointer" }}>
+                            <input type="checkbox" checked={newETApproval} onChange={(e) => setNewETApproval(e.target.checked)} />
+                            Require host approval before confirming
+                          </label>
+                          <div style={{ display: "flex", gap: 8 }}>
+                            <Button className="btn" type="button" onClick={() => setShowNewET(false)}>Cancel</Button>
+                            <Button className="btn btn-primary" type="submit">Create event type</Button>
+                          </div>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+
+                  <div className="panel">
+                    {eventTypes.length === 0 ? (
+                      <div className="empty-state">
+                        No event types yet. Click <strong>+ New event type</strong> above to create your first booking link.
+                      </div>
+                    ) : (
+                      eventTypes.map((et) => {
+                        const link = `${bookingOrigin}/${acc.slug}/${et.slug}`;
+                        return (
+                          <div className="list-row" key={et.id}>
+                            <div className="row-main">
+                              <span className={`status-dot ${et.active ? "accent" : ""}`} />
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                  <span className="row-title">{et.name}</span>
+                                  <span className="badge">{et.duration_min}m</span>
+                                  {et.requires_approval && <span className="badge badge-warn">Approval</span>}
+                                </div>
+                                <div className="row-sub mono" style={{ fontSize: 11.5 }}>
+                                  <a href={link} target="_blank" rel="noreferrer">
+                                    {bookingOrigin.replace(/^https?:\/\//, "")}/{acc.slug}/{et.slug}
+                                  </a>
+                                  {et.location_value ? ` · ${et.location_value}` : ""}
+                                </div>
+                              </div>
+                            </div>
+                            <div style={{ display: "flex", gap: 6 }}>
+                              <Button className="btn btn-sm" onClick={() => copyText(`et-${et.id}`, link)}>
+                                {copiedKey === `et-${et.id}` ? "Copied" : "Copy link"}
+                              </Button>
+                              <Button className="btn btn-sm" onClick={() => setPreviewET(previewET?.id === et.id ? null : et)}>
+                                {previewET?.id === et.id ? "Hide preview" : "Preview"}
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
-                  {!t.revoked_at ? (
-                    <Button className="btn btn-danger" onClick={async () => { await apiFetch(`/api/v1/tokens/${t.id}`, { method: "DELETE" }); await refreshAll(); }}>Revoke</Button>
+
+                  {previewET && (
+                    <div className="panel">
+                      <div className="panel-head">
+                        <span className="panel-title">Live embed preview · {previewET.name}</span>
+                        <Button className="btn btn-sm" onClick={() => setPreviewET(null)}>Close</Button>
+                      </div>
+                      <div className="panel-pad" style={{ background: "#ffffff", color: "#0f172a" }}>
+                        <Booking ownerSlug={acc.slug} eventSlug={previewET.slug} onBooked={() => refreshAll()} />
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {tab === "bookings" && (
+                <div className="panel">
+                  {filteredBookings.length === 0 ? (
+                    <div className="empty-state">No bookings matching this filter.</div>
                   ) : (
-                    <span className="badge">revoked</span>
+                    filteredBookings.map((b) => (
+                      <div className="list-row" key={b.id}>
+                        <div className="row-main">
+                          <span
+                            className={`status-dot ${
+                              b.status === "confirmed" ? "ok" : b.status === "pending_approval" ? "warn" : "danger"
+                            }`}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <span className="row-title">{b.attendees?.[0]?.name || "Invitee"}</span>
+                              <span className="muted" style={{ fontSize: 12 }}>{b.attendees?.[0]?.email}</span>
+                              <span className={`badge ${b.status === "confirmed" ? "badge-ok" : "badge-warn"}`}>
+                                {b.status}
+                              </span>
+                              {b.external_event_id && <span className="badge badge-accent">Synced</span>}
+                            </div>
+                            <div className="row-sub mono" style={{ fontSize: 11.5 }}>
+                              {new Date(b.start_utc * 1000).toLocaleString(undefined, { timeZone: acc.timezone })} ({acc.timezone})
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          {b.status === "pending_approval" && (
+                            <>
+                              <Button className="btn btn-sm btn-primary" onClick={async () => { await apiFetch(`/api/v1/bookings/${b.id}/approve`, { method: "POST" }); await refreshAll(); }}>Approve</Button>
+                              <Button className="btn btn-sm btn-danger" onClick={async () => { await apiFetch(`/api/v1/bookings/${b.id}/decline`, { method: "POST" }); await refreshAll(); }}>Decline</Button>
+                            </>
+                          )}
+                          {b.status === "confirmed" && (
+                            <>
+                              <Button className="btn btn-sm" onClick={async () => { await apiFetch(`/api/v1/bookings/${b.id}/no-show`, { method: "POST" }); await refreshAll(); }}>No-show</Button>
+                              <Button className="btn btn-sm btn-danger" onClick={async () => { await apiFetch(`/api/v1/bookings/${b.id}/cancel`, { method: "POST" }); await refreshAll(); }}>Cancel</Button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))
                   )}
                 </div>
-              ))}
-            </div>
+              )}
 
-            <div className="card">
-              <h2 style={{ marginTop: 0 }}>Embed Components</h2>
-              <div className="muted">React component (Visirent, Quarry, custom apps)</div>
-              <pre className="code-box">{`import { Booking } from "@visical/booking";
+              {tab === "calendars" && (
+                <CalendarsTab connections={connections} onRefresh={refreshAll} onError={setError} />
+              )}
+
+              {tab === "schedules" && (
+                <SchedulesTab schedules={schedules} defaultTimezone={acc.timezone} onRefresh={refreshAll} onError={setError} />
+              )}
+
+              {tab === "resources" && (
+                <>
+                  {showNewRes && (
+                    <div className="panel">
+                      <div className="panel-head">
+                        <h2 className="panel-title">New bookable resource</h2>
+                      </div>
+                      <form onSubmit={handleCreateResource} className="panel-pad" style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+                        <div style={{ flex: 1, minWidth: 180 }}>
+                          <label className="field-label">Resource name</label>
+                          <input className="input" placeholder="Unit 4B Tour" required value={newResName} onChange={(e) => setNewResName(e.target.value)} />
+                        </div>
+                        <div style={{ flex: 1, minWidth: 160 }}>
+                          <label className="field-label">URL slug</label>
+                          <input className="input mono" placeholder="unit-4b" required value={newResSlug} onChange={(e) => setNewResSlug(e.target.value)} />
+                        </div>
+                        <Button className="btn btn-primary" type="submit">Create</Button>
+                      </form>
+                    </div>
+                  )}
+
+                  <div className="panel">
+                    {resources.length === 0 ? (
+                      <div className="empty-state">
+                        No resources yet. Model rental units, meeting rooms, or delivery windows without creating fake calendar accounts.
+                      </div>
+                    ) : (
+                      resources.map((r) => (
+                        <div className="list-row" key={r.id}>
+                          <div className="row-main">
+                            <span className="status-dot accent" />
+                            <div>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                <span className="row-title">{r.name}</span>
+                                <span className="badge">/{r.slug}</span>
+                              </div>
+                              <div className="row-sub mono" style={{ fontSize: 11.5 }}>{r.timezone}</div>
+                            </div>
+                          </div>
+                          <Button
+                            className="btn btn-sm btn-danger"
+                            onClick={async () => {
+                              await apiFetch(`/api/v1/resources/${r.id}`, { method: "DELETE" });
+                              await refreshAll();
+                            }}
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
+
+              {tab === "agents" && (
+                <div className="grid-2">
+                  <div className="panel">
+                    <div className="panel-head">
+                      <h2 className="panel-title">Agent &amp; API Tokens</h2>
+                      <span className="badge">CLI · MCP</span>
+                    </div>
+                    <div className="panel-pad stack" style={{ gap: 10 }}>
+                      <form onSubmit={handleCreateToken} className="stack" style={{ gap: 8 }}>
+                        <input className="input" placeholder="Token name (e.g. Claude Assistant)" required value={newTokenName} onChange={(e) => setNewTokenName(e.target.value)} />
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <select className="input" value={newTokenScope} onChange={(e) => setNewTokenScope(e.target.value as "read" | "propose" | "act")}>
+                            <option value="read">read — inspect only</option>
+                            <option value="propose">propose — lands in host approval</option>
+                            <option value="act">act — full management</option>
+                          </select>
+                          <Button className="btn btn-primary" type="submit">Create</Button>
+                        </div>
+                      </form>
+                      {createdRawToken && (
+                        <pre className="code-box">export VISICAL_TOKEN="{createdRawToken}"</pre>
+                      )}
+                    </div>
+                    {tokens.length > 0 && (
+                      <div style={{ borderTop: "1px solid var(--border)" }}>
+                        {tokens.map((t) => (
+                          <div className="list-row" key={t.id}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <span className="row-title">{t.name}</span>
+                              <span className="badge badge-accent">{t.scope}</span>
+                            </div>
+                            {!t.revoked_at ? (
+                              <Button className="btn btn-sm btn-danger" onClick={async () => { await apiFetch(`/api/v1/tokens/${t.id}`, { method: "DELETE" }); await refreshAll(); }}>Revoke</Button>
+                            ) : (
+                              <span className="badge">revoked</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="panel">
+                    <div className="panel-head">
+                      <h2 className="panel-title">Embed Components</h2>
+                      <span className="badge">@visical/booking</span>
+                    </div>
+                    <div className="panel-pad stack" style={{ gap: 12 }}>
+                      <div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                          <span className="field-label" style={{ margin: 0 }}>React component</span>
+                          <Button
+                            className="btn btn-sm btn-ghost"
+                            onClick={() =>
+                              copyText(
+                                "embed-react",
+                                `import { Booking } from "@visical/booking";\n\n<Booking\n  apiBaseUrl="${bookingOrigin}"\n  ownerSlug="${acc.slug}"\n  eventSlug="${eventTypes[0]?.slug || "30min"}"\n  onBooked={(b) => console.log(b)}\n/>`,
+                              )
+                            }
+                          >
+                            {copiedKey === "embed-react" ? "Copied" : "Copy"}
+                          </Button>
+                        </div>
+                        <pre className="code-box">{`import { Booking } from "@visical/booking";
 
 <Booking
   apiBaseUrl="${bookingOrigin}"
@@ -549,57 +861,103 @@ function HostApp() {
   eventSlug="${eventTypes[0]?.slug || "30min"}"
   onBooked={(b) => console.log(b)}
 />`}</pre>
-              <div className="muted" style={{ marginTop: 12 }}>Plain iframe embed (any website)</div>
-              <pre className="code-box">{`<iframe
+                      </div>
+                      <div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                          <span className="field-label" style={{ margin: 0 }}>Iframe embed</span>
+                          <Button
+                            className="btn btn-sm btn-ghost"
+                            onClick={() =>
+                              copyText(
+                                "embed-iframe",
+                                `<iframe src="${bookingOrigin}/embed/${acc.slug}/${eventTypes[0]?.slug || "30min"}" style="width:100%;height:620px;border:0;border-radius:10px"></iframe>`,
+                              )
+                            }
+                          >
+                            {copiedKey === "embed-iframe" ? "Copied" : "Copy"}
+                          </Button>
+                        </div>
+                        <pre className="code-box">{`<iframe
   src="${bookingOrigin}/embed/${acc.slug}/${eventTypes[0]?.slug || "30min"}"
   style="width:100%;height:620px;border:0;border-radius:10px"
 ></iframe>`}</pre>
-            </div>
-
-            <div className="card">
-              <h2 style={{ marginTop: 0 }}>Own Domain & Webhooks</h2>
-              <form onSubmit={handleCreateDomain} style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-                <input className="input" placeholder="book.yourdomain.com" required value={newDomain} onChange={(e) => setNewDomain(e.target.value)} />
-                <Button className="btn" type="submit">Add</Button>
-              </form>
-              {domains.map((d) => (
-                <div className="row" key={d.id}>
-                  <span><strong>{d.domain}</strong> <span className="badge">no branding</span></span>
-                  <Button className="btn btn-danger" onClick={async () => { await apiFetch(`/api/v1/custom-domains/${d.id}`, { method: "DELETE" }); await refreshAll(); }}>Remove</Button>
-                </div>
-              ))}
-
-              <h3 style={{ marginBottom: 8 }}>Signed Webhooks</h3>
-              <form onSubmit={handleCreateWebhook} style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-                <input className="input" placeholder="https://example.com/webhooks/visical" required value={newWebhookURL} onChange={(e) => setNewWebhookURL(e.target.value)} />
-                <Button className="btn" type="submit">Add</Button>
-              </form>
-              {webhooks.map((w) => (
-                <div className="row" key={w.id}>
-                  <span style={{ fontSize: "0.84rem", wordBreak: "break-all" }}>{w.url}</span>
-                  <Button className="btn btn-danger" onClick={async () => { await apiFetch(`/api/v1/webhooks/${w.id}`, { method: "DELETE" }); await refreshAll(); }}>Delete</Button>
-                </div>
-              ))}
-            </div>
-
-            <div className="card">
-              <h2 style={{ marginTop: 0 }}>Recent Changes & Undo</h2>
-              {audit.slice(0, 10).map((a) => (
-                <div className="row" key={a.id}>
-                  <div style={{ fontSize: "0.85rem" }}>
-                    <strong>{a.actor_type}</strong> · {a.action} {a.entity_type}
+                      </div>
+                    </div>
                   </div>
-                  {!a.undone_at && ["schedule", "event_type", "resource"].includes(a.entity_type) && (
-                    <Button className="btn" onClick={async () => { await apiFetch(`/api/v1/audit/${a.id}/undo`, { method: "POST" }); await refreshAll(); }}>
-                      Undo
-                    </Button>
-                  )}
+
+                  <div className="panel">
+                    <div className="panel-head">
+                      <h2 className="panel-title">Custom Domains &amp; Webhooks</h2>
+                    </div>
+                    <div className="panel-pad stack" style={{ gap: 14 }}>
+                      <div>
+                        <label className="field-label">Own domain (zero VisiCal branding)</label>
+                        <form onSubmit={handleCreateDomain} style={{ display: "flex", gap: 8 }}>
+                          <input className="input mono" placeholder="book.yourdomain.com" required value={newDomain} onChange={(e) => setNewDomain(e.target.value)} />
+                          <Button className="btn" type="submit">Add</Button>
+                        </form>
+                      </div>
+                      {domains.length > 0 && (
+                        <div style={{ border: "1px solid var(--border)", borderRadius: 6 }}>
+                          {domains.map((d) => (
+                            <div className="list-row" key={d.id}>
+                              <span className="mono" style={{ fontSize: 12.5 }}>{d.domain}</span>
+                              <Button className="btn btn-sm btn-danger" onClick={async () => { await apiFetch(`/api/v1/custom-domains/${d.id}`, { method: "DELETE" }); await refreshAll(); }}>Remove</Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="field-label">Signed webhook endpoints (HMAC-SHA256)</label>
+                        <form onSubmit={handleCreateWebhook} style={{ display: "flex", gap: 8 }}>
+                          <input className="input mono" placeholder="https://example.com/webhooks/visical" required value={newWebhookURL} onChange={(e) => setNewWebhookURL(e.target.value)} />
+                          <Button className="btn" type="submit">Add</Button>
+                        </form>
+                      </div>
+                      {webhooks.length > 0 && (
+                        <div style={{ border: "1px solid var(--border)", borderRadius: 6 }}>
+                          {webhooks.map((w) => (
+                            <div className="list-row" key={w.id}>
+                              <span className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>{w.url}</span>
+                              <Button className="btn btn-sm btn-danger" onClick={async () => { await apiFetch(`/api/v1/webhooks/${w.id}`, { method: "DELETE" }); await refreshAll(); }}>Delete</Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="panel">
+                    <div className="panel-head">
+                      <h2 className="panel-title">Audit Log &amp; Undo</h2>
+                    </div>
+                    {audit.length === 0 ? (
+                      <div className="empty-state">No changes recorded yet.</div>
+                    ) : (
+                      audit.slice(0, 10).map((a) => (
+                        <div className="list-row" key={a.id}>
+                          <div>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              <span className="badge">{a.actor_type}</span>
+                              <span className="row-title" style={{ fontSize: 12.5 }}>{a.action} {a.entity_type}</span>
+                            </div>
+                          </div>
+                          {!a.undone_at && ["schedule", "event_type", "resource"].includes(a.entity_type) && (
+                            <Button className="btn btn-sm" onClick={async () => { await apiFetch(`/api/v1/audit/${a.id}/undo`, { method: "POST" }); await refreshAll(); }}>
+                              Undo
+                            </Button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
-              ))}
+              )}
             </div>
           </div>
-        </TabsPanel>
-      </Tabs>
+        )}
+      </main>
     </div>
   );
 }

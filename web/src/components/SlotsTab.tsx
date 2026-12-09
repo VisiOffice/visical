@@ -28,7 +28,6 @@ export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
   const [markdownText, setMarkdownText] = useState("");
   const [copiedMode, setCopiedMode] = useState<"plain" | "md" | null>(null);
 
-  // Drag-selection state: dragging paints either add or remove across open slots.
   const draggingRef = useRef(false);
   const dragModeRef = useRef<"add" | "remove">("add");
 
@@ -56,7 +55,6 @@ export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
       .catch((err) => onError(err instanceof Error ? err.message : "Failed to load open slots"));
   }, [account.slug, activeET?.id, weekOffset]);
 
-  // Auto-format email text whenever selection changes.
   useEffect(() => {
     if (!activeET || selected.size === 0) {
       setPlainText("");
@@ -82,18 +80,15 @@ export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
   }, [selected, slots, activeET?.id, account.timezone, use24h]);
 
   const columns = useMemo(() => {
-    const map = new Map<string, { label: string; items: SlotInterval[] }>();
+    const map = new Map<string, { dow: string; date: string; items: SlotInterval[] }>();
     for (const s of slots) {
       const k = dayKey(s.start_utc, account.timezone);
       let entry = map.get(k);
       if (!entry) {
+        const dt = new Date(s.start_utc * 1000);
         entry = {
-          label: new Intl.DateTimeFormat(undefined, {
-            timeZone: account.timezone,
-            weekday: "short",
-            month: "short",
-            day: "numeric",
-          }).format(new Date(s.start_utc * 1000)),
+          dow: new Intl.DateTimeFormat(undefined, { timeZone: account.timezone, weekday: "short" }).format(dt),
+          date: new Intl.DateTimeFormat(undefined, { timeZone: account.timezone, month: "short", day: "numeric" }).format(dt),
           items: [],
         };
         map.set(k, entry);
@@ -102,6 +97,8 @@ export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
     }
     return Array.from(map.entries());
   }, [slots, account.timezone]);
+
+  const sortedSelected = useMemo(() => Array.from(selected).sort((a, b) => a - b), [selected]);
 
   function applyDrag(startUTC: number) {
     setSelected((prev) => {
@@ -123,6 +120,21 @@ export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
     applyDrag(startUTC);
   }
 
+  function fmtTime(utcSec: number) {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: account.timezone,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: !use24h,
+    }).format(new Date(utcSec * 1000));
+  }
+
+  function fmtChip(utcSec: number) {
+    const dt = new Date(utcSec * 1000);
+    const d = new Intl.DateTimeFormat(undefined, { timeZone: account.timezone, weekday: "short", day: "numeric" }).format(dt);
+    return `${d} · ${fmtTime(utcSec)}`;
+  }
+
   async function copy(mode: "plain" | "md") {
     const text = mode === "plain" ? plainText : markdownText;
     if (!text) return;
@@ -132,19 +144,14 @@ export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card">
-        <div className="section-header" style={{ marginBottom: 12 }}>
-          <div>
-            <h2 style={{ margin: 0 }}>Slots — Offer Specific Times</h2>
-            <p className="muted" style={{ margin: "4px 0 0" }}>
-              Click or drag across open times below to paste one-click bookable slots straight into an email.
-            </p>
-          </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+    <div className="slots-workspace">
+      {/* Left main canvas: unified week grid with a SINGLE smooth scroll (zero per-column scrollbars) */}
+      <div className="slots-main">
+        <div className="slots-toolbar">
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <select
               className="input"
-              style={{ width: 210 }}
+              style={{ width: 210, padding: "5px 9px", fontSize: 12.5 }}
               value={activeET?.id || ""}
               onChange={(e) => {
                 setEventTypeId(e.target.value);
@@ -157,75 +164,138 @@ export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
                 </option>
               ))}
             </select>
-            <Button className="btn" onClick={() => setWeekOffset((w) => Math.max(0, w - 1))} disabled={weekOffset === 0}>
-              ← Prev week
-            </Button>
-            <Button className="btn" onClick={() => setWeekOffset((w) => w + 1)}>
-              Next week →
-            </Button>
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.85rem" }}>
-              <input type="checkbox" checked={use24h} onChange={(e) => setUse24h(e.target.checked)} />
-              24h
-            </label>
+
+            <div className="segmented">
+              <button
+                type="button"
+                className="seg-btn"
+                onClick={() => setWeekOffset((w) => Math.max(0, w - 1))}
+                disabled={weekOffset === 0}
+                style={{ opacity: weekOffset === 0 ? 0.4 : 1 }}
+              >
+                ← Prev
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${weekOffset === 0 ? "active" : ""}`}
+                onClick={() => setWeekOffset(0)}
+              >
+                This week
+              </button>
+              <button type="button" className="seg-btn" onClick={() => setWeekOffset((w) => w + 1)}>
+                Next →
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div className="segmented" aria-label="Time format">
+              <button type="button" className={`seg-btn ${!use24h ? "active" : ""}`} onClick={() => setUse24h(false)}>
+                12h
+              </button>
+              <button type="button" className={`seg-btn ${use24h ? "active" : ""}`} onClick={() => setUse24h(true)}>
+                24h
+              </button>
+            </div>
             {selected.size > 0 && (
-              <Button className="btn" onClick={() => setSelected(new Set())}>
+              <Button className="btn btn-sm" onClick={() => setSelected(new Set())}>
                 Clear ({selected.size})
               </Button>
             )}
           </div>
         </div>
 
-        {columns.length === 0 ? (
-          <p className="muted">No open slots in this 7-day window.</p>
-        ) : (
-          <div className="week-grid" style={{ userSelect: "none" }}>
-            {columns.map(([k, col]) => (
-              <div className="week-col" key={k}>
-                <div className="week-col-header">{col.label}</div>
-                <div className="week-col-slots">
-                  {col.items.map((s) => {
-                    const isSelected = selected.has(s.start_utc);
-                    const timeLabel = new Intl.DateTimeFormat(undefined, {
-                      timeZone: account.timezone,
-                      hour: "numeric",
-                      minute: "2-digit",
-                      hour12: !use24h,
-                    }).format(new Date(s.start_utc * 1000));
-                    return (
-                      <button
-                        key={s.start_utc}
-                        type="button"
-                        className={`week-slot ${isSelected ? "selected" : ""}`}
-                        onPointerDown={() => handlePointerDown(s.start_utc)}
-                        onPointerEnter={() => handlePointerEnter(s.start_utc)}
-                      >
-                        {timeLabel}
-                      </button>
-                    );
-                  })}
+        <div className="slots-board-scroll">
+          {columns.length === 0 ? (
+            <div className="panel">
+              <div className="empty-state">No open slots in this 7-day window.</div>
+            </div>
+          ) : (
+            <div className="slots-week-grid">
+              {columns.map(([k, col]) => (
+                <div className="slots-day-col" key={k}>
+                  <div className="slots-day-head">
+                    <span className="slots-day-dow">{col.dow}</span>
+                    <span className="slots-day-date">{col.date}</span>
+                  </div>
+                  <div className="slots-day-list">
+                    {col.items.map((s) => {
+                      const isSelected = selected.has(s.start_utc);
+                      return (
+                        <button
+                          key={s.start_utc}
+                          type="button"
+                          className={`slot-cell ${isSelected ? "selected" : ""}`}
+                          onPointerDown={() => handlePointerDown(s.start_utc)}
+                          onPointerEnter={() => handlePointerEnter(s.start_utc)}
+                        >
+                          {fmtTime(s.start_utc)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
-      {plainText && (
-        <div className="card">
-          <div className="section-header" style={{ marginBottom: 10 }}>
-            <strong>Ready to paste ({selected.size} times · {account.timezone})</strong>
+      {/* Sticky right inspector rail: always ready to paste into email */}
+      <aside className="slots-rail" aria-label="Selected email times">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <span className="panel-title">Email snippet</span>
+          <span className={`badge ${selected.size > 0 ? "badge-accent" : ""}`}>
+            {selected.size} selected
+          </span>
+        </div>
+
+        {sortedSelected.length === 0 ? (
+          <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+            Click or drag across any open times on the left to generate clean, one-click bookable links ready to paste into an email.
+          </div>
+        ) : (
+          <>
+            <div className="chip-wrap">
+              {sortedSelected.map((u) => (
+                <span className="selected-chip" key={u}>
+                  <span>{fmtChip(u)}</span>
+                  <button
+                    type="button"
+                    aria-label="Remove slot"
+                    onClick={() =>
+                      setSelected((prev) => {
+                        const next = new Set(prev);
+                        next.delete(u);
+                        return next;
+                      })
+                    }
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+
+            <pre className="code-box" style={{ whiteSpace: "pre-wrap", minHeight: 170 }}>
+              {plainText || "Formatting…"}
+            </pre>
+
             <div style={{ display: "flex", gap: 8 }}>
-              <Button className="btn btn-primary" onClick={() => copy("plain")}>
+              <Button className="btn btn-primary" style={{ flex: 1 }} onClick={() => copy("plain")} disabled={!plainText}>
                 {copiedMode === "plain" ? "Copied!" : "Copy plain text"}
               </Button>
-              <Button className="btn" onClick={() => copy("md")}>
-                {copiedMode === "md" ? "Copied!" : "Copy Markdown"}
+              <Button className="btn" onClick={() => copy("md")} disabled={!markdownText}>
+                {copiedMode === "md" ? "Copied!" : "Markdown"}
               </Button>
             </div>
-          </div>
-          <pre className="code-box">{plainText}</pre>
+          </>
+        )}
+
+        <div className="muted mono" style={{ fontSize: 11, marginTop: "auto", paddingTop: 12, borderTop: "1px solid var(--border)" }}>
+          Timezone: {account.timezone}
         </div>
-      )}
+      </aside>
     </div>
   );
 }

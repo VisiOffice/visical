@@ -37,10 +37,7 @@ export function SchedulesTab({ schedules, defaultTimezone, onRefresh, onError }:
   const [overrides, setOverrides] = useState<DateOverride[]>([]);
   const [savedNotice, setSavedNotice] = useState(false);
 
-  // New schedule form
   const [newName, setNewName] = useState("");
-
-  // New date override form
   const [ovDate, setOvDate] = useState("");
   const [ovUnavailable, setOvUnavailable] = useState(true);
   const [ovStart, setOvStart] = useState("10:00");
@@ -157,12 +154,15 @@ export function SchedulesTab({ schedules, defaultTimezone, onRefresh, onError }:
   }
 
   return (
-    <div className="grid-sidebar">
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Schedules</h3>
-        {schedules.map((s) => (
-          <div className="row" key={s.id}>
+    <div className="schedules-layout">
+      <div className="panel">
+        <div className="panel-head">
+          <h2 className="panel-title">Named schedules</h2>
+        </div>
+        <div>
+          {schedules.map((s) => (
             <button
+              key={s.id}
               type="button"
               className={`list-select-btn ${active?.id === s.id ? "active" : ""}`}
               onClick={() => setSelectedId(s.id)}
@@ -170,35 +170,35 @@ export function SchedulesTab({ schedules, defaultTimezone, onRefresh, onError }:
               <span>{s.name}</span>
               {s.is_default && <span className="badge badge-ok">Default</span>}
             </button>
-          </div>
-        ))}
-
-        <form onSubmit={createSchedule} style={{ marginTop: 14, display: "flex", gap: 8 }}>
+          ))}
+        </div>
+        <form onSubmit={createSchedule} style={{ padding: 10, borderTop: "1px solid var(--border)", display: "flex", gap: 6 }}>
           <input
             className="input"
-            placeholder="New schedule name"
+            style={{ padding: "5px 8px", fontSize: 12.5 }}
+            placeholder="New schedule…"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
           />
-          <Button className="btn" type="submit">Add</Button>
+          <Button className="btn btn-sm" type="submit">Add</Button>
         </form>
       </div>
 
       {active && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className="card">
-            <div className="section-header" style={{ marginBottom: 14 }}>
-              <div style={{ display: "flex", gap: 10, flex: 1, flexWrap: "wrap" }}>
+        <div className="stack">
+          <div className="panel">
+            <div className="panel-head">
+              <div style={{ display: "flex", gap: 8, flex: 1, flexWrap: "wrap" }}>
                 <input
                   className="input"
-                  style={{ maxWidth: 220 }}
+                  style={{ maxWidth: 200, padding: "5px 9px", fontSize: 12.5 }}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   aria-label="Schedule name"
                 />
                 <input
-                  className="input"
-                  style={{ maxWidth: 220 }}
+                  className="input mono"
+                  style={{ maxWidth: 210, padding: "5px 9px", fontSize: 12 }}
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
                   aria-label="Schedule timezone"
@@ -209,103 +209,110 @@ export function SchedulesTab({ schedules, defaultTimezone, onRefresh, onError }:
               </Button>
             </div>
 
-            <h3 style={{ margin: "0 0 8px", fontSize: "0.95rem" }}>Weekly Hours</h3>
-            {WEEKDAYS.map((label, wd) => {
-              const dayWins = windowsForDay(wd);
-              const enabled = dayWins.length > 0;
-              return (
-                <div className="row" key={label} style={{ alignItems: "flex-start" }}>
-                  <label style={{ display: "flex", alignItems: "center", gap: 8, width: 120, paddingTop: 6, fontSize: "0.9rem" }}>
-                    <input
-                      type="checkbox"
-                      checked={enabled}
-                      onChange={(e) => toggleDay(wd, e.target.checked)}
-                    />
-                    <strong>{label.slice(0, 3)}</strong>
-                  </label>
-                  <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
-                    {!enabled ? (
-                      <span className="muted" style={{ paddingTop: 6 }}>Unavailable</span>
-                    ) : (
-                      dayWins.map((w, idx) => (
-                        <div key={idx} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                          <input
-                            type="time"
-                            className="input"
-                            style={{ width: 120 }}
-                            value={minToTimeStr(w.start_min)}
-                            onChange={(e) => updateInterval(wd, idx, "start_min", timeStrToMin(e.target.value))}
-                          />
-                          <span className="muted">–</span>
-                          <input
-                            type="time"
-                            className="input"
-                            style={{ width: 120 }}
-                            value={minToTimeStr(w.end_min)}
-                            onChange={(e) => updateInterval(wd, idx, "end_min", timeStrToMin(e.target.value))}
-                          />
-                          <button type="button" className="btn" onClick={() => removeInterval(wd, idx)}>
-                            ×
-                          </button>
-                          {idx === dayWins.length - 1 && (
-                            <button type="button" className="btn" onClick={() => addInterval(wd)}>
-                              + Split
+            <div>
+              {WEEKDAYS.map((label, wd) => {
+                const dayWins = windowsForDay(wd);
+                const enabled = dayWins.length > 0;
+                return (
+                  <div className="list-row" key={label} style={{ alignItems: "flex-start" }}>
+                    <label style={{ display: "flex", alignItems: "center", gap: 8, width: 112, paddingTop: 5, fontSize: 13, cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        onChange={(e) => toggleDay(wd, e.target.checked)}
+                      />
+                      <span style={{ fontWeight: 550 }}>{label.slice(0, 3)}</span>
+                    </label>
+                    <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+                      {!enabled ? (
+                        <span className="muted" style={{ paddingTop: 5 }}>Unavailable</span>
+                      ) : (
+                        dayWins.map((w, idx) => (
+                          <div key={idx} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <input
+                              type="time"
+                              className="input mono"
+                              style={{ width: 116, padding: "5px 8px", fontSize: 12 }}
+                              value={minToTimeStr(w.start_min)}
+                              onChange={(e) => updateInterval(wd, idx, "start_min", timeStrToMin(e.target.value))}
+                            />
+                            <span className="muted">–</span>
+                            <input
+                              type="time"
+                              className="input mono"
+                              style={{ width: 116, padding: "5px 8px", fontSize: 12 }}
+                              value={minToTimeStr(w.end_min)}
+                              onChange={(e) => updateInterval(wd, idx, "end_min", timeStrToMin(e.target.value))}
+                            />
+                            <button type="button" className="btn btn-sm btn-ghost" onClick={() => removeInterval(wd, idx)}>
+                              ×
                             </button>
-                          )}
-                        </div>
-                      ))
-                    )}
+                            {idx === dayWins.length - 1 && (
+                              <button type="button" className="btn btn-sm btn-ghost" onClick={() => addInterval(wd)}>
+                                + Split
+                              </button>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
 
-          <div className="card">
-            <h3 style={{ marginTop: 0, fontSize: "0.95rem" }}>Date Overrides</h3>
-            <p className="muted" style={{ marginTop: 0, fontSize: "0.85rem" }}>
-              Block a day off or set custom hours for a single date. Remember to click Save schedule above.
-            </p>
-            <form onSubmit={addOverride} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
-              <input type="date" className="input" style={{ width: 155 }} required value={ovDate} onChange={(e) => setOvDate(e.target.value)} />
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.85rem" }}>
-                <input type="checkbox" checked={ovUnavailable} onChange={(e) => setOvUnavailable(e.target.checked)} />
-                Day off
-              </label>
-              {!ovUnavailable && (
-                <>
-                  <input type="time" className="input" style={{ width: 115 }} value={ovStart} onChange={(e) => setOvStart(e.target.value)} />
-                  <span className="muted">–</span>
-                  <input type="time" className="input" style={{ width: 115 }} value={ovEnd} onChange={(e) => setOvEnd(e.target.value)} />
-                </>
-              )}
-              <Button className="btn" type="submit">Add override</Button>
-            </form>
-
-            {overrides.length === 0 ? (
-              <p className="muted" style={{ margin: 0, fontSize: "0.85rem" }}>No date overrides.</p>
-            ) : (
-              overrides.map((ov) => (
-                <div className="row" key={ov.date_ymd}>
-                  <div>
-                    <strong>{formatYMD(ov.date_ymd)}</strong>{" "}
-                    {ov.unavailable ? (
-                      <span className="badge badge-warn">Unavailable</span>
-                    ) : (
-                      <span className="badge">
-                        {(ov.windows || []).map((w) => `${minToTimeStr(w.start_min)}–${minToTimeStr(w.end_min)}`).join(", ")}
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    onClick={() => setOverrides((prev) => prev.filter((x) => x.date_ymd !== ov.date_ymd))}
-                  >
-                    Remove
-                  </button>
+          <div className="panel">
+            <div className="panel-head">
+              <div>
+                <h2 className="panel-title">Date overrides</h2>
+                <div className="muted" style={{ fontSize: 12, marginTop: 1 }}>
+                  Block a day off or set custom hours for a single date, then click Save schedule.
                 </div>
-              ))
+              </div>
+            </div>
+            <div className="panel-pad">
+              <form onSubmit={addOverride} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <input type="date" className="input mono" style={{ width: 150, padding: "5px 8px", fontSize: 12 }} required value={ovDate} onChange={(e) => setOvDate(e.target.value)} />
+                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-secondary)", cursor: "pointer" }}>
+                  <input type="checkbox" checked={ovUnavailable} onChange={(e) => setOvUnavailable(e.target.checked)} />
+                  Day off
+                </label>
+                {!ovUnavailable && (
+                  <>
+                    <input type="time" className="input mono" style={{ width: 110, padding: "5px 8px", fontSize: 12 }} value={ovStart} onChange={(e) => setOvStart(e.target.value)} />
+                    <span className="muted">–</span>
+                    <input type="time" className="input mono" style={{ width: 110, padding: "5px 8px", fontSize: 12 }} value={ovEnd} onChange={(e) => setOvEnd(e.target.value)} />
+                  </>
+                )}
+                <Button className="btn btn-sm" type="submit">Add override</Button>
+              </form>
+            </div>
+
+            {overrides.length > 0 && (
+              <div style={{ borderTop: "1px solid var(--border)" }}>
+                {overrides.map((ov) => (
+                  <div className="list-row" key={ov.date_ymd}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span className="mono" style={{ fontWeight: 550 }}>{formatYMD(ov.date_ymd)}</span>
+                      {ov.unavailable ? (
+                        <span className="badge badge-warn">Unavailable</span>
+                      ) : (
+                        <span className="badge">
+                          {(ov.windows || []).map((w) => `${minToTimeStr(w.start_min)}–${minToTimeStr(w.end_min)}`).join(", ")}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => setOverrides((prev) => prev.filter((x) => x.date_ymd !== ov.date_ymd))}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>

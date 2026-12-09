@@ -124,6 +124,13 @@ func (g *GoogleProvider) postTokenForm(ctx context.Context, form url.Values) (To
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
+		var ge struct {
+			Error       string `json:"error"`
+			Description string `json:"error_description"`
+		}
+		if json.Unmarshal(raw, &ge) == nil && ge.Error != "" {
+			return TokenSet{}, fmt.Errorf("google token endpoint HTTP %d (%s: %s)", resp.StatusCode, ge.Error, ge.Description)
+		}
 		return TokenSet{}, fmt.Errorf("google token endpoint HTTP %d", resp.StatusCode)
 	}
 	var out struct {

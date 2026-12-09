@@ -68,58 +68,55 @@ export function CalendarsTab({ connections, onRefresh, onError }: CalendarsTabPr
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card">
-        <div className="section-header">
+    <div className="stack">
+      <div className="panel">
+        <div className="panel-head">
           <div>
-            <h2 style={{ margin: 0 }}>Connected Calendars</h2>
-            <p className="muted" style={{ margin: "4px 0 0" }}>
-              Check any number of calendars for conflicts and choose one calendar to receive booked events.
-            </p>
+            <h2 className="panel-title">Connect a calendar provider</h2>
+            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+              Check primary &amp; secondary calendars for conflicts, write confirmed bookings, and sync host moves automatically.
+            </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Button className="btn btn-primary" onClick={() => startConnect("google")}>
-              + Connect Google Calendar
+              + Google Calendar
             </Button>
-            <Button className="btn btn-primary" onClick={() => startConnect("microsoft")}>
-              + Connect Microsoft 365 / Outlook
+            <Button className="btn" onClick={() => startConnect("microsoft")}>
+              + Microsoft 365 / Outlook
             </Button>
           </div>
         </div>
-
         {statusMsg && (
-          <div className="banner-ok" style={{ marginTop: 12 }}>
-            {statusMsg}
+          <div className="panel-pad">
+            <div className="banner-ok">{statusMsg}</div>
           </div>
         )}
       </div>
 
       {connections.length === 0 ? (
-        <div className="card">
-          <p className="muted" style={{ margin: 0 }}>
-            No calendars connected yet. VisiCal still prevents double bookings against its own booking
-            records, and connecting Google or Microsoft 365 adds live conflict checking and calendar write-back.
-          </p>
+        <div className="panel">
+          <div className="empty-state">
+            No external calendars connected yet. VisiCal still prevents double-booking against its own bookings, and connecting Google or Outlook adds live conflict checks and calendar write-back.
+          </div>
         </div>
       ) : (
         connections.map((conn) => (
-          <div className="card" key={conn.id}>
-            <div className="section-header" style={{ marginBottom: 12 }}>
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <strong style={{ textTransform: "capitalize" }}>{conn.provider}</strong>
-                  <span>{conn.provider_email}</span>
-                  <span className={`badge ${conn.status === "active" ? "badge-ok" : "badge-warn"}`}>
-                    {conn.status}
-                  </span>
-                </div>
+          <div className="panel" key={conn.id}>
+            <div className="panel-head">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span className={`status-dot ${conn.status === "active" ? "ok" : "warn"}`} />
+                <strong style={{ textTransform: "capitalize", fontSize: 13 }}>{conn.provider}</strong>
+                <span className="muted mono" style={{ fontSize: 12 }}>{conn.provider_email}</span>
+                <span className={`badge ${conn.status === "active" ? "badge-ok" : "badge-warn"}`}>
+                  {conn.status}
+                </span>
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <Button className="btn" onClick={() => syncConnection(conn.id)}>
+              <div style={{ display: "flex", gap: 6 }}>
+                <Button className="btn btn-sm" onClick={() => syncConnection(conn.id)}>
                   Sync now
                 </Button>
                 <Button
-                  className="btn btn-danger"
+                  className="btn btn-sm btn-danger"
                   onClick={async () => {
                     await apiFetch(`/api/v1/connections/${conn.id}`, { method: "DELETE" });
                     await onRefresh();
@@ -131,23 +128,22 @@ export function CalendarsTab({ connections, onRefresh, onError }: CalendarsTabPr
             </div>
 
             {(conn.calendars || []).length === 0 ? (
-              <p className="muted" style={{ margin: 0 }}>No calendars discovered for this account.</p>
+              <div className="empty-state">No calendars discovered for this account.</div>
             ) : (
               (conn.calendars || []).map((cal) => (
-                <div className="row" key={cal.id}>
-                  <div>
-                    <strong>{cal.name || cal.external_id}</strong>
-                    {cal.write_bookings && (
-                      <span className="badge badge-ok" style={{ marginLeft: 8 }}>
-                        Receives bookings
-                      </span>
-                    )}
-                    <div className="muted" style={{ fontSize: "0.8rem" }}>
-                      {cal.external_id}
+                <div className="list-row" key={cal.id}>
+                  <div className="row-main">
+                    <span className={`status-dot ${cal.write_bookings ? "accent" : cal.check_conflicts ? "ok" : ""}`} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span className="row-title">{cal.name || cal.external_id}</span>
+                        {cal.write_bookings && <span className="badge badge-accent">Receives bookings</span>}
+                      </div>
+                      <div className="row-sub mono" style={{ fontSize: 11.5 }}>{cal.external_id}</div>
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.85rem", cursor: "pointer" }}>
+                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-secondary)", cursor: "pointer" }}>
                       <input
                         type="checkbox"
                         checked={cal.check_conflicts}
@@ -156,7 +152,7 @@ export function CalendarsTab({ connections, onRefresh, onError }: CalendarsTabPr
                       Check conflicts
                     </label>
                     {!cal.write_bookings && (
-                      <Button className="btn" onClick={() => setWriteTarget(cal)}>
+                      <Button className="btn btn-sm" onClick={() => setWriteTarget(cal)}>
                         Use for bookings
                       </Button>
                     )}

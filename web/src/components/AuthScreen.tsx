@@ -294,9 +294,12 @@ export function AuthScreen({
   }
 
   return (
-    <div className="app-shell" style={{ maxWidth: 440, paddingTop: 64 }}>
-      <div className="card">
-        <div className="brand" style={{ marginBottom: 6 }}>VisiCal</div>
+    <div className="auth-page">
+      <div className="auth-card">
+        <div className="brand-mark" style={{ marginBottom: 14, fontSize: 16 }}>
+          <span className="brand-glyph">V</span>
+          <span>VisiCal</span>
+        </div>
         {error && <div className="vc-error" style={{ marginBottom: 12 }}>{error}</div>}
         {info && <div className="banner-ok" style={{ marginBottom: 12 }}>{info}</div>}
 
