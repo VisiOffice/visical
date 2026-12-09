@@ -221,15 +221,17 @@ export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
                   <div className="slots-day-list">
                     {col.items.map((s) => {
                       const isSelected = selected.has(s.start_utc);
+                      const label = fmtTime(s.start_utc);
+                      const isOnHour = label.includes(":00");
                       return (
                         <button
                           key={s.start_utc}
                           type="button"
-                          className={`slot-cell ${isSelected ? "selected" : ""}`}
+                          className={`slot-cell ${isOnHour ? "on-hour" : "half-hour"} ${isSelected ? "selected" : ""}`}
                           onPointerDown={() => handlePointerDown(s.start_utc)}
                           onPointerEnter={() => handlePointerEnter(s.start_utc)}
                         >
-                          {fmtTime(s.start_utc)}
+                          {label}
                         </button>
                       );
                     })}
