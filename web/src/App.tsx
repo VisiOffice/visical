@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Booking } from "@visical/booking";
 import {
@@ -172,6 +172,8 @@ function HostApp() {
 
   const [showNewET, setShowNewET] = useState(false);
   const [showNewRes, setShowNewRes] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [previewET, setPreviewET] = useState<EventType | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -187,13 +189,12 @@ function HostApp() {
   const [newETLocation, setNewETLocation] = useState("Video call");
   const [newETApproval, setNewETApproval] = useState(false);
 
-  // Resource / token / domain / webhook forms
+  // Resource / token / webhook forms
   const [newResName, setNewResName] = useState("");
   const [newResSlug, setNewResSlug] = useState("");
   const [newTokenName, setNewTokenName] = useState("");
   const [newTokenScope, setNewTokenScope] = useState<"read" | "propose" | "act">("propose");
   const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
-  const [newDomain, setNewDomain] = useState("");
   const [newWebhookURL, setNewWebhookURL] = useState("");
 
   function setAppTheme(next: "dark" | "light") {
@@ -255,7 +256,25 @@ function HostApp() {
     refreshAll();
   }, []);
 
-  // Linear-style numeric keyboard shortcuts (1–7) when not focused in a form field.
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    }
+    function onEsc(e: KeyboardEvent) {
+      if (e.key === "Escape") setAccountMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [accountMenuOpen]);
+
+  // Linear-style numeric keyboard shortcuts (1–8) when not focused in a form field.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -335,21 +354,6 @@ function HostApp() {
     }
   }
 
-  async function handleCreateDomain(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    try {
-      await apiFetch("/api/v1/custom-domains", {
-        method: "POST",
-        body: JSON.stringify({ domain: newDomain, hide_branding: true }),
-      });
-      setNewDomain("");
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add custom domain");
-    }
-  }
-
   async function handleCreateWebhook(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -407,7 +411,7 @@ function HostApp() {
     calendars: { title: "Calendars", sub: `${connections.length} connected account${connections.length === 1 ? "" : "s"}` },
     schedules: { title: "Schedules", sub: `${schedules.length} availability rule set${schedules.length === 1 ? "" : "s"}` },
     resources: { title: "Resources", sub: "Calendar-free bookable units, rooms, and windows" },
-    agents: { title: "Developers", sub: "API tokens, CLI, MCP, embeds, domains & webhooks" },
+    agents: { title: "Developers", sub: "API tokens, CLI, MCP, embeds & signed webhooks" },
     settings: { title: "Settings", sub: "Profile, booking page branding, custom domains & preferences" },
   };
 
@@ -469,7 +473,6 @@ function HostApp() {
                   ["schedules", "Schedules", null, "5"],
                   ["resources", "Resources", resources.length || null, "6"],
                   ["agents", "Developers", null, "7"],
-                  ["settings", "Settings", null, "8"],
                 ] as Array<[TabKey, string, number | null, string]>
               ).map(([key, label, count, shortcut]) => (
                 <button
@@ -492,37 +495,111 @@ function HostApp() {
           </div>
         </nav>
 
-        <div className="sidebar-foot">
-          <div className="user-meta">
-            <span className="avatar">{initials}</span>
-            <div style={{ minWidth: 0 }}>
-              <div className="user-name">{acc.name}</div>
-              <div className="user-tz">{acc.timezone}</div>
+        <div className="sidebar-foot" ref={accountMenuRef}>
+          <button
+            type="button"
+            className="account-trigger"
+            aria-haspopup="menu"
+            aria-expanded={accountMenuOpen}
+            onClick={() => setAccountMenuOpen((o) => !o)}
+          >
+            <div className="user-meta">
+              <span className="avatar">{initials}</span>
+              <div style={{ minWidth: 0 }}>
+                <div className="user-name">{acc.name}</div>
+                <div className="user-email">{acc.email}</div>
+              </div>
             </div>
-          </div>
-          <div className="sidebar-actions">
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTab("settings")}>
-              Settings
-            </button>
-            <a href="/openapi.yaml" target="_blank" rel="noreferrer" className="btn btn-sm btn-ghost" style={{ textDecoration: "none" }}>
-              OpenAPI
-            </a>
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              style={{ marginLeft: "auto" }}
-              onClick={async () => {
-                if (authStatus.mode === "oidc") {
-                  await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-                } else {
-                  await apiFetch("/api/v1/auth/logout", { method: "POST" });
-                }
-                await refreshAll();
-              }}
-            >
-              Sign out
-            </button>
-          </div>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-secondary)", flexShrink: 0 }}>
+              <path d="M5.5 6L8 3.5L10.5 6M5.5 10L8 12.5L10.5 10" />
+            </svg>
+          </button>
+
+          {accountMenuOpen && (
+            <div className="account-popover" role="menu">
+              <div className="account-popover-head">
+                <span className="avatar">{initials}</span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="user-name">{acc.name}</div>
+                  <div className="user-email">{acc.email}</div>
+                </div>
+              </div>
+
+              <div className="account-popover-group">
+                <button
+                  type="button"
+                  className="account-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setTab("settings");
+                    setAccountMenuOpen(false);
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="8" cy="8" r="2.2" />
+                    <path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1" />
+                  </svg>
+                  <span>Settings &amp; Branding</span>
+                </button>
+                <button
+                  type="button"
+                  className="account-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setAppTheme(theme === "dark" ? "light" : "dark");
+                    setAccountMenuOpen(false);
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    {theme === "dark" ? (
+                      <>
+                        <circle cx="8" cy="8" r="2.8" />
+                        <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" />
+                      </>
+                    ) : (
+                      <path d="M13 9.7A5.5 5.5 0 016.3 3a5.5 5.5 0 106.7 6.7z" />
+                    )}
+                  </svg>
+                  <span>Switch to {theme === "dark" ? "Light" : "Dark"} mode</span>
+                </button>
+                <a
+                  href="/openapi.yaml"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="account-menu-item"
+                  role="menuitem"
+                  onClick={() => setAccountMenuOpen(false)}
+                >
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3.5l-2 9" />
+                  </svg>
+                  <span>OpenAPI Spec</span>
+                </a>
+              </div>
+
+              <div className="account-popover-group">
+                <button
+                  type="button"
+                  className="account-menu-item"
+                  role="menuitem"
+                  onClick={async () => {
+                    setAccountMenuOpen(false);
+                    if (authStatus.mode === "oidc") {
+                      await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+                    } else {
+                      await apiFetch("/api/v1/auth/logout", { method: "POST" });
+                    }
+                    await refreshAll();
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M6 14H3.5A1.5 1.5 0 012 12.5v-9A1.5 1.5 0 013.5 2H6M10.5 11.5L14 8l-3.5-3.5M14 8H6" />
+                  </svg>
+                  <span>Log out</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -682,7 +759,7 @@ function HostApp() {
                         <span className="panel-title">Live embed preview · {previewET.name}</span>
                         <Button className="btn btn-sm" onClick={() => setPreviewET(null)}>Close</Button>
                       </div>
-                      <div className="panel-pad" style={{ background: "#ffffff", color: "#0f172a" }}>
+                      <div className="panel-pad">
                         <Booking ownerSlug={acc.slug} eventSlug={previewET.slug} onBooked={() => refreshAll()} />
                       </div>
                     </div>
@@ -911,35 +988,17 @@ function HostApp() {
 
                   <div className="panel">
                     <div className="panel-head">
-                      <h2 className="panel-title">Custom Domains &amp; Webhooks</h2>
+                      <h2 className="panel-title">Signed Webhooks</h2>
+                      <span className="badge">HMAC-SHA256</span>
                     </div>
-                    <div className="panel-pad stack" style={{ gap: 14 }}>
-                      <div>
-                        <label className="field-label">Own domain (zero VisiCal branding)</label>
-                        <form onSubmit={handleCreateDomain} style={{ display: "flex", gap: 8 }}>
-                          <input className="input mono" placeholder="book.yourdomain.com" required value={newDomain} onChange={(e) => setNewDomain(e.target.value)} />
-                          <Button className="btn" type="submit">Add</Button>
-                        </form>
-                      </div>
-                      {domains.length > 0 && (
-                        <div style={{ border: "1px solid var(--border)", borderRadius: 6 }}>
-                          {domains.map((d) => (
-                            <div className="list-row" key={d.id}>
-                              <span className="mono" style={{ fontSize: 12.5 }}>{d.domain}</span>
-                              <Button className="btn btn-sm btn-danger" onClick={async () => { await apiFetch(`/api/v1/custom-domains/${d.id}`, { method: "DELETE" }); await refreshAll(); }}>Remove</Button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      <div>
-                        <label className="field-label">Signed webhook endpoints (HMAC-SHA256)</label>
-                        <form onSubmit={handleCreateWebhook} style={{ display: "flex", gap: 8 }}>
-                          <input className="input mono" placeholder="https://example.com/webhooks/visical" required value={newWebhookURL} onChange={(e) => setNewWebhookURL(e.target.value)} />
-                          <Button className="btn" type="submit">Add</Button>
-                        </form>
-                      </div>
-                      {webhooks.length > 0 && (
+                    <div className="panel-pad stack" style={{ gap: 12 }}>
+                      <form onSubmit={handleCreateWebhook} style={{ display: "flex", gap: 8 }}>
+                        <input className="input mono" placeholder="https://example.com/webhooks/visical" required value={newWebhookURL} onChange={(e) => setNewWebhookURL(e.target.value)} />
+                        <Button className="btn" type="submit">Add</Button>
+                      </form>
+                      {webhooks.length === 0 ? (
+                        <div className="muted">No webhooks configured yet.</div>
+                      ) : (
                         <div style={{ border: "1px solid var(--border)", borderRadius: 6 }}>
                           {webhooks.map((w) => (
                             <div className="list-row" key={w.id}>
