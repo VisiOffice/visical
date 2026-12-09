@@ -54,7 +54,7 @@ export const comparisons: ComparisonSpec[] = [
       ramNote: '2 GB min; source builds OOM',
     },
     pricingHighlight: {
-      visical: '$0 self-hosted (every feature) · $3.50/mo hosted with the entire Visi Office suite',
+      visical: '$0 self-hosted (every feature) · $3.50/user/mo hosted (includes Visi Office: spreadsheets, docs, decks, drive & e-sign)',
       competitor: 'Self-host core free (enterprise gates) · $15/user/mo Teams hosted',
     },
     keyDifferences: [
@@ -86,7 +86,7 @@ export const comparisons: ComparisonSpec[] = [
       { feature: 'Outlook secondary calendars', visical: 'First-class Graph calendarView', competitor: 'Historically flaky / bug-prone', winner: 'visical' },
       { feature: 'API / CLI / MCP parity', visical: 'Single OpenAPI, tested on CI', competitor: 'REST API v2 (no native CLI/MCP)', winner: 'visical' },
       { feature: 'App marketplace & video integrations', visical: 'Focused core + webhooks', competitor: 'Large app store (Zoom, HubSpot, etc.)', winner: 'competitor' },
-      { feature: 'Hosted pricing', visical: '$3.50/mo (with full Visi Office)', competitor: '$15/user/mo (Teams)', winner: 'visical' },
+      { feature: 'Hosted pricing', visical: '$3.50/user/mo (includes spreadsheets, docs, decks, drive & e-sign)', competitor: '$15/user/mo (Teams, scheduling only)', winner: 'visical' },
     ],
     whenChooseVisiCal: [
       'You want to self-host on a $4 VPS, a Raspberry Pi, or an old laptop without babysitting 4 GB RAM and Next.js builds.',
@@ -106,17 +106,17 @@ export const comparisons: ComparisonSpec[] = [
     selfHostable: false,
     headline: 'VisiCal vs Calendly',
     summary:
-      'Open-source scheduling you can self-host for free—or run hosted for $3.50/month with the full Visi Office suite—instead of $10–$16/seat/month closed SaaS.',
+      'Open-source scheduling you can self-host for free—or run hosted for $3.50/user/month with spreadsheets, docs, decks, drive & e-sign—instead of $10–$16/seat/month closed SaaS.',
     seoDescription:
       'Compare VisiCal and Calendly on pricing, self-hosting, custom domains, drag-to-paste email Slots, two-way calendar move sync, and AI agent MCP control.',
     pricingHighlight: {
-      visical: '$0 self-hosted · $3.50/person/mo hosted (includes Drive, VisiGrid, VisiWrite, VisiDeck & VisiSign)',
+      visical: '$0 self-hosted · $3.50/user/mo hosted (includes spreadsheets, docs, decks, drive & e-sign)',
       competitor: '$10–$16/seat/mo (Standard & Teams) · Closed source, no self-hosting',
     },
     keyDifferences: [
       {
-        title: 'Own your stack—or pay $3.50/mo for an entire office suite',
-        body: 'Calendly charges $10–$16 per seat per month just for scheduling links. VisiCal is free forever to self-host under AGPL-3.0, and hosted VisiCal comes bundled with Visi Office (Drive, VisiGrid, VisiWrite, VisiDeck, VisiSign) for $3.50/person/month billed annually.',
+        title: 'Own your stack—or pay $3.50/user/mo for an entire office suite',
+        body: 'Calendly charges $10–$16 per seat per month just for scheduling links. VisiCal is free forever to self-host under AGPL-3.0, and hosted VisiCal comes bundled with Visi Office (spreadsheets, docs, decks, drive & e-sign) for $3.50/user/month billed annually.',
       },
       {
         title: 'Clean root links & zero branding included',
@@ -133,7 +133,7 @@ export const comparisons: ComparisonSpec[] = [
     ],
     table: [
       { feature: 'Open source & self-hostable', visical: 'Yes (AGPL-3.0, 19 MB binary)', competitor: 'No (closed SaaS only)', winner: 'visical' },
-      { feature: 'Hosted price per person', visical: '$3.50/mo (whole Visi Office suite)', competitor: '$10–$16/seat/mo (scheduling only)', winner: 'visical' },
+      { feature: 'Hosted pricing', visical: '$3.50/user/mo (includes spreadsheets, docs, decks, drive & e-sign)', competitor: '$10–$16/seat/mo (scheduling only)', winner: 'visical' },
       { feature: 'Custom domain / no branding', visical: 'Included (self-host & hosted)', competitor: 'Paid tier / limited domain support', winner: 'visical' },
       { feature: 'Drag-to-paste email Slots', visical: 'Built in (1-click booking links)', competitor: 'Basic poll / extension workflow', winner: 'visical' },
       { feature: 'Host moves event in calendar', visical: 'Auto-updates booking & sends .ics', competitor: 'Limited two-way reschedule behavior', winner: 'visical' },
@@ -170,7 +170,7 @@ export const comparisons: ComparisonSpec[] = [
       ramNote: 'PHP-Apache + MariaDB',
     },
     pricingHighlight: {
-      visical: '$0 self-hosted (AGPL-3.0) · $3.50/mo hosted with Visi Office',
+      visical: '$0 self-hosted (AGPL-3.0) · $3.50/user/mo hosted (with spreadsheets, docs, decks, drive & e-sign)',
       competitor: '$0 self-hosted (GPL-3.0) · No official managed SaaS',
     },
     keyDifferences: [
@@ -230,7 +230,7 @@ export const comparisons: ComparisonSpec[] = [
       ramNote: 'Bundled Next.js + Postgres stack',
     },
     pricingHighlight: {
-      visical: '$0 self-hosted (AGPL-3.0) · $3.50/mo hosted with Visi Office',
+      visical: '$0 self-hosted (AGPL-3.0) · $3.50/user/mo hosted (with spreadsheets, docs, decks, drive & e-sign)',
       competitor: '$0 self-hosted (AGPL-3.0) · $10/mo Pro hosted',
     },
     keyDifferences: [
