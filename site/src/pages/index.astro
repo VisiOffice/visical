@@ -73,46 +73,39 @@ const faqs = [
     <HeroBackdrop />
 
     <div class="container-wide relative">
-      <div class="max-w-4xl mx-auto text-center">
-        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-mono border border-teal-500/30 bg-teal-500/10 text-teal-400 mb-6">
-          <span class="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse"></span>
-          Open-source scheduling · Part of the Visi Office suite
-        </div>
-
+      <div class="max-w-3xl mx-auto text-center">
         <h1
           id="hero-heading"
           class="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-balance text-slate-900 dark:text-white leading-[1.08]"
         >
           Open-source scheduling<br />
           <span class="bg-clip-text text-transparent bg-gradient-to-r from-teal-400 via-sky-400 to-violet-400">
-            that stays open and gets sync right.
+            built for real sync.
           </span>
         </h1>
 
-        <p class="mt-6 max-w-2xl mx-auto text-base sm:text-lg md:text-xl text-slate-600 dark:text-slate-400 leading-relaxed">
-          Clean booking links at <code class="font-mono text-teal-400 text-sm sm:text-base">visical.app/you/30min</code>, drag-to-paste open times for email, and full API / CLI / MCP agent control—in one small binary.
+        <p class="mt-5 max-w-xl mx-auto text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
+          Share <code class="font-mono text-teal-400 text-sm sm:text-base">visical.app/you/30min</code>, drag open times straight into email, or let an agent book over API and MCP.
         </p>
 
-        <div class="mt-8 flex flex-wrap justify-center gap-3.5">
-          <a href="https://app.visical.app" class="btn btn-primary px-6 py-3 text-base">
+        <div class="mt-7 flex flex-wrap justify-center gap-3">
+          <a href="https://app.visical.app" class="btn btn-primary px-6 py-2.5 text-sm sm:text-base">
             Open VisiCal
           </a>
-          <a href="#self-host" class="btn btn-secondary px-6 py-3 text-base">
+          <a href="#self-host" class="btn btn-secondary px-6 py-2.5 text-sm sm:text-base">
             Self-host free
           </a>
-          <a href="#try-visical" class="btn btn-secondary px-6 py-3 text-base">
-            Try it below ↓
-          </a>
-        </div>
-
-        <div class="mt-7 flex flex-wrap justify-center gap-2">
-          {badges.map((b) => <span class="badge-pill">{b}</span>)}
         </div>
       </div>
 
       <!-- Usable interactive foreground product demo -->
-      <div class="mt-12 md:mt-16 max-w-6xl mx-auto">
+      <div class="mt-12 md:mt-14 max-w-5xl mx-auto">
         <TryVisiCal />
+      </div>
+
+      <!-- Quiet engineering facts strip below the product -->
+      <div class="mt-6 flex flex-wrap justify-center gap-2">
+        {badges.map((b) => <span class="badge-pill">{b}</span>)}
       </div>
     </div>
   </section>
