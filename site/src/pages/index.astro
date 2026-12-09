@@ -79,13 +79,13 @@ const faqs = [
           class="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-balance text-slate-900 dark:text-white leading-[1.08]"
         >
           Open-source scheduling<br />
-          <span class="bg-clip-text text-transparent bg-gradient-to-r from-teal-400 via-sky-400 to-violet-400">
+          <span class="bg-clip-text text-transparent bg-gradient-to-r from-teal-600 via-sky-600 to-violet-600 dark:from-teal-400 dark:via-sky-400 dark:to-violet-400">
             built for real sync.
           </span>
         </h1>
 
         <p class="mt-5 max-w-xl mx-auto text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
-          Share <code class="font-mono text-teal-400 text-sm sm:text-base">visical.app/you/30min</code>, drag open times straight into email, or let an agent book over API and MCP.
+          Share <code class="font-mono text-teal-600 dark:text-teal-400 text-sm sm:text-base">visical.app/you/30min</code>, drag open times straight into email, or let an agent book over API and MCP.
         </p>
 
         <div class="mt-7 flex flex-wrap justify-center gap-3">
@@ -166,9 +166,9 @@ const faqs = [
 
       <div class="space-y-4">
         <div class="surface-card p-0 overflow-hidden">
-          <div class="px-4 py-2.5 border-b border-slate-800/80 text-xs font-mono text-slate-400 flex justify-between">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800/80 text-xs font-mono text-slate-600 dark:text-slate-400 flex justify-between">
             <span>Embed in React (@visical/booking)</span>
-            <span class="text-teal-400">19 KB gzip</span>
+            <span class="text-teal-600 dark:text-teal-400">19 KB gzip</span>
           </div>
           <pre class="p-4 text-xs font-mono text-slate-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`import { Booking } from "@visical/booking";
 
@@ -186,9 +186,9 @@ export function TourBooking({ unitSlug, leaseId }) {
         </div>
 
         <div class="surface-card p-0 overflow-hidden">
-          <div class="px-4 py-2.5 border-b border-slate-800/80 text-xs font-mono text-slate-400 flex justify-between">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800/80 text-xs font-mono text-slate-600 dark:text-slate-400 flex justify-between">
             <span>Connect an AI agent via MCP</span>
-            <span class="text-violet-400">stdio JSON-RPC</span>
+            <span class="text-violet-600 dark:text-violet-400">stdio JSON-RPC</span>
           </div>
           <pre class="p-4 text-xs font-mono text-violet-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`export VISICAL_URL="https://api.visical.app"
 export VISICAL_TOKEN="vcal_propose_..."
@@ -204,9 +204,9 @@ visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
       <div class="surface-card p-8 md:p-10">
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div class="max-w-2xl">
-            <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Self-Hosting</span>
+            <span class="text-xs font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400">Self-Hosting</span>
             <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Runs on a $15 Raspberry Pi Zero or a 10-year-old laptop.
+              Runs on a $4 VPS—or even a $15 Raspberry Pi or 10-year-old laptop.
             </h2>
             <p class="mt-3 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
               One 19 MB static binary with SQLite and a 13 KB Odin WASM engine baked in—no 4 GB RAM minimum, no build-time URLs, and ~5 MB RAM at idle.
@@ -286,12 +286,12 @@ visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
           <a href="/self-host" class="btn btn-secondary mt-8 w-full">Self-host instructions</a>
         </div>
 
-        <div class="surface-card border-teal-500/50 bg-gradient-to-b from-teal-500/10 to-slate-900/60 flex flex-col justify-between">
+        <div class="surface-card border-teal-500/50 bg-gradient-to-b from-teal-50 to-white dark:from-teal-500/10 dark:to-slate-900/60 flex flex-col justify-between">
           <div>
-            <div class="text-xs font-mono uppercase tracking-wider text-teal-400">Hosted · Visi Office Bundle</div>
+            <div class="text-xs font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400">Hosted · Visi Office Bundle</div>
             <div class="mt-2 flex items-baseline gap-2">
               <span class="text-4xl font-extrabold text-slate-900 dark:text-white">$3.50</span>
-              <span class="text-sm text-slate-400">/ person / mo billed annually ($5 monthly)</span>
+              <span class="text-sm text-slate-500 dark:text-slate-400">/ person / mo billed annually ($5 monthly)</span>
             </div>
             <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">
               Not sold alone—hosted VisiCal comes with the full Visi Office suite at one flat per-person price.

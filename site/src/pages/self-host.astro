@@ -4,19 +4,19 @@ import FootprintComparison from '../components/FootprintComparison.astro';
 
 const hardware = [
   {
-    name: '$15 Raspberry Pi Zero 2 W',
-    arch: 'linux/arm64 · 512 MB RAM',
-    detail: 'An 18 MB static ARM64 binary with zero C toolchain. Uses ~1% of the Pi’s RAM at idle, with SQLite right on the SD card.',
+    name: 'A $4/month VPS (Recommended)',
+    arch: '1 vCPU · 1–2 GB RAM · Static IP + HTTPS',
+    detail: 'The best real-world setup for public booking links. Drop one ~8 MB container alongside your other apps behind Caddy, Nginx, or Traefik—no dedicated 4 GB server or swap hacks.',
   },
   {
     name: 'A 10-year-old laptop in your closet',
     arch: 'linux/amd64 · 4 GB RAM',
-    detail: 'Any 64-bit ThinkPad, Mac Mini, or old desktop from the last 15 years runs VisiCal effortlessly—using less memory than one browser tab.',
+    detail: 'Any 64-bit ThinkPad, Mac Mini, or old desktop from the last 15 years runs VisiCal effortlessly—using less memory than a single browser tab.',
   },
   {
-    name: 'A $4/month VPS alongside other apps',
-    arch: '1 vCPU · 1–2 GB RAM',
-    detail: 'No dedicated 4 GB box or swap file hacks required. Drop one container behind Caddy, Nginx, or Traefik and forget about it.',
+    name: '$15 Raspberry Pi Zero 2 W',
+    arch: 'linux/arm64 · 512 MB RAM',
+    detail: 'Great for homelabs behind Cloudflare Tunnel or Tailscale. Compiles to an 18 MB static ARM64 binary and uses ~1% of the Pi’s RAM at idle.',
   },
 ];
 
@@ -60,7 +60,7 @@ const guarantees = [
           ← Back to visical.app
         </a>
         <h1 class="mt-4 text-4xl sm:text-5xl font-extrabold tracking-tight text-balance text-slate-900 dark:text-white leading-[1.08]">
-          Runs on a $15 Raspberry Pi Zero or a 10-year-old laptop.
+          Runs on a $4 VPS—or even a $15 Raspberry Pi or 10-year-old laptop.
         </h1>
         <p class="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
           Self-hosting a scheduling page shouldn’t require a 4 GB server, a Next.js rebuild, and three containers. VisiCal ships as one static Go binary with a 13 KB Odin WebAssembly engine and pure-Go SQLite baked in—using <strong class="text-slate-900 dark:text-white font-semibold">~5 MB RAM at idle</strong>.
