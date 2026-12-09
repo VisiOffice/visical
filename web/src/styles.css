@@ -1149,3 +1149,318 @@ html[data-theme="light"] .slot-cell {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================
+   Public Host Profile & Standalone Booking Pages (visical.app/<slug>)
+   ============================================================ */
+
+.public-page-shell {
+  --pub-bg: #f8fafc;
+  --pub-surface: #ffffff;
+  --pub-elevated: #f1f5f9;
+  --pub-border: #e2e8f0;
+  --pub-border-strong: #cbd5e1;
+  --pub-text: #0f172a;
+  --pub-muted: #64748b;
+  --pub-accent: #14b8a6;
+  min-height: 100vh;
+  background: var(--pub-bg);
+  color: var(--pub-text);
+  padding: 48px 18px 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.public-page-shell[data-vc-theme="dark"] {
+  --pub-bg: #08090a;
+  --pub-surface: #111317;
+  --pub-elevated: #17191f;
+  --pub-border: rgba(255, 255, 255, 0.09);
+  --pub-border-strong: rgba(255, 255, 255, 0.18);
+  --pub-text: #f7f8f8;
+  --pub-muted: #9ca3af;
+}
+
+@media (prefers-color-scheme: dark) {
+  .public-page-shell[data-vc-theme="auto"] {
+    --pub-bg: #08090a;
+    --pub-surface: #111317;
+    --pub-elevated: #17191f;
+    --pub-border: rgba(255, 255, 255, 0.09);
+    --pub-border-strong: rgba(255, 255, 255, 0.18);
+    --pub-text: #f7f8f8;
+    --pub-muted: #9ca3af;
+  }
+}
+
+.public-host-container {
+  width: 100%;
+  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.public-host-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.public-host-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  object-fit: cover;
+  border: 1px solid var(--pub-border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+
+.public-host-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--pub-accent);
+  background: color-mix(in srgb, var(--pub-accent) 13%, var(--pub-surface));
+  border: 1px solid color-mix(in srgb, var(--pub-accent) 32%, var(--pub-border));
+}
+
+.public-host-name {
+  margin: 4px 0 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  color: var(--pub-text);
+}
+
+.public-host-welcome {
+  margin: 0;
+  max-width: 480px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--pub-muted);
+}
+
+.public-et-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.public-et-card {
+  position: relative;
+  display: flex;
+  text-decoration: none;
+  color: inherit;
+  background: var(--pub-surface);
+  border: 1px solid var(--pub-border);
+  border-radius: 12px;
+  overflow: hidden;
+  transition: border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+
+.public-et-card:hover {
+  border-color: var(--pub-accent);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+
+.public-et-accent-bar {
+  width: 4px;
+  flex-shrink: 0;
+  background: var(--pub-accent);
+  opacity: 0.72;
+  transition: opacity 140ms ease;
+}
+
+.public-et-card:hover .public-et-accent-bar {
+  opacity: 1;
+}
+
+.public-et-body {
+  flex: 1;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.public-et-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.public-et-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--pub-text);
+}
+
+.public-et-arrow {
+  color: var(--pub-muted);
+  font-size: 15px;
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.public-et-card:hover .public-et-arrow {
+  color: var(--pub-accent);
+  transform: translateX(3px);
+}
+
+.public-et-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--pub-muted);
+}
+
+.public-et-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.public-et-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--pub-muted);
+  background: var(--pub-elevated);
+  border: 1px solid var(--pub-border);
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+
+.public-et-pill-subtle {
+  color: var(--pub-accent);
+  border-color: color-mix(in srgb, var(--pub-accent) 30%, var(--pub-border));
+  background: color-mix(in srgb, var(--pub-accent) 10%, transparent);
+}
+
+.public-host-card {
+  background: var(--pub-surface);
+  border: 1px solid var(--pub-border);
+  border-radius: 12px;
+  padding: 32px 24px;
+}
+
+.public-host-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.public-host-notfound-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--pub-text);
+}
+
+.public-host-muted {
+  color: var(--pub-muted);
+  font-size: 14px;
+  margin: 0;
+}
+
+.public-host-muted code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 13px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--pub-elevated);
+  color: var(--pub-text);
+}
+
+.public-host-home-link {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--pub-accent);
+  text-decoration: none;
+}
+
+.public-host-home-link:hover {
+  text-decoration: underline;
+}
+
+.public-host-skeleton-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: var(--pub-elevated);
+}
+
+.public-host-skeleton-line {
+  height: 14px;
+  border-radius: 6px;
+  background: var(--pub-elevated);
+}
+
+.public-host-footer {
+  text-align: center;
+  padding-top: 8px;
+}
+
+.public-host-footer a {
+  color: var(--pub-muted);
+  text-decoration: none;
+  font-size: 12.5px;
+}
+
+.public-host-footer a:hover {
+  color: var(--pub-text);
+}
+
+.public-booking-wrap {
+  width: 100%;
+  max-width: 820px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.public-booking-nav {
+  display: flex;
+  align-items: center;
+}
+
+.public-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--pub-muted);
+  text-decoration: none;
+  padding: 4px 2px;
+  transition: color 120ms ease;
+}
+
+.public-back-link:hover {
+  color: var(--pub-text);
+}

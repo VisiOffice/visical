@@ -306,4 +306,45 @@ func TestEndToEndBookingScopesResourcesWebhooksAndMCP(t *testing.T) {
 	if !strings.Contains(mcpOut.String(), `"health_check"`) || !strings.Contains(mcpOut.String(), `\"status\":\"ok\"`) {
 		t.Fatalf("unexpected MCP output: %s", mcpOut.String())
 	}
+
+	// 10. Public host profile returns active event types + branding, hides inactive ones, 404s unknown slugs.
+	resp, draftOut := doJSON(t, client, "POST", ts.URL+"/api/v1/event-types", map[string]any{
+		"name":         "Hidden Draft",
+		"slug":         "hidden-draft",
+		"duration_min": 15,
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create hidden draft event type failed: %d", resp.StatusCode)
+	}
+	draftID := draftOut["id"].(string)
+
+	resp, _ = doJSON(t, client, "PATCH", ts.URL+"/api/v1/event-types/"+draftID, map[string]any{
+		"active": false,
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("deactivate event type failed: %d", resp.StatusCode)
+	}
+
+	resp, hostOut := doJSON(t, client, "GET", ts.URL+"/api/v1/public/hosts/robert", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("public host lookup failed: %d", resp.StatusCode)
+	}
+	if hostOut["owner_slug"] != "robert" || hostOut["owner_name"] != "Robert" {
+		t.Fatalf("unexpected host profile: %+v", hostOut)
+	}
+	hostETs, ok := hostOut["event_types"].([]any)
+	if !ok || len(hostETs) == 0 {
+		t.Fatalf("expected active event types on public host profile, got %+v", hostOut["event_types"])
+	}
+	for _, raw := range hostETs {
+		et := raw.(map[string]any)
+		if et["slug"] == "hidden-draft" {
+			t.Fatalf("inactive event type leaked into public host profile")
+		}
+	}
+
+	resp, _ = doJSON(t, client, "GET", ts.URL+"/api/v1/public/hosts/does-not-exist", nil, nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown host slug, got %d", resp.StatusCode)
+	}
 }

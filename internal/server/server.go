@@ -204,6 +204,7 @@ func (s *Server) registerAPIRoutes() {
 	s.handleAuthed("DELETE", "/api/v1/event-types/{id}", store.ScopeAct, s.handleDeleteEventType)
 
 	// Public booking endpoints
+	s.handlePublic("GET", "/api/v1/public/hosts/{owner_slug}", s.handleGetPublicHost)
 	s.handlePublic("GET", "/api/v1/public/events/{owner_slug}/{event_slug}", s.handleGetPublicEventType)
 	s.handlePublic("GET", "/api/v1/public/events/{owner_slug}/{event_slug}/slots", s.handleGetPublicSlots)
 	s.handlePublic("POST", "/api/v1/public/events/{owner_slug}/{event_slug}/bookings", s.handleCreatePublicBooking)
@@ -1134,12 +1135,7 @@ func (s *Server) buildAvailabilityRequest(ctx context.Context, et *store.EventTy
 	}
 }
 
-func (s *Server) handleGetPublicEventType(w http.ResponseWriter, r *http.Request) {
-	ownerType, ownerID, ownerName, ownerTZ, et, err := s.lookupPublicEventType(r.Context(), r.PathValue("owner_slug"), r.PathValue("event_slug"))
-	if err != nil || !et.Active {
-		writeErr(w, http.StatusNotFound, "event type not found")
-		return
-	}
+func (s *Server) publicBrandingForOwner(ctx context.Context, ownerType, ownerID string) map[string]any {
 	branding := map[string]any{
 		"welcome_message": "",
 		"brand_color":     "#14b8a6",
@@ -1149,19 +1145,81 @@ func (s *Server) handleGetPublicEventType(w http.ResponseWriter, r *http.Request
 		"time_format":     "12h",
 	}
 	if ownerType == store.OwnerAccount {
-		if acc, err := s.store.GetAccountByID(r.Context(), ownerID); err == nil {
+		if acc, err := s.store.GetAccountByID(ctx, ownerID); err == nil {
 			branding["welcome_message"] = acc.WelcomeMessage
-			branding["brand_color"] = acc.BrandColor
-			branding["booking_theme"] = acc.BookingTheme
+			if acc.BrandColor != "" {
+				branding["brand_color"] = acc.BrandColor
+			}
+			if acc.BookingTheme != "" {
+				branding["booking_theme"] = acc.BookingTheme
+			}
 			branding["hide_branding"] = acc.HideBranding
 			branding["logo_url"] = acc.LogoURL
-			branding["time_format"] = acc.TimeFormat
+			if acc.TimeFormat != "" {
+				branding["time_format"] = acc.TimeFormat
+			}
 		}
+	}
+	return branding
+}
+
+func (s *Server) handleGetPublicHost(w http.ResponseWriter, r *http.Request) {
+	ownerSlug := strings.ToLower(strings.TrimSpace(r.PathValue("owner_slug")))
+	if ownerSlug == "" {
+		writeErr(w, http.StatusNotFound, "host not found")
+		return
+	}
+
+	var ownerType, ownerID, ownerName, ownerTZ, resolvedSlug string
+	if acc, err := s.store.GetAccountBySlug(r.Context(), ownerSlug); err == nil {
+		ownerType = store.OwnerAccount
+		ownerID = acc.ID
+		ownerName = acc.Name
+		ownerTZ = acc.Timezone
+		resolvedSlug = acc.Slug
+	} else if res, err := s.store.GetResourceBySlug(r.Context(), ownerSlug); err == nil {
+		ownerType = store.OwnerResource
+		ownerID = res.ID
+		ownerName = res.Name
+		ownerTZ = res.Timezone
+		resolvedSlug = res.Slug
+	} else {
+		writeErr(w, http.StatusNotFound, "host not found")
+		return
+	}
+
+	allEventTypes, err := s.store.ListEventTypes(r.Context(), ownerType, ownerID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	active := make([]store.EventType, 0, len(allEventTypes))
+	for _, et := range allEventTypes {
+		if et.Active {
+			active = append(active, et)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"owner_type":     ownerType,
+		"owner_slug":     resolvedSlug,
+		"owner_name":     ownerName,
+		"owner_timezone": ownerTZ,
+		"branding":       s.publicBrandingForOwner(r.Context(), ownerType, ownerID),
+		"event_types":    active,
+	})
+}
+
+func (s *Server) handleGetPublicEventType(w http.ResponseWriter, r *http.Request) {
+	ownerType, ownerID, ownerName, ownerTZ, et, err := s.lookupPublicEventType(r.Context(), r.PathValue("owner_slug"), r.PathValue("event_slug"))
+	if err != nil || !et.Active {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"owner_name":     ownerName,
 		"owner_timezone": ownerTZ,
-		"branding":       branding,
+		"branding":       s.publicBrandingForOwner(r.Context(), ownerType, ownerID),
 		"event_type":     et,
 	})
 }

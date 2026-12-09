@@ -16,6 +16,7 @@ import {
 } from "./api";
 import { AuthScreen } from "./components/AuthScreen";
 import { CalendarsTab } from "./components/CalendarsTab";
+import { PublicBookingStandalone, PublicHostPage } from "./components/PublicHostPage";
 import { PublicManageBooking } from "./components/PublicManageBooking";
 import { SchedulesTab } from "./components/SchedulesTab";
 import { SettingsTab } from "./components/SettingsTab";
@@ -34,6 +35,24 @@ const TAB_ORDER: TabKey[] = [
   "settings",
 ];
 
+const RESERVED_PUBLIC_FIRST_SEGMENTS = new Set([
+  "admin",
+  "api",
+  "app",
+  "assets",
+  "auth",
+  "bookings",
+  "dashboard",
+  "embed",
+  "login",
+  "logout",
+  "settings",
+  "setup",
+  "signin",
+  "signup",
+  "slots",
+]);
+
 function parsePublicRoute(pathname: string) {
   const parts = pathname.split("/").filter(Boolean);
   if (parts.length === 3 && parts[0] === "bookings" && (parts[1] === "cancel" || parts[1] === "reschedule")) {
@@ -42,8 +61,15 @@ function parsePublicRoute(pathname: string) {
   if (parts.length === 3 && parts[0] === "embed") {
     return { kind: "booking" as const, ownerSlug: parts[1], eventSlug: parts[2], embed: true };
   }
-  if (parts.length === 2 && !["api", "auth", "app", "settings", "bookings"].includes(parts[0])) {
+  if (parts.length === 2 && !RESERVED_PUBLIC_FIRST_SEGMENTS.has(parts[0].toLowerCase())) {
     return { kind: "booking" as const, ownerSlug: parts[0], eventSlug: parts[1], embed: false };
+  }
+  if (
+    parts.length === 1 &&
+    !parts[0].includes(".") &&
+    !RESERVED_PUBLIC_FIRST_SEGMENTS.has(parts[0].toLowerCase())
+  ) {
+    return { kind: "host" as const, ownerSlug: parts[0] };
   }
   return null;
 }
@@ -117,7 +143,21 @@ function NavIcon({ name }: { name: TabKey }) {
 }
 
 export function App() {
-  const route = parsePublicRoute(window.location.pathname);
+  const [pathname, setPathname] = useState(() => window.location.pathname);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  function navigatePublic(nextPath: string) {
+    window.history.pushState(null, "", nextPath);
+    setPathname(nextPath);
+    window.scrollTo({ top: 0 });
+  }
+
+  const route = parsePublicRoute(pathname);
   const urlSlot = new URLSearchParams(window.location.search).get("slot");
   const initialSlotUTC = urlSlot ? Number(urlSlot) : undefined;
 
@@ -125,17 +165,31 @@ export function App() {
     return <PublicManageBooking mode={route.mode} token={route.token} />;
   }
 
+  if (route?.kind === "host") {
+    return <PublicHostPage ownerSlug={route.ownerSlug} onNavigate={navigatePublic} />;
+  }
+
   if (route?.kind === "booking") {
+    if (route.embed) {
+      return (
+        <div style={{ padding: 8 }}>
+          <Booking
+            ownerSlug={route.ownerSlug}
+            eventSlug={route.eventSlug}
+            initialSlotUTC={initialSlotUTC}
+            hideBranding={true}
+            updateDocumentTitle={false}
+          />
+        </div>
+      );
+    }
     return (
-      <div style={{ padding: route.embed ? 8 : "40px 16px" }}>
-        <Booking
-          ownerSlug={route.ownerSlug}
-          eventSlug={route.eventSlug}
-          initialSlotUTC={initialSlotUTC}
-          hideBranding={route.embed}
-          updateDocumentTitle={!route.embed}
-        />
-      </div>
+      <PublicBookingStandalone
+        ownerSlug={route.ownerSlug}
+        eventSlug={route.eventSlug}
+        initialSlotUTC={initialSlotUTC}
+        onNavigate={navigatePublic}
+      />
     );
   }
 
@@ -443,8 +497,8 @@ function HostApp() {
           <button
             type="button"
             className="handle-pill"
-            title="Copy your primary booking link"
-            onClick={() => copyText("handle", `${bookingOrigin}/${acc.slug}/${eventTypes[0]?.slug || "30min"}`)}
+            title={`Copy your booking profile link (${bookingOrigin}/${acc.slug})`}
+            onClick={() => copyText("handle", `${bookingOrigin}/${acc.slug}`)}
           >
             {copiedKey === "handle" ? "copied" : `/${acc.slug}`}
           </button>

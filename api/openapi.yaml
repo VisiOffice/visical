@@ -129,6 +129,11 @@ paths:
       operationId: delete_event_type
       summary: Delete an event type
       x-scope: act
+  /api/v1/public/hosts/{owner_slug}:
+    get:
+      operationId: get_public_host
+      summary: Fetch public host profile, branding, and active event types
+      x-auth: public
   /api/v1/public/events/{owner_slug}/{event_slug}:
     get:
       operationId: get_public_event_type

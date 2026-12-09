@@ -33,6 +33,7 @@ const RESERVED_FIRST_SEGMENTS = new Set([
   "login",
   "logout",
   "mcp",
+  "og-image.png",
   "open-source",
   "openapi.yaml",
   "pricing",
@@ -96,7 +97,18 @@ function isRootBookingPath(pathname) {
   if (parts.length === 3 && parts[0] === "bookings" && (parts[1] === "cancel" || parts[1] === "reschedule")) {
     return true;
   }
-  if (parts.length === 2 && !RESERVED_FIRST_SEGMENTS.has(parts[0].toLowerCase())) {
+  if (
+    parts.length === 2 &&
+    !parts[0].includes(".") &&
+    !RESERVED_FIRST_SEGMENTS.has(parts[0].toLowerCase())
+  ) {
+    return true;
+  }
+  if (
+    parts.length === 1 &&
+    !parts[0].includes(".") &&
+    !RESERVED_FIRST_SEGMENTS.has(parts[0].toLowerCase())
+  ) {
     return true;
   }
   return false;
@@ -118,17 +130,18 @@ export default {
       return proxyTo(appOrigin, request, pathname, url.search);
     }
 
-    // 3. Serve root booking pages, embeds, and cancel/reschedule pages from the app SPA
-    // while keeping the clean visical.app/<host>/<event> URL in the address bar.
+    // 3. Serve root host profile pages, event booking pages, embeds, and cancel/reschedule pages
+    // from the app SPA while keeping clean visical.app/<host> and visical.app/<host>/<event> URLs.
     if (isRootBookingPath(pathname)) {
       const resp = await proxyTo(appOrigin, request, pathname, url.search);
       const out = new Response(resp.body, resp);
       out.headers.set("Referrer-Policy", "no-referrer");
       out.headers.set("X-Content-Type-Options", "nosniff");
+      out.headers.set("Cache-Control", "no-store");
       const frameAncestors = pathname.startsWith("/embed/") ? "*" : "'none'";
       out.headers.set(
         "Content-Security-Policy",
-        `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors ${frameAncestors}; form-action 'self'`,
+        `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; object-src 'none'; base-uri 'none'; frame-ancestors ${frameAncestors}; form-action 'self'`,
       );
       return out;
     }
