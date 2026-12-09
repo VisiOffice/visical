@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import HeroBackdrop from '../components/HeroBackdrop.astro';
 import TryVisiCal from '../components/TryVisiCal.astro';
+import VisiOfficeTooltip from '../components/VisiOfficeTooltip.astro';
 
 const badges = [
   'AGPL-3.0 · No CLA',
@@ -256,7 +257,7 @@ visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
       <div class="text-center max-w-2xl mx-auto">
         <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Honest Billing</span>
         <h2 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Free to self-host. $3.50/user/month hosted with the whole Visi Office suite.
+          Free to self-host. $3.50/user/month hosted with the whole <VisiOfficeTooltip /> suite.
         </h2>
         <p class="mt-3 text-slate-600 dark:text-slate-400">
           One-click cancellation, an email reminder before every renewal, and no feature paywalls per seat.
@@ -294,11 +295,11 @@ visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
               <span class="text-sm text-slate-500 dark:text-slate-400">/ user / mo billed annually ($5 monthly)</span>
             </div>
             <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">
-              Not sold alone—hosted VisiCal comes with the full Visi Office suite (spreadsheets, docs, decks, drive &amp; e-sign) at one flat per-user price.
+              Not sold alone—hosted VisiCal comes with the full <VisiOfficeTooltip align="left" /> suite (spreadsheets, docs, decks, drive &amp; e-sign) at one flat per-user price.
             </p>
             <ul class="mt-6 space-y-2.5 text-sm text-slate-600 dark:text-slate-200">
               <li>✓ Everything in Self-Hosted, managed on <code class="font-mono text-xs">visical.app</code></li>
-              <li>✓ Includes spreadsheets, docs, decks, drive &amp; e-sign (Visi Office)</li>
+              <li>✓ Includes spreadsheets, docs, decks, drive &amp; e-sign (<VisiOfficeTooltip align="left" />)</li>
               <li>✓ Custom domain &amp; zero VisiCal branding included</li>
               <li>✓ Managed AWS SES email &amp; verified OAuth apps</li>
               <li>✓ No team tier upcharge (vs. $12–$16/seat elsewhere)</li>

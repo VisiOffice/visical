@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import VisiOfficeTooltip from '../../components/VisiOfficeTooltip.astro';
 import { comparisons, type ComparisonSpec } from '../../data/comparisons';
 
 export function getStaticPaths() {
@@ -122,8 +123,10 @@ const visicalRamPct = spec.pullSize ? Math.max(3, Math.round((128 / spec.pullSiz
       ) : (
         <div class="mt-12 grid md:grid-cols-2 gap-6">
           <div class="surface-card border-teal-500/40 bg-teal-500/[0.06]">
-            <div class="text-xs font-mono uppercase tracking-wider text-teal-500 dark:text-teal-400">VisiCal</div>
-            <p class="mt-2 text-base font-semibold text-slate-900 dark:text-white">{spec.pricingHighlight.visical}</p>
+            <div class="text-xs font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400">VisiCal</div>
+            <p class="mt-2 text-base font-semibold text-slate-900 dark:text-white">
+              $0 self-hosted · $3.50/user/mo hosted with <VisiOfficeTooltip align="left" /> (spreadsheets, docs, decks, drive &amp; e-sign)
+            </p>
           </div>
           <div class="surface-card">
             <div class="text-xs font-mono uppercase tracking-wider text-slate-400">{spec.name}</div>
@@ -141,38 +144,49 @@ const visicalRamPct = spec.pullSize ? Math.max(3, Math.round((128 / spec.pullSiz
         Side-by-side breakdown
       </h2>
 
-      <div class="mt-6 surface-card p-0 overflow-hidden">
-        <div class="overflow-x-auto">
+      <div class="mt-6 surface-card p-0 overflow-visible">
+        <div class="overflow-x-auto md:overflow-visible">
           <table class="w-full text-left border-collapse text-xs sm:text-sm">
             <thead>
               <tr class="border-b border-slate-200 dark:border-slate-800 text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/60">
-                <th class="py-3.5 px-4 font-medium">Area</th>
+                <th class="py-3.5 px-4 font-medium first:rounded-tl-xl">Area</th>
                 <th class="py-3.5 px-4 font-medium text-teal-600 dark:text-teal-300">VisiCal</th>
-                <th class="py-3.5 px-4 font-medium">{spec.name}</th>
+                <th class="py-3.5 px-4 font-medium last:rounded-tr-xl">{spec.name}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
-              {spec.table.map((row) => (
-                <tr class="hover:bg-slate-50/50 dark:hover:bg-slate-900/40">
-                  <td class="py-3.5 px-4 font-medium text-slate-900 dark:text-white">{row.feature}</td>
-                  <td class:list={[
-                    'py-3.5 px-4',
-                    row.winner === 'visical'
-                      ? 'text-teal-700 dark:text-teal-300 font-medium bg-teal-500/[0.04]'
-                      : 'text-slate-600 dark:text-slate-300',
-                  ]}>
-                    {row.visical}
-                  </td>
-                  <td class:list={[
-                    'py-3.5 px-4',
-                    row.winner === 'competitor'
-                      ? 'text-slate-900 dark:text-white font-medium'
-                      : 'text-slate-600 dark:text-slate-400',
-                  ]}>
-                    {row.competitor}
-                  </td>
-                </tr>
-              ))}
+              {spec.table.map((row) => {
+                const parts = row.visical.split('Visi Office');
+                return (
+                  <tr class="hover:bg-slate-50/50 dark:hover:bg-slate-900/40">
+                    <td class="py-3.5 px-4 font-medium text-slate-900 dark:text-white">{row.feature}</td>
+                    <td class:list={[
+                      'py-3.5 px-4',
+                      row.winner === 'visical'
+                        ? 'text-teal-700 dark:text-teal-300 font-medium bg-teal-500/[0.04]'
+                        : 'text-slate-600 dark:text-slate-300',
+                    ]}>
+                      {parts.length > 1 ? (
+                        <>
+                          {parts[0]}
+                          <VisiOfficeTooltip align="left" />
+                          {parts[1]}
+                        </>
+                      ) : (
+                        row.visical
+                      )}
+                    </td>
+                    <td class:list={[
+                      'py-3.5 px-4',
+                      row.winner === 'competitor'
+                        ? 'text-slate-900 dark:text-white font-medium'
+                        : 'text-slate-600 dark:text-slate-400',
+                    ]}>
+                      {row.competitor}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

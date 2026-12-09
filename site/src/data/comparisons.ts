@@ -86,7 +86,7 @@ export const comparisons: ComparisonSpec[] = [
       { feature: 'Outlook secondary calendars', visical: 'First-class Graph calendarView', competitor: 'Historically flaky / bug-prone', winner: 'visical' },
       { feature: 'API / CLI / MCP parity', visical: 'Single OpenAPI, tested on CI', competitor: 'REST API v2 (no native CLI/MCP)', winner: 'visical' },
       { feature: 'App marketplace & video integrations', visical: 'Focused core + webhooks', competitor: 'Large app store (Zoom, HubSpot, etc.)', winner: 'competitor' },
-      { feature: 'Hosted pricing', visical: '$3.50/user/mo (includes spreadsheets, docs, decks, drive & e-sign)', competitor: '$15/user/mo (Teams, scheduling only)', winner: 'visical' },
+      { feature: 'Hosted pricing', visical: '$3.50/user/mo (includes Visi Office: spreadsheets, docs, decks, drive & e-sign)', competitor: '$15/user/mo (Teams, scheduling only)', winner: 'visical' },
     ],
     whenChooseVisiCal: [
       'You want to self-host on a $4 VPS, a Raspberry Pi, or an old laptop without babysitting 4 GB RAM and Next.js builds.',
@@ -133,7 +133,7 @@ export const comparisons: ComparisonSpec[] = [
     ],
     table: [
       { feature: 'Open source & self-hostable', visical: 'Yes (AGPL-3.0, 19 MB binary)', competitor: 'No (closed SaaS only)', winner: 'visical' },
-      { feature: 'Hosted pricing', visical: '$3.50/user/mo (includes spreadsheets, docs, decks, drive & e-sign)', competitor: '$10–$16/seat/mo (scheduling only)', winner: 'visical' },
+      { feature: 'Hosted pricing', visical: '$3.50/user/mo (includes Visi Office: spreadsheets, docs, decks, drive & e-sign)', competitor: '$10–$16/seat/mo (scheduling only)', winner: 'visical' },
       { feature: 'Custom domain / no branding', visical: 'Included (self-host & hosted)', competitor: 'Paid tier / limited domain support', winner: 'visical' },
       { feature: 'Drag-to-paste email Slots', visical: 'Built in (1-click booking links)', competitor: 'Basic poll / extension workflow', winner: 'visical' },
       { feature: 'Host moves event in calendar', visical: 'Auto-updates booking & sends .ics', competitor: 'Limited two-way reschedule behavior', winner: 'visical' },
