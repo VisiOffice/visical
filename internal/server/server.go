@@ -171,6 +171,11 @@ func (s *Server) registerAPIRoutes() {
 	s.handlePublic("GET", "/api/v1/auth/status", s.handleAuthStatus)
 	s.handlePublic("POST", "/api/v1/auth/setup", s.handleAuthSetup)
 	s.handlePublic("POST", "/api/v1/auth/login", s.handleAuthLogin)
+	s.handlePublic("POST", "/api/v1/auth/mfa", s.handleAuthMFA)
+	s.handlePublic("POST", "/api/v1/auth/register", s.handleAuthRegister)
+	s.handlePublic("POST", "/api/v1/auth/resend", s.handleAuthResend)
+	s.handlePublic("POST", "/api/v1/auth/forgot", s.handleAuthForgot)
+	s.handlePublic("POST", "/api/v1/auth/reset", s.handleAuthReset)
 	s.handlePublic("POST", "/api/v1/auth/logout", s.handleAuthLogout)
 
 	// Account
@@ -307,6 +312,9 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"needs_setup": s.auth.Mode() == "local" && count == 0,
 		"signed_in":   false,
 	}
+	if key := s.auth.TurnstileSiteKey(); key != "" {
+		resp["turnstile_site_key"] = key
+	}
 	if p, err := s.auth.Authenticate(r); err == nil {
 		resp["signed_in"] = true
 		resp["account"] = p.Account
@@ -420,16 +428,21 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
-	if s.auth.Mode() != "local" {
-		writeErr(w, http.StatusBadRequest, "use OIDC sign-in at /auth/login")
-		return
-	}
 	var in struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email          string `json:"email"`
+		Password       string `json:"password"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if s.auth.Mode() == "trusted" {
+		s.handleTrustedLogin(w, r, in.Email, in.Password, in.TurnstileToken)
+		return
+	}
+	if s.auth.Mode() != "local" {
+		writeErr(w, http.StatusBadRequest, "use OIDC sign-in at /auth/login")
 		return
 	}
 	acc, err := s.store.GetAccountByEmail(r.Context(), strings.TrimSpace(in.Email))

@@ -72,6 +72,8 @@ func runServe(args []string) {
 	oidcIssuer := fs.String("oidc-issuer", os.Getenv("VISICAL_OIDC_ISSUER"), "Optional OIDC issuer URL")
 	oidcClientID := fs.String("oidc-client-id", os.Getenv("VISICAL_OIDC_CLIENT_ID"), "OIDC client ID")
 	oidcClientSecret := fs.String("oidc-client-secret", os.Getenv("VISICAL_OIDC_CLIENT_SECRET"), "OIDC client secret")
+	trustedAuth := fs.Bool("trusted-auth", os.Getenv("VISICAL_TRUSTED_AUTH") == "1", "Use headless API-only sign-in against issuer /api/apps/auth/*")
+	turnstileSiteKey := fs.String("turnstile-site-key", os.Getenv("VISICAL_TURNSTILE_SITE_KEY"), "Optional Cloudflare Turnstile site key for headless auth forms")
 	encryptionKey := fs.String("encryption-key", os.Getenv("VISICAL_ENCRYPTION_KEY"), "32-byte key for encrypting calendar tokens at rest")
 	googleClientID := fs.String("google-client-id", os.Getenv("VISICAL_GOOGLE_CLIENT_ID"), "Google OAuth client ID")
 	googleClientSecret := fs.String("google-client-secret", os.Getenv("VISICAL_GOOGLE_CLIENT_SECRET"), "Google OAuth client secret")
@@ -111,6 +113,8 @@ func runServe(args []string) {
 		OIDCIssuer:       *oidcIssuer,
 		OIDCClientID:     *oidcClientID,
 		OIDCClientSecret: *oidcClientSecret,
+		TrustedAuth:      *trustedAuth,
+		TurnstileSiteKey: *turnstileSiteKey,
 		PublicOrigin:     authOrigin,
 		Production:       *production,
 	})

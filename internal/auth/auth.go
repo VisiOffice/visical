@@ -60,21 +60,34 @@ func (p *Principal) Actor() store.Actor {
 }
 
 type Config struct {
-	OIDCIssuer       string
-	OIDCClientID     string
-	OIDCClientSecret string
-	PublicOrigin     string
-	Production       bool
+	OIDCIssuer        string
+	OIDCClientID      string
+	OIDCClientSecret  string
+	TrustedAuth       bool // headless API-only sign-in against issuer's /api/apps/auth/* (e.g. VisiGrid)
+	TurnstileSiteKey  string
+	TrustedHTTPClient *http.Client
+	PublicOrigin      string
+	Production        bool
 }
 
 type Manager struct {
-	store store.Store
-	cfg   Config
-	oidc  *webauth.Auth
+	store   store.Store
+	cfg     Config
+	oidc    *webauth.Auth
+	trusted *TrustedClient
 }
 
 func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, error) {
 	m := &Manager{store: st, cfg: cfg}
+	if cfg.TrustedAuth && cfg.OIDCIssuer != "" && cfg.OIDCClientID != "" && cfg.OIDCClientSecret != "" {
+		m.trusted = &TrustedClient{
+			Issuer:       strings.TrimRight(cfg.OIDCIssuer, "/"),
+			ClientID:     cfg.OIDCClientID,
+			ClientSecret: cfg.OIDCClientSecret,
+			HTTPClient:   cfg.TrustedHTTPClient,
+		}
+		return m, nil
+	}
 	if cfg.OIDCIssuer != "" {
 		wa, err := webauth.New(ctx, webauth.Config{
 			Issuer:       cfg.OIDCIssuer,
@@ -93,10 +106,109 @@ func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, erro
 }
 
 func (m *Manager) Mode() string {
+	if m.trusted != nil {
+		return "trusted"
+	}
 	if m.oidc != nil {
 		return "oidc"
 	}
 	return "local"
+}
+
+func (m *Manager) Trusted() *TrustedClient { return m.trusted }
+
+func (m *Manager) TurnstileSiteKey() string { return m.cfg.TurnstileSiteKey }
+
+func (m *Manager) Issuer() string { return strings.TrimRight(m.cfg.OIDCIssuer, "/") }
+
+func (m *Manager) SetMFACookie(w http.ResponseWriter, challengeID string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     MFACookieName,
+		Value:    challengeID,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   m.cfg.Production,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   300,
+	})
+}
+
+func (m *Manager) ClearMFACookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     MFACookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   m.cfg.Production,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+}
+
+func (m *Manager) MFAChallenge(r *http.Request) string {
+	if c, err := r.Cookie(MFACookieName); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+// FindOrProvisionAccount resolves an existing account by (issuer, subject) or
+// creates one with a default Mon-Fri 9:00-17:00 schedule and starter 30min event type.
+func (m *Manager) FindOrProvisionAccount(ctx context.Context, issuer, subject, email, name string) (*store.Account, error) {
+	acc, err := m.store.GetAccountByIssuerSubject(ctx, issuer, subject)
+	if !errors.Is(err, store.ErrNotFound) {
+		return acc, err
+	}
+	slug := defaultSlugFromEmail(email)
+	if name == "" {
+		name = slug
+	}
+	acc = &store.Account{
+		Issuer:   issuer,
+		Subject:  subject,
+		Slug:     slug,
+		Email:    email,
+		Name:     name,
+		Timezone: "UTC",
+	}
+	if err := m.store.CreateAccount(ctx, acc); err != nil {
+		acc.Slug = slug + "-" + store.NewID("u")[2:8]
+		if err := m.store.CreateAccount(ctx, acc); err != nil {
+			return nil, err
+		}
+	}
+	actor := store.Actor{Type: "host", ID: acc.ID, AccountID: acc.ID}
+	defaultSch := &store.Schedule{
+		OwnerType: store.OwnerAccount,
+		OwnerID:   acc.ID,
+		Name:      "Working Hours",
+		Timezone:  acc.Timezone,
+		IsDefault: true,
+		Weekly: []core.WeeklyWindow{
+			{Weekday: 1, StartMin: 9 * 60, EndMin: 17 * 60},
+			{Weekday: 2, StartMin: 9 * 60, EndMin: 17 * 60},
+			{Weekday: 3, StartMin: 9 * 60, EndMin: 17 * 60},
+			{Weekday: 4, StartMin: 9 * 60, EndMin: 17 * 60},
+			{Weekday: 5, StartMin: 9 * 60, EndMin: 17 * 60},
+		},
+	}
+	if err := m.store.CreateSchedule(ctx, defaultSch, actor); err == nil {
+		_ = m.store.CreateEventType(ctx, &store.EventType{
+			OwnerType:      store.OwnerAccount,
+			OwnerID:        acc.ID,
+			ScheduleID:     defaultSch.ID,
+			Slug:           "30min",
+			Name:           "30 Minute Meeting",
+			Description:    "A quick 30-minute conversation.",
+			DurationMin:    30,
+			StepMin:        30,
+			MaxAdvanceDays: 60,
+			LocationType:   "custom",
+			LocationValue:  "Video call",
+			Active:         true,
+		}, actor)
+	}
+	return acc, nil
 }
 
 func (m *Manager) MountOIDCRoutes(mux *http.ServeMux) {
@@ -208,57 +320,8 @@ func (m *Manager) Authenticate(r *http.Request) (*Principal, error) {
 	// 3. OIDC session via VisiOffice/webauth
 	if m.oidc != nil {
 		if sess, ok := m.oidc.Current(r); ok {
-			acc, err := m.store.GetAccountByIssuerSubject(ctx, sess.Identity.Issuer, sess.Identity.Subject)
-			if errors.Is(err, store.ErrNotFound) {
-				// Auto-provision account on first OIDC sign-in.
-				slug := defaultSlugFromEmail(sess.Identity.Email)
-				acc = &store.Account{
-					Issuer:   sess.Identity.Issuer,
-					Subject:  sess.Identity.Subject,
-					Slug:     slug,
-					Email:    sess.Identity.Email,
-					Name:     sess.Identity.Name,
-					Timezone: "UTC",
-				}
-				if err := m.store.CreateAccount(ctx, acc); err != nil {
-					acc.Slug = slug + "-" + store.NewID("u")[2:8]
-					if err := m.store.CreateAccount(ctx, acc); err != nil {
-						return nil, err
-					}
-				}
-				// Provision a sensible Mon-Fri 9:00-17:00 schedule + 30-min starter event type.
-				actor := store.Actor{Type: "host", ID: acc.ID, AccountID: acc.ID}
-				defaultSch := &store.Schedule{
-					OwnerType: store.OwnerAccount,
-					OwnerID:   acc.ID,
-					Name:      "Working Hours",
-					Timezone:  acc.Timezone,
-					IsDefault: true,
-					Weekly: []core.WeeklyWindow{
-						{Weekday: 1, StartMin: 9 * 60, EndMin: 17 * 60},
-						{Weekday: 2, StartMin: 9 * 60, EndMin: 17 * 60},
-						{Weekday: 3, StartMin: 9 * 60, EndMin: 17 * 60},
-						{Weekday: 4, StartMin: 9 * 60, EndMin: 17 * 60},
-						{Weekday: 5, StartMin: 9 * 60, EndMin: 17 * 60},
-					},
-				}
-				if err := m.store.CreateSchedule(ctx, defaultSch, actor); err == nil {
-					_ = m.store.CreateEventType(ctx, &store.EventType{
-						OwnerType:      store.OwnerAccount,
-						OwnerID:        acc.ID,
-						ScheduleID:     defaultSch.ID,
-						Slug:           "30min",
-						Name:           "30 Minute Meeting",
-						Description:    "A quick 30-minute conversation.",
-						DurationMin:    30,
-						StepMin:        30,
-						MaxAdvanceDays: 60,
-						LocationType:   "custom",
-						LocationValue:  "Video call",
-						Active:         true,
-					}, actor)
-				}
-			} else if err != nil {
+			acc, err := m.FindOrProvisionAccount(ctx, sess.Identity.Issuer, sess.Identity.Subject, sess.Identity.Email, sess.Identity.Name)
+			if err != nil {
 				return nil, err
 			}
 			return &Principal{

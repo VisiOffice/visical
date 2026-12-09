@@ -51,7 +51,7 @@ export default {
     const frameAncestors = url.pathname.startsWith("/embed/") ? "*" : "'none'";
     res.headers.set(
       "Content-Security-Policy",
-      `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors ${frameAncestors}; form-action 'self'`,
+      `default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors ${frameAncestors}; form-action 'self'`,
     );
     if (url.pathname === "/" || url.pathname === "/index.html") {
       res.headers.set("Cache-Control", "no-store");

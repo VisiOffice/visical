@@ -15,6 +15,7 @@ import {
   type ScheduleItem,
   type WebhookItem,
 } from "./api";
+import { AuthScreen } from "./components/AuthScreen";
 import { CalendarsTab } from "./components/CalendarsTab";
 import { PublicManageBooking } from "./components/PublicManageBooking";
 import { SchedulesTab } from "./components/SchedulesTab";
@@ -66,6 +67,7 @@ function HostApp() {
     mode: string;
     needs_setup: boolean;
     signed_in: boolean;
+    turnstile_site_key?: string;
     account?: Account;
   } | null>(null);
   const [tab, setTab] = useState<TabKey>(() => {
@@ -87,12 +89,6 @@ function HostApp() {
   const [previewET, setPreviewET] = useState<EventType | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  // Auth form state
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
 
   // Event type form state
   const [newETName, setNewETName] = useState("");
@@ -159,40 +155,6 @@ function HostApp() {
     }
     refreshAll();
   }, []);
-
-  async function handleSetup(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    try {
-      await apiFetch("/api/v1/auth/setup", {
-        method: "POST",
-        body: JSON.stringify({
-          email,
-          name,
-          slug,
-          password,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-        }),
-      });
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Setup failed");
-    }
-  }
-
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    try {
-      await apiFetch("/api/v1/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-      });
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
-    }
-  }
 
   async function handleCreateEventType(e: React.FormEvent) {
     e.preventDefault();
@@ -291,34 +253,13 @@ function HostApp() {
 
   if (!authStatus.signed_in) {
     return (
-      <div className="app-shell" style={{ maxWidth: 440, paddingTop: 64 }}>
-        <div className="card">
-          <div className="brand" style={{ marginBottom: 8 }}>VisiCal</div>
-          {error && <div className="vc-error" style={{ marginBottom: 12 }}>{error}</div>}
-          {authStatus.mode === "oidc" ? (
-            <a href="/auth/login" className="btn btn-primary" style={{ display: "inline-block", textDecoration: "none" }}>
-              Sign in with Visi account
-            </a>
-          ) : authStatus.needs_setup ? (
-            <form onSubmit={handleSetup} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <p className="muted" style={{ margin: 0 }}>
-                Create your self-hosted owner account.
-              </p>
-              <input className="input" placeholder="Full name" required value={name} onChange={(e) => setName(e.target.value)} />
-              <input className="input" placeholder="Booking slug (e.g. robert)" required value={slug} onChange={(e) => setSlug(e.target.value)} />
-              <input className="input" type="email" placeholder="Email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-              <input className="input" type="password" placeholder="Password (min 8 chars)" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} />
-              <Button className="btn btn-primary" type="submit">Create owner account</Button>
-            </form>
-          ) : (
-            <form onSubmit={handleLogin} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <input className="input" type="email" placeholder="Email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-              <input className="input" type="password" placeholder="Password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-              <Button className="btn btn-primary" type="submit">Sign in</Button>
-            </form>
-          )}
-        </div>
-      </div>
+      <AuthScreen
+        mode={authStatus.mode}
+        needsSetup={authStatus.needs_setup}
+        turnstileSiteKey={authStatus.turnstile_site_key}
+        initialError={error}
+        onAuthenticated={refreshAll}
+      />
     );
   }
 

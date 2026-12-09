@@ -22,7 +22,32 @@ paths:
   /api/v1/auth/login:
     post:
       operationId: auth_login
-      summary: Sign in with local owner email and password
+      summary: Sign in with email and password (local owner or trusted headless suite auth)
+      x-auth: public
+  /api/v1/auth/mfa:
+    post:
+      operationId: auth_mfa
+      summary: Complete two-step MFA verification in trusted headless auth mode
+      x-auth: public
+  /api/v1/auth/register:
+    post:
+      operationId: auth_register
+      summary: Create a suite account in trusted headless auth mode
+      x-auth: public
+  /api/v1/auth/resend:
+    post:
+      operationId: auth_resend
+      summary: Resend account email confirmation in trusted headless auth mode
+      x-auth: public
+  /api/v1/auth/forgot:
+    post:
+      operationId: auth_forgot
+      summary: Request a password reset email in trusted headless auth mode
+      x-auth: public
+  /api/v1/auth/reset:
+    post:
+      operationId: auth_reset
+      summary: Reset password with a reset token in trusted headless auth mode
       x-auth: public
   /api/v1/auth/logout:
     post:
