@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/VisiOffice/visical/internal/core"
 	"github.com/VisiOffice/visical/internal/store"
 	"github.com/VisiOffice/webauth"
 	"golang.org/x/crypto/bcrypt"
@@ -224,6 +225,38 @@ func (m *Manager) Authenticate(r *http.Request) (*Principal, error) {
 					if err := m.store.CreateAccount(ctx, acc); err != nil {
 						return nil, err
 					}
+				}
+				// Provision a sensible Mon-Fri 9:00-17:00 schedule + 30-min starter event type.
+				actor := store.Actor{Type: "host", ID: acc.ID, AccountID: acc.ID}
+				defaultSch := &store.Schedule{
+					OwnerType: store.OwnerAccount,
+					OwnerID:   acc.ID,
+					Name:      "Working Hours",
+					Timezone:  acc.Timezone,
+					IsDefault: true,
+					Weekly: []core.WeeklyWindow{
+						{Weekday: 1, StartMin: 9 * 60, EndMin: 17 * 60},
+						{Weekday: 2, StartMin: 9 * 60, EndMin: 17 * 60},
+						{Weekday: 3, StartMin: 9 * 60, EndMin: 17 * 60},
+						{Weekday: 4, StartMin: 9 * 60, EndMin: 17 * 60},
+						{Weekday: 5, StartMin: 9 * 60, EndMin: 17 * 60},
+					},
+				}
+				if err := m.store.CreateSchedule(ctx, defaultSch, actor); err == nil {
+					_ = m.store.CreateEventType(ctx, &store.EventType{
+						OwnerType:      store.OwnerAccount,
+						OwnerID:        acc.ID,
+						ScheduleID:     defaultSch.ID,
+						Slug:           "30min",
+						Name:           "30 Minute Meeting",
+						Description:    "A quick 30-minute conversation.",
+						DurationMin:    30,
+						StepMin:        30,
+						MaxAdvanceDays: 60,
+						LocationType:   "custom",
+						LocationValue:  "Video call",
+						Active:         true,
+					}, actor)
 				}
 			} else if err != nil {
 				return nil, err

@@ -326,7 +326,11 @@ function HostApp() {
           <Button
             className="btn"
             onClick={async () => {
-              await apiFetch("/api/v1/auth/logout", { method: "POST" });
+              if (authStatus.mode === "oidc") {
+                await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+              } else {
+                await apiFetch("/api/v1/auth/logout", { method: "POST" });
+              }
               await refreshAll();
             }}
           >

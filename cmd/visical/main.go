@@ -65,7 +65,8 @@ func envOr(key, fallback string) string {
 func runServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	addr := fs.String("addr", envOr("VISICAL_ADDR", ":8080"), "HTTP listen address")
-	publicURL := fs.String("public-url", envOr("VISICAL_PUBLIC_URL", "http://localhost:8080"), "Public site URL (configured at runtime)")
+	publicURL := fs.String("public-url", envOr("VISICAL_PUBLIC_URL", "http://localhost:8080"), "Public booking link URL (configured at runtime)")
+	appURL := fs.String("app-url", envOr("VISICAL_APP_URL", ""), "Host app origin for OIDC callbacks/cookies (defaults to public-url)")
 	dbPath := fs.String("db", envOr("DATABASE_URL", envOr("VISICAL_DB", "visical.db")), "Database URL (postgres://...) or SQLite file path")
 	webDir := fs.String("web-dir", envOr("VISICAL_WEB_DIR", ""), "Optional built web frontend directory")
 	oidcIssuer := fs.String("oidc-issuer", os.Getenv("VISICAL_OIDC_ISSUER"), "Optional OIDC issuer URL")
@@ -101,11 +102,16 @@ func runServe(args []string) {
 	}
 	defer eng.Close(ctx)
 
+	authOrigin := *appURL
+	if authOrigin == "" {
+		authOrigin = *publicURL
+	}
+
 	authMgr, err := auth.NewManager(ctx, st, auth.Config{
 		OIDCIssuer:       *oidcIssuer,
 		OIDCClientID:     *oidcClientID,
 		OIDCClientSecret: *oidcClientSecret,
-		PublicOrigin:     *publicURL,
+		PublicOrigin:     authOrigin,
 		Production:       *production,
 	})
 	if err != nil {
