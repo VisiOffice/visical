@@ -466,11 +466,30 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request, p *auth.Pri
 	writeJSON(w, http.StatusOK, p.Account)
 }
 
+func isValidHexColor(s string) bool {
+	if len(s) != 7 || s[0] != '#' {
+		return false
+	}
+	for i := 1; i < 7; i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	var in struct {
-		Slug     *string `json:"slug"`
-		Name     *string `json:"name"`
-		Timezone *string `json:"timezone"`
+		Slug           *string `json:"slug"`
+		Name           *string `json:"name"`
+		Timezone       *string `json:"timezone"`
+		WelcomeMessage *string `json:"welcome_message"`
+		BrandColor     *string `json:"brand_color"`
+		BookingTheme   *string `json:"booking_theme"`
+		HideBranding   *bool   `json:"hide_branding"`
+		LogoURL        *string `json:"logo_url"`
+		TimeFormat     *string `json:"time_format"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -494,6 +513,53 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, p *auth.
 			return
 		}
 		acc.Timezone = *in.Timezone
+	}
+	if in.WelcomeMessage != nil {
+		msg := strings.TrimSpace(*in.WelcomeMessage)
+		if len(msg) > 400 {
+			writeErr(w, http.StatusBadRequest, "welcome_message must be 400 characters or fewer")
+			return
+		}
+		acc.WelcomeMessage = msg
+	}
+	if in.BrandColor != nil {
+		col := strings.TrimSpace(*in.BrandColor)
+		if !isValidHexColor(col) {
+			writeErr(w, http.StatusBadRequest, "brand_color must be a #RRGGBB hex color")
+			return
+		}
+		acc.BrandColor = strings.ToLower(col)
+	}
+	if in.BookingTheme != nil {
+		th := strings.ToLower(strings.TrimSpace(*in.BookingTheme))
+		if th != "auto" && th != "light" && th != "dark" {
+			writeErr(w, http.StatusBadRequest, "booking_theme must be auto, light, or dark")
+			return
+		}
+		acc.BookingTheme = th
+	}
+	if in.HideBranding != nil {
+		acc.HideBranding = *in.HideBranding
+	}
+	if in.LogoURL != nil {
+		u := strings.TrimSpace(*in.LogoURL)
+		if u != "" && !strings.HasPrefix(u, "https://") {
+			writeErr(w, http.StatusBadRequest, "logo_url must start with https://")
+			return
+		}
+		if len(u) > 500 {
+			writeErr(w, http.StatusBadRequest, "logo_url too long")
+			return
+		}
+		acc.LogoURL = u
+	}
+	if in.TimeFormat != nil {
+		tf := strings.ToLower(strings.TrimSpace(*in.TimeFormat))
+		if tf != "12h" && tf != "24h" {
+			writeErr(w, http.StatusBadRequest, "time_format must be 12h or 24h")
+			return
+		}
+		acc.TimeFormat = tf
 	}
 	if err := s.store.UpdateAccount(r.Context(), &acc, p.Actor()); err != nil {
 		if errors.Is(err, store.ErrConflict) {
@@ -1069,14 +1135,33 @@ func (s *Server) buildAvailabilityRequest(ctx context.Context, et *store.EventTy
 }
 
 func (s *Server) handleGetPublicEventType(w http.ResponseWriter, r *http.Request) {
-	_, _, ownerName, ownerTZ, et, err := s.lookupPublicEventType(r.Context(), r.PathValue("owner_slug"), r.PathValue("event_slug"))
+	ownerType, ownerID, ownerName, ownerTZ, et, err := s.lookupPublicEventType(r.Context(), r.PathValue("owner_slug"), r.PathValue("event_slug"))
 	if err != nil || !et.Active {
 		writeErr(w, http.StatusNotFound, "event type not found")
 		return
 	}
+	branding := map[string]any{
+		"welcome_message": "",
+		"brand_color":     "#14b8a6",
+		"booking_theme":   "auto",
+		"hide_branding":   false,
+		"logo_url":        "",
+		"time_format":     "12h",
+	}
+	if ownerType == store.OwnerAccount {
+		if acc, err := s.store.GetAccountByID(r.Context(), ownerID); err == nil {
+			branding["welcome_message"] = acc.WelcomeMessage
+			branding["brand_color"] = acc.BrandColor
+			branding["booking_theme"] = acc.BookingTheme
+			branding["hide_branding"] = acc.HideBranding
+			branding["logo_url"] = acc.LogoURL
+			branding["time_format"] = acc.TimeFormat
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"owner_name":     ownerName,
 		"owner_timezone": ownerTZ,
+		"branding":       branding,
 		"event_type":     et,
 	})
 }

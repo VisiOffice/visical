@@ -4,6 +4,12 @@ export interface Account {
   email: string;
   name: string;
   timezone: string;
+  welcome_message?: string;
+  brand_color?: string;
+  booking_theme?: "auto" | "light" | "dark";
+  hide_branding?: boolean;
+  logo_url?: string;
+  time_format?: "12h" | "24h";
 }
 
 export interface WeeklyWindow {

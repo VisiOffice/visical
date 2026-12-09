@@ -4,10 +4,36 @@
   --visical-border: #e2e8f0;
   --visical-text: #0f172a;
   --visical-muted: #64748b;
-  --visical-accent: #0f766e;
+  --visical-accent: #14b8a6;
   --visical-accent-text: #ffffff;
-  --visical-radius: 10px;
-  --visical-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --visical-radius: 12px;
+  --visical-font: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.vc-booking[data-vc-theme="dark"] {
+  --visical-bg: #111317;
+  --visical-surface: #0d0e11;
+  --visical-border: rgba(255, 255, 255, 0.1);
+  --visical-text: #f7f8f8;
+  --visical-muted: #9ca3af;
+}
+
+@media (prefers-color-scheme: dark) {
+  .vc-booking[data-vc-theme="auto"] {
+    --visical-bg: #111317;
+    --visical-surface: #0d0e11;
+    --visical-border: rgba(255, 255, 255, 0.1);
+    --visical-text: #f7f8f8;
+    --visical-muted: #9ca3af;
+  }
+}
+
+.vc-booking-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--visical-border);
 }
 
 .vc-booking {

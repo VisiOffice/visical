@@ -18,9 +18,10 @@ import { AuthScreen } from "./components/AuthScreen";
 import { CalendarsTab } from "./components/CalendarsTab";
 import { PublicManageBooking } from "./components/PublicManageBooking";
 import { SchedulesTab } from "./components/SchedulesTab";
+import { SettingsTab } from "./components/SettingsTab";
 import { SlotsTab } from "./components/SlotsTab";
 
-type TabKey = "event-types" | "slots" | "bookings" | "calendars" | "schedules" | "resources" | "agents";
+type TabKey = "event-types" | "slots" | "bookings" | "calendars" | "schedules" | "resources" | "agents" | "settings";
 
 const TAB_ORDER: TabKey[] = [
   "event-types",
@@ -30,6 +31,7 @@ const TAB_ORDER: TabKey[] = [
   "schedules",
   "resources",
   "agents",
+  "settings",
 ];
 
 function parsePublicRoute(pathname: string) {
@@ -102,6 +104,13 @@ function NavIcon({ name }: { name: TabKey }) {
       return (
         <svg {...props}>
           <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3.5l-2 9" />
+        </svg>
+      );
+    case "settings":
+      return (
+        <svg {...props}>
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1" />
         </svg>
       );
   }
@@ -187,8 +196,7 @@ function HostApp() {
   const [newDomain, setNewDomain] = useState("");
   const [newWebhookURL, setNewWebhookURL] = useState("");
 
-  function toggleTheme() {
-    const next = theme === "dark" ? "light" : "dark";
+  function setAppTheme(next: "dark" | "light") {
     setTheme(next);
     document.documentElement.setAttribute("data-theme", next);
     localStorage.setItem("visical-theme", next);
@@ -400,6 +408,7 @@ function HostApp() {
     schedules: { title: "Schedules", sub: `${schedules.length} availability rule set${schedules.length === 1 ? "" : "s"}` },
     resources: { title: "Resources", sub: "Calendar-free bookable units, rooms, and windows" },
     agents: { title: "Developers", sub: "API tokens, CLI, MCP, embeds, domains & webhooks" },
+    settings: { title: "Settings", sub: "Profile, booking page branding, custom domains & preferences" },
   };
 
   return (
@@ -460,6 +469,7 @@ function HostApp() {
                   ["schedules", "Schedules", null, "5"],
                   ["resources", "Resources", resources.length || null, "6"],
                   ["agents", "Developers", null, "7"],
+                  ["settings", "Settings", null, "8"],
                 ] as Array<[TabKey, string, number | null, string]>
               ).map(([key, label, count, shortcut]) => (
                 <button
@@ -491,8 +501,8 @@ function HostApp() {
             </div>
           </div>
           <div className="sidebar-actions">
-            <button type="button" className="btn btn-sm btn-ghost" onClick={toggleTheme} title="Toggle dark/light theme">
-              {theme === "dark" ? "Light" : "Dark"}
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTab("settings")}>
+              Settings
             </button>
             <a href="/openapi.yaml" target="_blank" rel="noreferrer" className="btn btn-sm btn-ghost" style={{ textDecoration: "none" }}>
               OpenAPI
@@ -733,6 +743,20 @@ function HostApp() {
 
               {tab === "schedules" && (
                 <SchedulesTab schedules={schedules} defaultTimezone={acc.timezone} onRefresh={refreshAll} onError={setError} />
+              )}
+
+              {tab === "settings" && (
+                <SettingsTab
+                  account={acc}
+                  eventTypes={eventTypes}
+                  domains={domains}
+                  bookingOrigin={bookingOrigin}
+                  appTheme={theme}
+                  onChangeAppTheme={setAppTheme}
+                  onRefresh={refreshAll}
+                  onNotice={setNotice}
+                  onError={setError}
+                />
               )}
 
               {tab === "resources" && (

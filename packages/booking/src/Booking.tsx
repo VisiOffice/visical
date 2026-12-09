@@ -34,6 +34,15 @@ export interface BookingResult {
   reschedule_token?: string;
 }
 
+export interface BookingBranding {
+  welcome_message?: string;
+  brand_color?: string;
+  booking_theme?: "auto" | "light" | "dark";
+  hide_branding?: boolean;
+  logo_url?: string;
+  time_format?: "12h" | "24h";
+}
+
 export interface BookingProps {
   /** Base URL of the VisiCal API, e.g. "https://visical.app" or "" for same-origin */
   apiBaseUrl?: string;
@@ -47,6 +56,19 @@ export interface BookingProps {
   onBooked?: (booking: BookingResult) => void;
   /** Hide the subtle footer link */
   hideBranding?: boolean;
+  /** Optional live branding override (used by host Settings live preview) */
+  brandingOverride?: BookingBranding;
+}
+
+function contrastInk(hex: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return "#ffffff";
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? "#041311" : "#ffffff";
 }
 
 function detectTimezone(): string {
@@ -93,9 +115,11 @@ export function Booking({
   externalRef,
   onBooked,
   hideBranding = false,
+  brandingOverride,
 }: BookingProps) {
   const base = apiBaseUrl.replace(/\/$/, "");
   const [ownerName, setOwnerName] = useState("");
+  const [branding, setBranding] = useState<BookingBranding>({});
   const [eventType, setEventType] = useState<EventTypePublic | null>(null);
   const [slots, setSlots] = useState<SlotInterval[]>([]);
   const [timezone, setTimezone] = useState<string>(detectTimezone);
@@ -134,6 +158,7 @@ export function Booking({
         const slotsData = await slotsRes.json();
         if (cancelled) return;
         setOwnerName(meta.owner_name || ownerSlug);
+        setBranding(meta.branding || {});
         setEventType(meta.event_type);
         const list: SlotInterval[] = slotsData.slots || [];
         setSlots(list);
@@ -238,17 +263,47 @@ export function Booking({
     );
   }
 
+  const effectiveBranding: BookingBranding = {
+    ...branding,
+    ...brandingOverride,
+  };
+  const accentColor = effectiveBranding.brand_color || "#14b8a6";
+  const bookingTheme = effectiveBranding.booking_theme || "auto";
+  const shouldHideBranding = hideBranding || Boolean(effectiveBranding.hide_branding);
+  const hour12 = effectiveBranding.time_format === "24h" ? false : effectiveBranding.time_format === "12h" ? true : undefined;
+  const themeStyle = {
+    "--visical-accent": accentColor,
+    "--visical-accent-text": contrastInk(accentColor),
+  } as React.CSSProperties;
+
   return (
-    <section className="vc-booking" aria-label={`${eventType.name} with ${ownerName}`}>
+    <section
+      className="vc-booking"
+      data-vc-theme={bookingTheme}
+      style={themeStyle}
+      aria-label={`${eventType.name} with ${ownerName}`}
+    >
       <aside className="vc-booking-sidebar">
+        {effectiveBranding.logo_url && (
+          <img
+            src={effectiveBranding.logo_url}
+            alt={ownerName}
+            className="vc-booking-logo"
+          />
+        )}
         <div className="vc-muted">{ownerName}</div>
         <h2 style={{ margin: 0, fontSize: "1.25rem" }}>{eventType.name}</h2>
         <div className="vc-muted">{eventType.duration_min} min</div>
         {eventType.location_value && (
           <div className="vc-muted">{eventType.location_value}</div>
         )}
+        {effectiveBranding.welcome_message && (
+          <p style={{ margin: "6px 0 0", fontSize: "0.875rem", lineHeight: 1.5, color: "var(--visical-muted)" }}>
+            {effectiveBranding.welcome_message}
+          </p>
+        )}
         {eventType.description && (
-          <p style={{ margin: "8px 0 0", fontSize: "0.9rem", lineHeight: 1.5 }}>
+          <p style={{ margin: "6px 0 0", fontSize: "0.875rem", lineHeight: 1.5 }}>
             {eventType.description}
           </p>
         )}
@@ -264,7 +319,7 @@ export function Booking({
             onChange={(e) => setTimezone(e.target.value)}
             aria-label="Invitee timezone"
           />
-          {!hideBranding && (
+          {!shouldHideBranding && (
             <div className="vc-muted" style={{ marginTop: 12, fontSize: "0.75rem" }}>
               Powered by VisiCal
             </div>
@@ -332,7 +387,7 @@ export function Booking({
                       aria-pressed={false}
                       onClick={() => setSelectedSlot(slot)}
                     >
-                      {formatTime(slot.start_utc, timezone)}
+                      {formatTime(slot.start_utc, timezone, hour12)}
                     </button>
                   ))}
                 </div>

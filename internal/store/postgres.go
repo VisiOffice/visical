@@ -15,6 +15,9 @@ import (
 //go:embed migrations/postgres/0001_init.sql
 var pgMigration0001 string
 
+//go:embed migrations/postgres/0002_branding.sql
+var pgMigration0002 string
+
 type sqlDialect int
 
 const (
@@ -80,6 +83,18 @@ func (s *SQLiteStore) migratePostgres(ctx context.Context) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (1, $1) ON CONFLICT DO NOTHING`, NowUnix()); err != nil {
+			return err
+		}
+	}
+	var v2 int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 2`).Scan(&v2); err != nil {
+		return err
+	}
+	if v2 == 0 {
+		if _, err := tx.ExecContext(ctx, pgMigration0002); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (2, $1) ON CONFLICT DO NOTHING`, NowUnix()); err != nil {
 			return err
 		}
 	}

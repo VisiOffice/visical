@@ -21,7 +21,7 @@ function dayKey(utcSec: number, tz: string): string {
 export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
   const [eventTypeId, setEventTypeId] = useState(eventTypes[0]?.id || "");
   const [weekOffset, setWeekOffset] = useState(0);
-  const [use24h, setUse24h] = useState(false);
+  const [use24h, setUse24h] = useState(account.time_format === "24h");
   const [slots, setSlots] = useState<SlotInterval[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [plainText, setPlainText] = useState("");

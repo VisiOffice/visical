@@ -68,17 +68,23 @@ type Calendar struct {
 }
 
 type Account struct {
-	ID           string `json:"id"`
-	Issuer       string `json:"issuer"`
-	Subject      string `json:"subject"`
-	Slug         string `json:"slug"`
-	Email        string `json:"email"`
-	Name         string `json:"name"`
-	Timezone     string `json:"timezone"`
-	PasswordHash string `json:"-"`
-	IsOwner      bool   `json:"is_owner"`
-	CreatedAt    int64  `json:"created_at"`
-	UpdatedAt    int64  `json:"updated_at"`
+	ID             string `json:"id"`
+	Issuer         string `json:"issuer"`
+	Subject        string `json:"subject"`
+	Slug           string `json:"slug"`
+	Email          string `json:"email"`
+	Name           string `json:"name"`
+	Timezone       string `json:"timezone"`
+	WelcomeMessage string `json:"welcome_message"`
+	BrandColor     string `json:"brand_color"`
+	BookingTheme   string `json:"booking_theme"` // "auto" | "light" | "dark"
+	HideBranding   bool   `json:"hide_branding"`
+	LogoURL        string `json:"logo_url"`
+	TimeFormat     string `json:"time_format"` // "12h" | "24h"
+	PasswordHash   string `json:"-"`
+	IsOwner        bool   `json:"is_owner"`
+	CreatedAt      int64  `json:"created_at"`
+	UpdatedAt      int64  `json:"updated_at"`
 }
 
 type Resource struct {

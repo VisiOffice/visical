@@ -20,6 +20,9 @@ var migration0001 string
 //go:embed migrations/0002_reminders.sql
 var migration0002 string
 
+//go:embed migrations/0003_branding.sql
+var migration0003 string
+
 type SQLiteStore struct {
 	db      *sql.DB
 	dialect sqlDialect
@@ -72,8 +75,22 @@ func (s *SQLiteStore) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, migration0002); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, ?)`, NowUnix())
-	return err
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, ?)`, NowUnix()); err != nil {
+		return err
+	}
+	var v3 int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 3`).Scan(&v3); err != nil {
+		return err
+	}
+	if v3 == 0 {
+		if _, err := s.db.ExecContext(ctx, migration0003); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (3, ?)`, NowUnix()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *SQLiteStore) beginImmediate(ctx context.Context) (*sql.Tx, error) {
@@ -154,16 +171,29 @@ func (s *SQLiteStore) CreateAccount(ctx context.Context, a *Account) error {
 	if a.Timezone == "" {
 		a.Timezone = "UTC"
 	}
+	if a.BrandColor == "" {
+		a.BrandColor = "#14b8a6"
+	}
+	if a.BookingTheme == "" {
+		a.BookingTheme = "auto"
+	}
+	if a.TimeFormat == "" {
+		a.TimeFormat = "12h"
+	}
 	isOwner := 0
 	if a.IsOwner {
 		isOwner = 1
 	}
+	hideBranding := 0
+	if a.HideBranding {
+		hideBranding = 1
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.exec(ctx, `
-		INSERT INTO accounts(id, issuer, subject, slug, email, name, timezone, password_hash, is_owner, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Issuer, a.Subject, a.Slug, a.Email, a.Name, a.Timezone, a.PasswordHash, isOwner, a.CreatedAt, a.UpdatedAt,
+		INSERT INTO accounts(id, issuer, subject, slug, email, name, timezone, welcome_message, brand_color, booking_theme, hide_branding, logo_url, time_format, password_hash, is_owner, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Issuer, a.Subject, a.Slug, a.Email, a.Name, a.Timezone, a.WelcomeMessage, a.BrandColor, a.BookingTheme, hideBranding, a.LogoURL, a.TimeFormat, a.PasswordHash, isOwner, a.CreatedAt, a.UpdatedAt,
 	)
 	if isUniqueErr(err) {
 		return ErrConflict
@@ -171,33 +201,45 @@ func (s *SQLiteStore) CreateAccount(ctx context.Context, a *Account) error {
 	return err
 }
 
+const accountColumns = `id, issuer, subject, slug, email, name, timezone, welcome_message, brand_color, booking_theme, hide_branding, logo_url, time_format, password_hash, is_owner, created_at, updated_at`
+
 func scanAccount(row interface{ Scan(dest ...any) error }) (*Account, error) {
 	var a Account
-	var isOwner int
-	if err := row.Scan(&a.ID, &a.Issuer, &a.Subject, &a.Slug, &a.Email, &a.Name, &a.Timezone, &a.PasswordHash, &isOwner, &a.CreatedAt, &a.UpdatedAt); err != nil {
+	var hideBranding, isOwner int
+	if err := row.Scan(&a.ID, &a.Issuer, &a.Subject, &a.Slug, &a.Email, &a.Name, &a.Timezone, &a.WelcomeMessage, &a.BrandColor, &a.BookingTheme, &hideBranding, &a.LogoURL, &a.TimeFormat, &a.PasswordHash, &isOwner, &a.CreatedAt, &a.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
+	a.HideBranding = hideBranding != 0
 	a.IsOwner = isOwner != 0
+	if a.BrandColor == "" {
+		a.BrandColor = "#14b8a6"
+	}
+	if a.BookingTheme == "" {
+		a.BookingTheme = "auto"
+	}
+	if a.TimeFormat == "" {
+		a.TimeFormat = "12h"
+	}
 	return &a, nil
 }
 
 func (s *SQLiteStore) GetAccountByID(ctx context.Context, id string) (*Account, error) {
-	return scanAccount(s.queryRow(ctx, `SELECT id, issuer, subject, slug, email, name, timezone, password_hash, is_owner, created_at, updated_at FROM accounts WHERE id = ?`, id))
+	return scanAccount(s.queryRow(ctx, `SELECT `+accountColumns+` FROM accounts WHERE id = ?`, id))
 }
 
 func (s *SQLiteStore) GetAccountBySlug(ctx context.Context, slug string) (*Account, error) {
-	return scanAccount(s.queryRow(ctx, `SELECT id, issuer, subject, slug, email, name, timezone, password_hash, is_owner, created_at, updated_at FROM accounts WHERE slug = ?`, slug))
+	return scanAccount(s.queryRow(ctx, `SELECT `+accountColumns+` FROM accounts WHERE slug = ?`, slug))
 }
 
 func (s *SQLiteStore) GetAccountByEmail(ctx context.Context, email string) (*Account, error) {
-	return scanAccount(s.queryRow(ctx, `SELECT id, issuer, subject, slug, email, name, timezone, password_hash, is_owner, created_at, updated_at FROM accounts WHERE LOWER(email) = LOWER(?)`, email))
+	return scanAccount(s.queryRow(ctx, `SELECT `+accountColumns+` FROM accounts WHERE LOWER(email) = LOWER(?)`, email))
 }
 
 func (s *SQLiteStore) GetAccountByIssuerSubject(ctx context.Context, issuer, subject string) (*Account, error) {
-	return scanAccount(s.queryRow(ctx, `SELECT id, issuer, subject, slug, email, name, timezone, password_hash, is_owner, created_at, updated_at FROM accounts WHERE issuer = ? AND subject = ?`, issuer, subject))
+	return scanAccount(s.queryRow(ctx, `SELECT `+accountColumns+` FROM accounts WHERE issuer = ? AND subject = ?`, issuer, subject))
 }
 
 func (s *SQLiteStore) UpdateAccount(ctx context.Context, a *Account, actor Actor) error {
@@ -206,12 +248,19 @@ func (s *SQLiteStore) UpdateAccount(ctx context.Context, a *Account, actor Actor
 		return err
 	}
 	a.UpdatedAt = NowUnix()
+	hideBranding := 0
+	if a.HideBranding {
+		hideBranding = 1
+	}
 	tx, err := s.beginImmediate(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = s.txExec(ctx, tx, `UPDATE accounts SET slug = ?, name = ?, timezone = ?, updated_at = ? WHERE id = ?`,
-		a.Slug, a.Name, a.Timezone, a.UpdatedAt, a.ID)
+	_, err = s.txExec(ctx, tx, `
+		UPDATE accounts
+		SET slug = ?, name = ?, timezone = ?, welcome_message = ?, brand_color = ?, booking_theme = ?, hide_branding = ?, logo_url = ?, time_format = ?, updated_at = ?
+		WHERE id = ?`,
+		a.Slug, a.Name, a.Timezone, a.WelcomeMessage, a.BrandColor, a.BookingTheme, hideBranding, a.LogoURL, a.TimeFormat, a.UpdatedAt, a.ID)
 	if err != nil {
 		s.rollbackImmediate(tx)
 		if isUniqueErr(err) {
