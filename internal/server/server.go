@@ -23,7 +23,8 @@ import (
 )
 
 type Config struct {
-	PublicURL string // runtime site address, e.g. https://visical.app or http://localhost:8080
+	PublicURL string // runtime site address for booking links, e.g. https://visical.app
+	AppURL    string // host app origin for OAuth redirects, e.g. https://app.visical.app (defaults to PublicURL)
 	WebDir    string // optional built SPA directory
 	Calendar  *calendar.Service
 	Notify    *notify.Service
@@ -77,6 +78,10 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 		s.cfg.PublicURL = "http://localhost:8080"
 	}
 	s.cfg.PublicURL = strings.TrimRight(s.cfg.PublicURL, "/")
+	if s.cfg.AppURL == "" {
+		s.cfg.AppURL = s.cfg.PublicURL
+	}
+	s.cfg.AppURL = strings.TrimRight(s.cfg.AppURL, "/")
 
 	s.auth.MountOIDCRoutes(s.mux)
 	s.registerAPIRoutes()

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/VisiOffice/visical/internal/auth"
 	"github.com/VisiOffice/visical/internal/calendar"
@@ -50,16 +52,41 @@ func (s *Server) handleFinishCalendarConnect(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusServiceUnavailable, "calendar providers not configured")
 		return
 	}
+	wantsHTML := strings.Contains(r.Header.Get("Accept"), "text/html")
 	provider := r.PathValue("provider")
+	if oauthErr := r.URL.Query().Get("error"); oauthErr != "" {
+		desc := r.URL.Query().Get("error_description")
+		if desc == "" {
+			desc = oauthErr
+		}
+		if wantsHTML {
+			http.Redirect(w, r, s.cfg.AppURL+"/?tab=calendars&connect_error="+url.QueryEscape(desc), http.StatusSeeOther)
+			return
+		}
+		writeErr(w, http.StatusBadRequest, desc)
+		return
+	}
 	code := r.URL.Query().Get("code")
 	state := r.URL.Query().Get("state")
 	if code == "" || state == "" {
+		if wantsHTML {
+			http.Redirect(w, r, s.cfg.AppURL+"/?tab=calendars&connect_error="+url.QueryEscape("missing code or state"), http.StatusSeeOther)
+			return
+		}
 		writeErr(w, http.StatusBadRequest, "missing code or state")
 		return
 	}
 	conn, err := s.cal.FinishConnect(r.Context(), provider, code, state)
 	if err != nil {
+		if wantsHTML {
+			http.Redirect(w, r, s.cfg.AppURL+"/?tab=calendars&connect_error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+			return
+		}
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if wantsHTML {
+		http.Redirect(w, r, s.cfg.AppURL+"/?tab=calendars&connected="+url.QueryEscape(conn.Provider), http.StatusSeeOther)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"connection": conn})

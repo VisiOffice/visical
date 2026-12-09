@@ -174,6 +174,7 @@ func runServe(args []string) {
 
 	srv := server.New(st, eng, authMgr, server.Config{
 		PublicURL: *publicURL,
+		AppURL:    authOrigin,
 		WebDir:    *webDir,
 		Calendar:  calSvc,
 		Notify:    notifySvc,

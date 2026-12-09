@@ -68,7 +68,12 @@ function HostApp() {
     signed_in: boolean;
     account?: Account;
   } | null>(null);
-  const [tab, setTab] = useState<TabKey>("event-types");
+  const [tab, setTab] = useState<TabKey>(() => {
+    const q = new URLSearchParams(window.location.search).get("tab");
+    const valid: TabKey[] = ["event-types", "slots", "bookings", "calendars", "schedules", "resources", "agents"];
+    return q && valid.includes(q as TabKey) ? (q as TabKey) : "event-types";
+  });
+  const [notice, setNotice] = useState<string | null>(null);
   const [eventTypes, setEventTypes] = useState<EventType[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
@@ -139,6 +144,19 @@ function HostApp() {
   }
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get("connected");
+    const connectError = params.get("connect_error");
+    if (connected) {
+      setNotice(`Connected ${connected === "microsoft" ? "Microsoft 365 / Outlook" : "Google Calendar"}.`);
+      setTab("calendars");
+    } else if (connectError) {
+      setError(`Calendar connection failed: ${connectError}`);
+      setTab("calendars");
+    }
+    if (connected || connectError || params.has("tab")) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
     refreshAll();
   }, []);
 
@@ -339,6 +357,7 @@ function HostApp() {
         </div>
       </header>
 
+      {notice && <div className="banner-ok" style={{ marginBottom: 16 }}>{notice}</div>}
       {error && <div className="vc-error" style={{ marginBottom: 16 }}>{error}</div>}
 
       <Tabs
