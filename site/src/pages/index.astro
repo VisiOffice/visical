@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import HeroBackdrop from '../components/HeroBackdrop.astro';
 import TryVisiCal from '../components/TryVisiCal.astro';
+import FootprintComparison from '../components/FootprintComparison.astro';
 
 const badges = [
   'AGPL-3.0 · No CLA',
@@ -200,17 +201,33 @@ visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
 
   <!-- SELF-HOST -->
   <section id="self-host" class="section border-t border-slate-200 dark:border-slate-800/70">
-    <div class="container-narrow">
-      <div class="surface-card p-8 md:p-10">
-        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Self-Hosting</span>
-        <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Running in five minutes. One binary, zero C toolchain.
+    <div class="container-wide space-y-8">
+      <div class="max-w-2xl">
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Self-Hosting Footprint</span>
+        <h2 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Tiny enough for a $4 VPS. Running in five minutes.
         </h2>
-        <p class="mt-3 text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-          No 4 GB Docker builds, no URLs baked in at build time, no mandatory identity server. Pure-Go SQLite works out of the box; switch to Postgres with one <code class="font-mono text-xs">DATABASE_URL</code> when you scale.
+        <p class="mt-3 text-slate-600 dark:text-slate-400 leading-relaxed">
+          Most open-source schedulers ship gigabyte Node or PHP stacks that demand a separate database and 2–4 GB of RAM just to boot. VisiCal is one 19 MB static binary with SQLite and a 13 KB Odin WASM engine baked in—no build-time URLs, no C toolchain, and ~5 MB RAM at idle.
         </p>
+      </div>
 
-        <pre class="mt-6 rounded-xl bg-slate-950 border border-slate-800 p-4 text-xs sm:text-sm font-mono text-teal-300 overflow-x-auto leading-relaxed"><code>{`docker run -d --name visical -p 8080:8080 \\
+      <FootprintComparison />
+
+      <div class="surface-card p-6 md:p-8">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-semibold text-slate-900 dark:text-white">
+              One container, zero Compose file required
+            </h3>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+              SQLite works out of the box. Switch to PostgreSQL anytime with a single <code class="font-mono text-xs">DATABASE_URL</code>.
+            </p>
+          </div>
+          <span class="badge-pill">FROM scratch · ~8 MB pull</span>
+        </div>
+
+        <pre class="mt-5 rounded-xl bg-slate-950 border border-slate-800 p-4 text-xs sm:text-sm font-mono text-teal-300 overflow-x-auto leading-relaxed"><code>{`docker run -d --name visical -p 8080:8080 \\
   -v visical-data:/data \\
   -e VISICAL_PUBLIC_URL="https://cal.yourdomain.com" \\
   -e VISICAL_ENCRYPTION_KEY="$(openssl rand -hex 32)" \\

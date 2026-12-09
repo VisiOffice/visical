@@ -1,0 +1,242 @@
+---
+interface Competitor {
+  name: string;
+  tagline: string;
+  highlight?: boolean;
+  pullLabel: string;
+  pullMb: number;
+  diskLabel: string;
+  ramLabel: string;
+  ramMb: number;
+  ramNote: string;
+  containers: string;
+  license: string;
+}
+
+const rows: Competitor[] = [
+  {
+    name: 'VisiCal',
+    tagline: 'Go + 13 KB Odin WASM · SQLite built in',
+    highlight: true,
+    pullLabel: '~8 MB',
+    pullMb: 8,
+    diskLabel: '~20 MB',
+    ramLabel: '128 MB',
+    ramMb: 128,
+    ramNote: '~5 MB idle live',
+    containers: '1 container (SQLite built in; optional Postgres)',
+    license: 'AGPL-3.0 · No CLA',
+  },
+  {
+    name: 'Easy!Appointments',
+    tagline: 'PHP + Apache + MySQL / MariaDB',
+    pullLabel: '~320 MB',
+    pullMb: 320,
+    diskLabel: '~900 MB',
+    ramLabel: '512 MB',
+    ramMb: 512,
+    ramNote: 'App + MariaDB',
+    containers: '2 containers (PHP-Apache + MySQL/MariaDB)',
+    license: 'GPL-3.0',
+  },
+  {
+    name: 'Rallly',
+    tagline: 'Next.js + PostgreSQL (meeting polls)',
+    pullLabel: '~440 MB',
+    pullMb: 440,
+    diskLabel: '~1.1 GB',
+    ramLabel: '2 GB',
+    ramMb: 2048,
+    ramNote: 'Bundled stack',
+    containers: '2+ containers (Next.js + Postgres + storage)',
+    license: 'AGPL-3.0',
+  },
+  {
+    name: 'Cal.com',
+    tagline: 'Next.js monorepo + Prisma + PostgreSQL',
+    pullLabel: '~1.7 GB',
+    pullMb: 1700,
+    diskLabel: '~3.0 GB+',
+    ramLabel: '4 GB',
+    ramMb: 4096,
+    ramNote: '2 GB min; builds OOM',
+    containers: '2+ containers (Next.js + Postgres + cron)',
+    license: 'AGPL-3.0 + CLA',
+  },
+];
+
+const maxPull = 1700;
+const maxRam = 4096;
+---
+
+<div class="space-y-6">
+  <!-- Visual proportional bars -->
+  <div class="grid md:grid-cols-2 gap-6">
+    <!-- Container pull size comparison -->
+    <div class="surface-card">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900 dark:text-white">
+            Self-host download size
+          </h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Compressed Docker pull (app + required DB)
+          </p>
+        </div>
+        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-teal-500/15 text-teal-600 dark:text-teal-300 border border-teal-500/30">
+          ~200× smaller
+        </span>
+      </div>
+
+      <div class="mt-5 space-y-4">
+        {rows.map((r) => {
+          const pct = Math.max(1.2, Math.round((r.pullMb / maxPull) * 1000) / 10);
+          return (
+            <div>
+              <div class="flex items-baseline justify-between text-xs mb-1.5">
+                <span class:list={[
+                  'font-medium',
+                  r.highlight ? 'text-teal-600 dark:text-teal-300 font-semibold' : 'text-slate-700 dark:text-slate-300',
+                ]}>
+                  {r.name}
+                </span>
+                <span class:list={[
+                  'font-mono',
+                  r.highlight ? 'text-teal-600 dark:text-teal-300 font-semibold' : 'text-slate-500 dark:text-slate-400',
+                ]}>
+                  {r.pullLabel}
+                  <span class="text-slate-400 dark:text-slate-500"> · {r.diskLabel} disk</span>
+                </span>
+              </div>
+              <div class="h-2.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-800/90 overflow-hidden">
+                <div
+                  class:list={[
+                    'h-full rounded-full transition-all',
+                    r.highlight
+                      ? 'bg-gradient-to-r from-teal-400 to-sky-400 shadow-[0_0_12px_rgba(45,212,191,0.55)]'
+                      : 'bg-slate-400/70 dark:bg-slate-600/80',
+                  ]}
+                  style={`width: ${pct}%; min-width: ${r.highlight ? '8px' : '12px'};`}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+
+    <!-- Recommended server RAM comparison -->
+    <div class="surface-card">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900 dark:text-white">
+            Recommended server RAM
+          </h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Memory needed to run reliably in production
+          </p>
+        </div>
+        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-500/30">
+          ~5 MB idle
+        </span>
+      </div>
+
+      <div class="mt-5 space-y-4">
+        {rows.map((r) => {
+          const pct = Math.max(3, Math.round((r.ramMb / maxRam) * 1000) / 10);
+          return (
+            <div>
+              <div class="flex items-baseline justify-between text-xs mb-1.5">
+                <span class:list={[
+                  'font-medium',
+                  r.highlight ? 'text-teal-600 dark:text-teal-300 font-semibold' : 'text-slate-700 dark:text-slate-300',
+                ]}>
+                  {r.name}
+                </span>
+                <span class:list={[
+                  'font-mono',
+                  r.highlight ? 'text-teal-600 dark:text-teal-300 font-semibold' : 'text-slate-500 dark:text-slate-400',
+                ]}>
+                  {r.ramLabel}
+                  <span class="text-slate-400 dark:text-slate-500"> · {r.ramNote}</span>
+                </span>
+              </div>
+              <div class="h-2.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-800/90 overflow-hidden">
+                <div
+                  class:list={[
+                    'h-full rounded-full transition-all',
+                    r.highlight
+                      ? 'bg-gradient-to-r from-teal-400 to-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
+                      : 'bg-slate-400/70 dark:bg-slate-600/80',
+                  ]}
+                  style={`width: ${pct}%; min-width: ${r.highlight ? '12px' : '12px'};`}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  </div>
+
+  <!-- Structured comparison table -->
+  <div class="surface-card p-0 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse text-xs sm:text-sm">
+        <thead>
+          <tr class="border-b border-slate-200 dark:border-slate-800 text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/60">
+            <th class="py-3 px-4 font-medium">Project</th>
+            <th class="py-3 px-4 font-medium">Docker Pull</th>
+            <th class="py-3 px-4 font-medium">On Disk</th>
+            <th class="py-3 px-4 font-medium">Rec. RAM</th>
+            <th class="py-3 px-4 font-medium">Minimum Stack</th>
+            <th class="py-3 px-4 font-medium">License</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+          {rows.map((r) => (
+            <tr class:list={[
+              r.highlight
+                ? 'bg-teal-500/[0.07] dark:bg-teal-500/[0.08]'
+                : 'hover:bg-slate-50/60 dark:hover:bg-slate-900/40',
+            ]}>
+              <td class="py-3.5 px-4">
+                <div class:list={[
+                  'font-semibold',
+                  r.highlight ? 'text-teal-600 dark:text-teal-300' : 'text-slate-900 dark:text-white',
+                ]}>
+                  {r.name}
+                </div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{r.tagline}</div>
+              </td>
+              <td class:list={[
+                'py-3.5 px-4 font-mono whitespace-nowrap',
+                r.highlight ? 'text-teal-600 dark:text-teal-300 font-semibold' : 'text-slate-700 dark:text-slate-300',
+              ]}>
+                {r.pullLabel}
+              </td>
+              <td class="py-3.5 px-4 font-mono whitespace-nowrap text-slate-600 dark:text-slate-400">
+                {r.diskLabel}
+              </td>
+              <td class:list={[
+                'py-3.5 px-4 font-mono whitespace-nowrap',
+                r.highlight ? 'text-teal-600 dark:text-teal-300 font-semibold' : 'text-slate-700 dark:text-slate-300',
+              ]}>
+                {r.ramLabel}
+              </td>
+              <td class="py-3.5 px-4 text-slate-600 dark:text-slate-300">
+                {r.containers}
+              </td>
+              <td class="py-3.5 px-4 font-mono text-xs whitespace-nowrap text-slate-600 dark:text-slate-400">
+                {r.license}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    <div class="px-4 py-2.5 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/40 text-[11px] text-slate-500 dark:text-slate-400">
+      Sizes compare compressed Docker Hub pulls for each app plus its required database (<code class="font-mono">calcom/cal.com</code> ~1.53 GB + Postgres, <code class="font-mono">lukevella/rallly</code> ~287 MB + Postgres, <code class="font-mono">alextselegidis/easyappointments</code> ~195 MB + MariaDB) against VisiCal’s <code class="font-mono">FROM scratch</code> image (19 MB stripped static Go binary + 0.5 MB web UI). VisiCal live idle RAM measured at 4.9 MiB on Hetzner.
+    </div>
+  </div>
+</div>
