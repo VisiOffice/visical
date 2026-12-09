@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "odin": {
+    "version": "dev-2026-12",
+    "platform": "linux-amd64",
+    "url": "https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-linux-amd64-dev-2026-12.tar.gz",
+    "sha256": "ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01",
+    "compiler_version": "dev-2026-12-nightly:709b1cf"
+  },
+  "platforms": {
+    "linux-amd64": {
+      "version": "dev-2026-12",
+      "platform": "linux-amd64",
+      "url": "https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-linux-amd64-dev-2026-12.tar.gz",
+      "sha256": "ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01",
+      "compiler_version": "dev-2026-12-nightly:709b1cf"
+    },
+    "macos-arm64": {
+      "version": "dev-2026-12",
+      "platform": "macos-arm64",
+      "url": "https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-macos-arm64-dev-2026-12.tar.gz",
+      "sha256": "bb143e9cfcab34212fe431d40d8b728d75e6d1fd6491d7c0fa91cf97e07ec1fe",
+      "compiler_version": "dev-2026-12-nightly:709b1cf"
+    },
+    "windows-amd64": {
+      "version": "dev-2026-12",
+      "platform": "windows-amd64",
+      "url": "https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-windows-amd64-dev-2026-12.zip",
+      "sha256": "d2eb99e47200927217e45a7be8de807178bf635111ff43041795290fa2ddaea8",
+      "compiler_version": "dev-2026-12-nightly:709b1cf"
+    }
+  }
+}

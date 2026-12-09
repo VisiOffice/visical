@@ -1,0 +1,144 @@
+:root {
+  --visical-bg: #ffffff;
+  --visical-surface: #f8fafc;
+  --visical-border: #e2e8f0;
+  --visical-text: #0f172a;
+  --visical-muted: #64748b;
+  --visical-accent: #0f766e;
+  --visical-accent-text: #ffffff;
+  --visical-radius: 10px;
+  --visical-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.vc-booking {
+  font-family: var(--visical-font);
+  color: var(--visical-text);
+  background: var(--visical-bg);
+  border: 1px solid var(--visical-border);
+  border-radius: var(--visical-radius);
+  max-width: 780px;
+  margin: 0 auto;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 260px 1fr;
+}
+
+@media (max-width: 680px) {
+  .vc-booking {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vc-booking-sidebar {
+  background: var(--visical-surface);
+  border-right: 1px solid var(--visical-border);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vc-booking-main {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.vc-muted {
+  color: var(--visical-muted);
+  font-size: 0.875rem;
+}
+
+.vc-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vc-day-btn,
+.vc-slot-btn {
+  border: 1px solid var(--visical-border);
+  background: var(--visical-bg);
+  color: var(--visical-text);
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.vc-day-btn[aria-pressed="true"],
+.vc-slot-btn[aria-pressed="true"] {
+  background: var(--visical-accent);
+  color: var(--visical-accent-text);
+  border-color: var(--visical-accent);
+}
+
+.vc-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.vc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vc-field label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.vc-input {
+  border: 1px solid var(--visical-border);
+  border-radius: 8px;
+  padding: 9px 11px;
+  font-size: 0.95rem;
+  font-family: inherit;
+  color: var(--visical-text);
+  background: var(--visical-bg);
+}
+
+.vc-primary-btn {
+  background: var(--visical-accent);
+  color: var(--visical-accent-text);
+  border: none;
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vc-primary-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.vc-error {
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 0.875rem;
+}
+
+.vc-confirm {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

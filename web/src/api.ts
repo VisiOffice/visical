@@ -1,0 +1,132 @@
+export interface Account {
+  id: string;
+  slug: string;
+  email: string;
+  name: string;
+  timezone: string;
+}
+
+export interface WeeklyWindow {
+  weekday: number; // 0=Sun..6=Sat
+  start_min: number;
+  end_min: number;
+}
+
+export interface MinuteRange {
+  start_min: number;
+  end_min: number;
+}
+
+export interface DateOverride {
+  date_ymd: number; // YYYYMMDD
+  unavailable: boolean;
+  windows?: MinuteRange[];
+}
+
+export interface ScheduleItem {
+  id: string;
+  name: string;
+  timezone: string;
+  is_default: boolean;
+  weekly: WeeklyWindow[];
+  overrides: DateOverride[];
+}
+
+export interface EventType {
+  id: string;
+  schedule_id: string;
+  slug: string;
+  name: string;
+  description: string;
+  duration_min: number;
+  buffer_before_min: number;
+  buffer_after_min: number;
+  min_notice_min: number;
+  location_value: string;
+  requires_approval: boolean;
+  active: boolean;
+}
+
+export interface BookingItem {
+  id: string;
+  event_type_id: string;
+  start_utc: number;
+  end_utc: number;
+  host_timezone: string;
+  invitee_timezone: string;
+  status: string;
+  notes?: string;
+  external_event_id?: string;
+  attendees: Array<{ name: string; email: string }>;
+}
+
+export interface ResourceItem {
+  id: string;
+  slug: string;
+  name: string;
+  timezone: string;
+}
+
+export interface CalendarItem {
+  id: string;
+  connection_id: string;
+  external_id: string;
+  name: string;
+  check_conflicts: boolean;
+  write_bookings: boolean;
+  webhook_expires_at?: number;
+}
+
+export interface ConnectionItem {
+  id: string;
+  provider: string;
+  provider_email: string;
+  status: string;
+  calendars?: CalendarItem[];
+}
+
+export interface AgentToken {
+  id: string;
+  name: string;
+  scope: string;
+  created_at: number;
+  revoked_at?: number;
+}
+
+export interface CustomDomainItem {
+  id: string;
+  domain: string;
+  verified: boolean;
+  hide_branding: boolean;
+}
+
+export interface WebhookItem {
+  id: string;
+  url: string;
+  events: string[];
+  active: boolean;
+}
+
+export interface AuditItem {
+  id: string;
+  actor_type: string;
+  entity_type: string;
+  entity_id: string;
+  action: string;
+  undone_at?: number;
+  created_at: number;
+}
+
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: "include",
+    ...init,
+    headers: {
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(init?.headers || {}),
+    },
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data as T;
+}

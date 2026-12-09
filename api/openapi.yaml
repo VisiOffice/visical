@@ -1,0 +1,301 @@
+openapi: 3.1.0
+info:
+  title: VisiCal API
+  version: 0.1.0
+  description: Single-source API for VisiCal web app, CLI, MCP server, and embedding products.
+paths:
+  /api/v1/health:
+    get:
+      operationId: health_check
+      summary: Check server health
+      x-auth: public
+  /api/v1/auth/status:
+    get:
+      operationId: auth_status
+      summary: Get authentication mode and current session status
+      x-auth: public
+  /api/v1/auth/setup:
+    post:
+      operationId: auth_setup
+      summary: Initialize the first local owner account when no OIDC issuer is configured
+      x-auth: public
+  /api/v1/auth/login:
+    post:
+      operationId: auth_login
+      summary: Sign in with local owner email and password
+      x-auth: public
+  /api/v1/auth/logout:
+    post:
+      operationId: auth_logout
+      summary: Sign out the current browser session
+      x-auth: public
+  /api/v1/me:
+    get:
+      operationId: get_me
+      summary: Get the authenticated host account
+      x-scope: read
+    patch:
+      operationId: update_me
+      summary: Update host slug, name, or timezone
+      x-scope: act
+  /api/v1/schedules:
+    get:
+      operationId: list_schedules
+      summary: List availability schedules for the host or a resource
+      x-scope: read
+    post:
+      operationId: create_schedule
+      summary: Create an availability schedule
+      x-scope: act
+  /api/v1/schedules/{id}:
+    get:
+      operationId: get_schedule
+      summary: Get an availability schedule by ID
+      x-scope: read
+    patch:
+      operationId: update_schedule
+      summary: Update an availability schedule
+      x-scope: act
+    delete:
+      operationId: delete_schedule
+      summary: Delete an availability schedule
+      x-scope: act
+  /api/v1/resources:
+    get:
+      operationId: list_resources
+      summary: List bookable resources owned by the authenticated host or client
+      x-scope: read
+    post:
+      operationId: create_resource
+      summary: Create a bookable resource without a calendar account
+      x-scope: act
+  /api/v1/resources/{id}:
+    get:
+      operationId: get_resource
+      summary: Get a bookable resource by ID
+      x-scope: read
+    patch:
+      operationId: update_resource
+      summary: Update a bookable resource
+      x-scope: act
+    delete:
+      operationId: delete_resource
+      summary: Delete a bookable resource
+      x-scope: act
+  /api/v1/event-types:
+    get:
+      operationId: list_event_types
+      summary: List event types for the host or a resource
+      x-scope: read
+    post:
+      operationId: create_event_type
+      summary: Create a new event type
+      x-scope: act
+  /api/v1/event-types/{id}:
+    get:
+      operationId: get_event_type
+      summary: Get an event type by ID
+      x-scope: read
+    patch:
+      operationId: update_event_type
+      summary: Update an event type
+      x-scope: act
+    delete:
+      operationId: delete_event_type
+      summary: Delete an event type
+      x-scope: act
+  /api/v1/public/events/{owner_slug}/{event_slug}:
+    get:
+      operationId: get_public_event_type
+      summary: Fetch public booking page details for an event type
+      x-auth: public
+  /api/v1/public/events/{owner_slug}/{event_slug}/slots:
+    get:
+      operationId: get_public_slots
+      summary: Compute available slots for a public event type over a UTC date range
+      x-auth: public
+  /api/v1/public/events/{owner_slug}/{event_slug}/bookings:
+    post:
+      operationId: create_public_booking
+      summary: Book an available slot on a public event type
+      x-auth: public
+  /api/v1/public/bookings/token/{token}:
+    get:
+      operationId: get_booking_by_token
+      summary: Look up public booking summary and event slugs using a cancel or reschedule token
+      x-auth: public
+  /api/v1/public/bookings/cancel/{token}:
+    post:
+      operationId: cancel_booking_by_token
+      summary: Cancel a booking using the invitee cancel token
+      x-auth: public
+  /api/v1/public/bookings/reschedule/{token}:
+    post:
+      operationId: reschedule_booking_by_token
+      summary: Reschedule a booking using the invitee reschedule token
+      x-auth: public
+  /api/v1/slots/format:
+    post:
+      operationId: format_slots_text
+      summary: Format selected open times into pasteable email text with one-click booking links
+      x-scope: propose
+  /api/v1/bookings:
+    get:
+      operationId: list_bookings
+      summary: List bookings for the host or a resource
+      x-scope: read
+    post:
+      operationId: create_booking
+      summary: Create or propose a booking through the API (propose-only tokens create pending_approval bookings)
+      x-scope: propose
+  /api/v1/bookings/{id}:
+    get:
+      operationId: get_booking
+      summary: Get booking details by ID
+      x-scope: read
+  /api/v1/bookings/{id}/approve:
+    post:
+      operationId: approve_booking
+      summary: Approve a pending booking
+      x-scope: act
+  /api/v1/bookings/{id}/decline:
+    post:
+      operationId: decline_booking
+      summary: Decline a pending booking and release its hold
+      x-scope: act
+  /api/v1/bookings/{id}/cancel:
+    post:
+      operationId: cancel_booking
+      summary: Cancel a booking
+      x-scope: act
+  /api/v1/bookings/{id}/reschedule:
+    post:
+      operationId: reschedule_booking
+      summary: Reschedule a booking to a new open slot
+      x-scope: propose
+  /api/v1/bookings/{id}/no-show:
+    post:
+      operationId: mark_no_show
+      summary: Mark a booking as no-show
+      x-scope: act
+  /api/v1/tokens:
+    get:
+      operationId: list_tokens
+      summary: List agent API tokens for the host
+      x-scope: read
+    post:
+      operationId: create_token
+      summary: Create a scoped agent token (read, propose, or act)
+      x-scope: act
+  /api/v1/tokens/{id}:
+    delete:
+      operationId: revoke_token
+      summary: Revoke an agent token
+      x-scope: act
+  /api/v1/clients:
+    get:
+      operationId: list_clients
+      summary: List embedding product credentials
+      x-scope: read
+    post:
+      operationId: create_client
+      summary: Create a product-to-VisiCal embedding credential
+      x-scope: act
+  /api/v1/clients/{id}:
+    delete:
+      operationId: revoke_client
+      summary: Revoke an embedding product credential
+      x-scope: act
+  /api/v1/webhooks:
+    get:
+      operationId: list_webhooks
+      summary: List configured webhooks
+      x-scope: read
+    post:
+      operationId: create_webhook
+      summary: Register a signed webhook endpoint
+      x-scope: act
+  /api/v1/webhooks/{id}:
+    delete:
+      operationId: delete_webhook
+      summary: Delete a webhook endpoint
+      x-scope: act
+  /api/v1/webhooks/{id}/deliveries:
+    get:
+      operationId: list_webhook_deliveries
+      summary: List recent deliveries for a webhook
+      x-scope: read
+  /api/v1/webhooks/deliveries/{delivery_id}/replay:
+    post:
+      operationId: replay_webhook_delivery
+      summary: Replay a webhook delivery
+      x-scope: act
+  /api/v1/custom-domains:
+    get:
+      operationId: list_custom_domains
+      summary: List custom booking domains
+      x-scope: read
+    post:
+      operationId: create_custom_domain
+      summary: Attach a custom booking domain
+      x-scope: act
+  /api/v1/custom-domains/{id}:
+    delete:
+      operationId: delete_custom_domain
+      summary: Remove a custom booking domain
+      x-scope: act
+  /api/v1/connections:
+    get:
+      operationId: list_connections
+      summary: List connected calendar accounts and their calendars (never returns tokens)
+      x-scope: read
+  /api/v1/connections/{provider}/start:
+    post:
+      operationId: start_calendar_connect
+      summary: Start Google or Microsoft calendar OAuth connect flow and return a consent URL
+      x-scope: act
+  /api/v1/connections/{provider}/callback:
+    get:
+      operationId: finish_calendar_connect
+      summary: Complete Google or Microsoft calendar OAuth callback
+      x-auth: public
+  /api/v1/connections/{id}:
+    delete:
+      operationId: delete_connection
+      summary: Disconnect a calendar account
+      x-scope: act
+  /api/v1/connections/{id}/sync:
+    post:
+      operationId: sync_connection
+      summary: Refresh calendar list and reconcile active bookings against provider changes
+      x-scope: act
+  /api/v1/calendars/{id}:
+    patch:
+      operationId: update_calendar
+      summary: Toggle conflict checking or set the calendar that receives bookings
+      x-scope: act
+  /api/v1/calendar-webhooks/google:
+    post:
+      operationId: receive_google_webhook
+      summary: Receive Google Calendar push notifications to reconcile moved or deleted bookings
+      x-auth: public
+  /api/v1/calendar-webhooks/microsoft:
+    post:
+      operationId: receive_microsoft_webhook
+      summary: Receive Microsoft Graph calendar webhook validation and push notifications
+      x-auth: public
+  /api/v1/audit:
+    get:
+      operationId: list_audit
+      summary: List audit log entries showing host, agent, and client changes
+      x-scope: read
+  /api/v1/audit/{id}/undo:
+    post:
+      operationId: undo_audit
+      summary: Undo a reversible config change from the audit log
+      x-scope: act
+  /api/v1/export:
+    get:
+      operationId: export_data
+      summary: Export all schedules, resources, event types, bookings, and webhooks as JSON
+      x-scope: read

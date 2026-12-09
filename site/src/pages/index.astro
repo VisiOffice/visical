@@ -1,0 +1,312 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import HeroBackdrop from '../components/HeroBackdrop.astro';
+import TryVisiCal from '../components/TryVisiCal.astro';
+
+const badges = [
+  'AGPL-3.0 · No CLA',
+  '13 KB Odin WASM core',
+  'Single Go binary + SQLite',
+  'API · CLI · MCP parity',
+];
+
+const features = [
+  {
+    title: 'A shown slot is always bookable',
+    body: 'Slot display and booking confirmation run the exact same 13 KB Odin WebAssembly engine across primary and secondary calendars—and fail closed inside an atomic lock so stale pages never double-book.',
+    tag: 'Correctness',
+  },
+  {
+    title: 'Bookings follow your calendar',
+    body: 'Move or delete a booked meeting directly in Google Calendar or Microsoft Outlook and VisiCal updates or cancels the booking, dispatches signed webhooks, and sends an updated .ics to your invitee.',
+    tag: 'Two-way awareness',
+  },
+  {
+    title: 'Offer times, not only a link',
+    body: 'Sometimes dropping a scheduling link feels impersonal. Drag across open times in Slots to paste clean, one-click bookable times straight into your email.',
+    tag: 'Slots',
+  },
+  {
+    title: 'First-class Microsoft 365 & Google',
+    body: 'Microsoft Graph is tested as hard as Google—checking primary and secondary Outlook calendars via calendarView instead of primary-only shortcuts.',
+    tag: 'Google + Outlook',
+  },
+  {
+    title: 'Embeddable in any product',
+    body: 'Drop <Booking /> into React or embed via iframe. Model non-person bookable resources—rental units, rooms, delivery windows—without fake Google accounts, backed by HMAC-signed replayable webhooks.',
+    tag: '@visical/booking',
+  },
+  {
+    title: 'Open source meant for production',
+    body: 'No contributor agreement that lets us relicense later. One small binary, site address configured at runtime, SQLite out of the box or Postgres at scale, and zero feature paywalls in the codebase.',
+    tag: 'No bait-and-switch',
+  },
+];
+
+const faqs = [
+  {
+    q: 'Can VisiCal ever be relicensed closed source like Cal.com?',
+    a: 'No. VisiCal is licensed under AGPL-3.0 with no Contributor License Agreement (CLA). Contributors keep their copyright, so there is no legal mechanism to pull the codebase closed later.',
+  },
+  {
+    q: 'How do root booking links work on visical.app?',
+    a: 'Your host dashboard lives at app.visical.app, while every link you share is short and clean on the root domain: visical.app/yourname/30min. You can also connect your own custom domain with zero VisiCal branding.',
+  },
+  {
+    q: 'Does VisiCal replace my calendar app?',
+    a: 'No. VisiCal sits cleanly on top of the Google Calendar or Microsoft 365 calendar you already use. It reads busy blocks for conflicts, writes booked events back with your invitee as a guest, and watches only its own booked events for moves or cancellations.',
+  },
+  {
+    q: 'How hard is it to self-host?',
+    a: 'One static binary or Docker container, pure-Go SQLite by default (zero external database required), built-in owner sign-in if you do not run an OIDC server, and Resend API for email. No 4 GB JavaScript builds and no URLs baked in at build time.',
+  },
+  {
+    q: 'How is the hosted version priced?',
+    a: 'Hosted VisiCal is included in the Visi Office bundle—Drive, VisiGrid, VisiWrite, VisiDeck, VisiSign, and VisiCal—for $3.50/month billed annually ($42/year) or $5/month. No separate team tier upsell, one-click cancellation, and an email reminder before renewal.',
+  },
+];
+---
+
+<BaseLayout>
+  <!-- HERO -->
+  <section class="section pt-28 md:pt-36 pb-16 relative overflow-hidden" aria-labelledby="hero-heading">
+    <HeroBackdrop />
+
+    <div class="container-wide relative">
+      <div class="max-w-4xl mx-auto text-center">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-mono border border-teal-500/30 bg-teal-500/10 text-teal-400 mb-6">
+          <span class="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse"></span>
+          Open-source scheduling · Part of the Visi Office suite
+        </div>
+
+        <h1
+          id="hero-heading"
+          class="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-balance text-slate-900 dark:text-white leading-[1.08]"
+        >
+          Open-source scheduling<br />
+          <span class="bg-clip-text text-transparent bg-gradient-to-r from-teal-400 via-sky-400 to-violet-400">
+            that stays open and gets sync right.
+          </span>
+        </h1>
+
+        <p class="mt-6 max-w-2xl mx-auto text-base sm:text-lg md:text-xl text-slate-600 dark:text-slate-400 leading-relaxed">
+          Clean booking links at <code class="font-mono text-teal-400 text-sm sm:text-base">visical.app/you/30min</code>, drag-to-paste open times for email, and full API / CLI / MCP agent control—in one small binary.
+        </p>
+
+        <div class="mt-8 flex flex-wrap justify-center gap-3.5">
+          <a href="https://app.visical.app" class="btn btn-primary px-6 py-3 text-base">
+            Open VisiCal
+          </a>
+          <a href="#self-host" class="btn btn-secondary px-6 py-3 text-base">
+            Self-host free
+          </a>
+          <a href="#try-visical" class="btn btn-secondary px-6 py-3 text-base">
+            Try it below ↓
+          </a>
+        </div>
+
+        <div class="mt-7 flex flex-wrap justify-center gap-2">
+          {badges.map((b) => <span class="badge-pill">{b}</span>)}
+        </div>
+      </div>
+
+      <!-- Usable interactive foreground product demo -->
+      <div class="mt-12 md:mt-16 max-w-6xl mx-auto">
+        <TryVisiCal />
+      </div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section id="features" class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide">
+      <div class="max-w-2xl">
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Built from real scheduling pain</span>
+        <h2 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Fast, predictable, and impossible to pull closed.
+        </h2>
+        <p class="mt-3 text-slate-600 dark:text-slate-400">
+          Every design decision comes from what actually breaks in Calendly and Cal.com: ghost conflicts, broken Outlook sync, runaway per-seat paywalls, and unrunnable self-host builds.
+        </p>
+      </div>
+
+      <div class="mt-12 grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        {features.map((f) => (
+          <article class="surface-card flex flex-col justify-between gap-4 hover:border-teal-500/40">
+            <div>
+              <span class="text-[11px] font-mono uppercase tracking-wider text-teal-400">{f.tag}</span>
+              <h3 class="mt-2 text-lg font-semibold text-slate-900 dark:text-white">{f.title}</h3>
+              <p class="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{f.body}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- AGENTS & EMBEDS -->
+  <section id="agents" class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide grid lg:grid-cols-2 gap-8 items-start">
+      <div>
+        <span class="text-xs font-mono uppercase tracking-wider text-violet-400">Agent Parity &amp; Product Embedding</span>
+        <h2 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Everything a person can do, an agent or product can do.
+        </h2>
+        <p class="mt-4 text-slate-600 dark:text-slate-400 leading-relaxed">
+          VisiCal is built around a single <a href="/openapi.yaml" class="text-teal-400 underline">OpenAPI 3.1</a> contract. The web app, <code class="font-mono text-xs">visical cli</code>, and <code class="font-mono text-xs">visical mcp</code> are all clients of the exact same routes—enforced by an automated parity test on every build.
+        </p>
+        <ul class="mt-6 space-y-3 text-sm text-slate-600 dark:text-slate-300">
+          <li class="flex gap-2.5">
+            <span class="text-teal-400 font-mono">01</span>
+            <span><strong>Scoped agent tokens:</strong> issue <code class="font-mono text-xs">read</code>, <code class="font-mono text-xs">propose</code> (lands in host approval), or <code class="font-mono text-xs">act</code> tokens optionally locked to specific event types.</span>
+          </li>
+          <li class="flex gap-2.5">
+            <span class="text-teal-400 font-mono">02</span>
+            <span><strong>Full audit &amp; undo:</strong> every change records whether the host, a named agent token, or an embedded product made it—with one-click rollback for config edits.</span>
+          </li>
+          <li class="flex gap-2.5">
+            <span class="text-teal-400 font-mono">03</span>
+            <span><strong>Drop-in React &amp; iframe embed:</strong> embed <code class="font-mono text-xs">@visical/booking</code> (19 KB gzipped, built on <code class="font-mono text-xs">@ui-sdk/react</code>) into your own app with your CSS tokens.</span>
+          </li>
+        </ul>
+      </div>
+
+      <div class="space-y-4">
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-800/80 text-xs font-mono text-slate-400 flex justify-between">
+            <span>Embed in React (@visical/booking)</span>
+            <span class="text-teal-400">19 KB gzip</span>
+          </div>
+          <pre class="p-4 text-xs font-mono text-slate-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`import { Booking } from "@visical/booking";
+
+export function TourBooking({ unitSlug, leaseId }) {
+  return (
+    <Booking
+      apiBaseUrl="https://visical.app"
+      ownerSlug={unitSlug}
+      eventSlug="tour"
+      externalRef={leaseId}
+      onBooked={(booking) => console.log("Booked:", booking.id)}
+    />
+  );
+}`}</code></pre>
+        </div>
+
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-800/80 text-xs font-mono text-slate-400 flex justify-between">
+            <span>Connect an AI agent via MCP</span>
+            <span class="text-violet-400">stdio JSON-RPC</span>
+          </div>
+          <pre class="p-4 text-xs font-mono text-violet-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`export VISICAL_URL="https://api.visical.app"
+export VISICAL_TOKEN="vcal_propose_..."
+visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SELF-HOST -->
+  <section id="self-host" class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-narrow">
+      <div class="surface-card p-8 md:p-10">
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Self-Hosting</span>
+        <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Running in five minutes. One binary, zero C toolchain.
+        </h2>
+        <p class="mt-3 text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
+          No 4 GB Docker builds, no URLs baked in at build time, no mandatory identity server. Pure-Go SQLite works out of the box; switch to Postgres with one <code class="font-mono text-xs">DATABASE_URL</code> when you scale.
+        </p>
+
+        <pre class="mt-6 rounded-xl bg-slate-950 border border-slate-800 p-4 text-xs sm:text-sm font-mono text-teal-300 overflow-x-auto leading-relaxed"><code>{`docker run -d --name visical -p 8080:8080 \\
+  -v visical-data:/data \\
+  -e VISICAL_PUBLIC_URL="https://cal.yourdomain.com" \\
+  -e VISICAL_ENCRYPTION_KEY="$(openssl rand -hex 32)" \\
+  -e VISICAL_RESEND_API_KEY="re_..." \\
+  ghcr.io/visioffice/visical:latest`}</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRICING -->
+  <section id="pricing" class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-narrow">
+      <div class="text-center max-w-2xl mx-auto">
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Honest Billing</span>
+        <h2 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Free to self-host. $3.50/month hosted with the whole Visi Office suite.
+        </h2>
+        <p class="mt-3 text-slate-600 dark:text-slate-400">
+          One-click cancellation, an email reminder before every renewal, and no feature paywalls per seat.
+        </p>
+      </div>
+
+      <div class="mt-10 grid md:grid-cols-2 gap-6">
+        <div class="surface-card flex flex-col justify-between">
+          <div>
+            <div class="text-xs font-mono uppercase tracking-wider text-slate-400">Self-Hosted</div>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-4xl font-extrabold text-slate-900 dark:text-white">$0</span>
+              <span class="text-sm text-slate-400">forever · AGPL-3.0</span>
+            </div>
+            <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">
+              Run VisiCal on your own server with every feature unlocked, including embedding and team scheduling.
+            </p>
+            <ul class="mt-6 space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
+              <li>✓ Unlimited event types &amp; bookable resources</li>
+              <li>✓ Google Calendar &amp; Microsoft 365 sync</li>
+              <li>✓ React &amp; iframe embedding + signed webhooks</li>
+              <li>✓ API, CLI, and MCP server</li>
+              <li>✓ Built-in owner login or your OIDC provider</li>
+              <li>✓ SQLite out of the box or PostgreSQL</li>
+            </ul>
+          </div>
+          <a href="#self-host" class="btn btn-secondary mt-8 w-full">Self-host instructions</a>
+        </div>
+
+        <div class="surface-card border-teal-500/50 bg-gradient-to-b from-teal-500/10 to-slate-900/60 flex flex-col justify-between">
+          <div>
+            <div class="text-xs font-mono uppercase tracking-wider text-teal-400">Hosted · Visi Office Bundle</div>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-4xl font-extrabold text-slate-900 dark:text-white">$3.50</span>
+              <span class="text-sm text-slate-400">/ person / mo billed annually ($5 monthly)</span>
+            </div>
+            <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">
+              Not sold alone—hosted VisiCal comes with the full Visi Office suite at one flat per-person price.
+            </p>
+            <ul class="mt-6 space-y-2.5 text-sm text-slate-600 dark:text-slate-200">
+              <li>✓ Everything in Self-Hosted, managed on <code class="font-mono text-xs">visical.app</code></li>
+              <li>✓ Includes Drive, VisiGrid, VisiWrite, VisiDeck &amp; VisiSign</li>
+              <li>✓ Custom domain &amp; zero VisiCal branding included</li>
+              <li>✓ Managed AWS SES email &amp; verified OAuth apps</li>
+              <li>✓ No team tier upcharge (vs. $12–$16/seat elsewhere)</li>
+              <li>✓ One-click cancel &amp; pre-renewal reminder email</li>
+            </ul>
+          </div>
+          <a href="https://app.visical.app" class="btn btn-primary mt-8 w-full">Get started at app.visical.app</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-narrow max-w-3xl">
+      <h2 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mb-8">
+        Questions
+      </h2>
+      <div class="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
+        {faqs.map((item) => (
+          <details class="group py-5">
+            <summary class="flex items-center justify-between gap-4 cursor-pointer list-none font-medium text-slate-900 dark:text-white">
+              <span>{item.q}</span>
+              <span class="font-mono text-teal-400 text-lg transition-transform group-open:rotate-45" aria-hidden="true">+</span>
+            </summary>
+            <p class="mt-3 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              {item.a}
+            </p>
+          </details>
+        ))}
+      </div>
+    </div>
+  </section>
+</BaseLayout>

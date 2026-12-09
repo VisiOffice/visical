@@ -1,0 +1,1939 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/mail"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/VisiOffice/visical/api"
+	"github.com/VisiOffice/visical/internal/auth"
+	"github.com/VisiOffice/visical/internal/calendar"
+	"github.com/VisiOffice/visical/internal/core"
+	"github.com/VisiOffice/visical/internal/notify"
+	"github.com/VisiOffice/visical/internal/store"
+)
+
+type Config struct {
+	PublicURL string // runtime site address, e.g. https://visical.app or http://localhost:8080
+	WebDir    string // optional built SPA directory
+	Calendar  *calendar.Service
+	Notify    *notify.Service
+}
+
+type RegisteredRoute struct {
+	Method string
+	Path   string
+}
+
+type Server struct {
+	store             store.Store
+	engine            *core.Engine
+	auth              *auth.Manager
+	cal               *calendar.Service
+	notify            *notify.Service
+	cfg               Config
+	mux               *http.ServeMux
+	routes            []RegisteredRoute
+	webhookHTTPClient *http.Client
+	nowFunc           func() time.Time
+}
+
+func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *Server {
+	s := &Server{
+		store:   st,
+		engine:  eng,
+		auth:    authMgr,
+		cal:     cfg.Calendar,
+		notify:  cfg.Notify,
+		cfg:     cfg,
+		mux:     http.NewServeMux(),
+		nowFunc: func() time.Time { return time.Now().UTC() },
+	}
+	if s.cal != nil {
+		s.cal.SetOnBookingChanged(func(ctx context.Context, eventType string, b *store.Booking) {
+			s.dispatchWebhookEvent(ctx, b.OwnerType, b.OwnerID, eventType, b)
+			if s.notify != nil {
+				if et, err := s.store.GetEventTypeByID(ctx, b.EventTypeID); err == nil {
+					switch eventType {
+					case "booking.rescheduled":
+						_ = s.notify.SendBookingRescheduled(ctx, et, b)
+					case "booking.cancelled":
+						_ = s.notify.SendBookingCancelled(ctx, et, b)
+					}
+				}
+			}
+		})
+	}
+	if s.cfg.PublicURL == "" {
+		s.cfg.PublicURL = "http://localhost:8080"
+	}
+	s.cfg.PublicURL = strings.TrimRight(s.cfg.PublicURL, "/")
+
+	s.auth.MountOIDCRoutes(s.mux)
+	s.registerAPIRoutes()
+
+	// Health probe for kamal-proxy / load balancers.
+	s.mux.HandleFunc("GET /up", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok\n"))
+	})
+
+	// Serve OpenAPI spec at /openapi.yaml for tooling & self-hosters.
+	s.mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+		_, _ = w.Write(api.OpenAPIYAML)
+	})
+
+	// Optional static web UI fallback (SPA).
+	if s.cfg.WebDir != "" {
+		s.mux.HandleFunc("/", s.serveSPA)
+	}
+
+	return s
+}
+
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// CORS for public booking & embed endpoints so <Booking> works on any site.
+		if strings.HasPrefix(r.URL.Path, "/api/v1/public/") {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		s.mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) RegisteredAPIRoutes() []RegisteredRoute {
+	out := make([]RegisteredRoute, len(s.routes))
+	copy(out, s.routes)
+	return out
+}
+
+func (s *Server) serveSPA(w http.ResponseWriter, r *http.Request) {
+	clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
+	candidate := filepath.Join(s.cfg.WebDir, clean)
+	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		http.ServeFile(w, r, candidate)
+		return
+	}
+	indexPath := filepath.Join(s.cfg.WebDir, "index.html")
+	if _, err := os.Stat(indexPath); err == nil {
+		http.ServeFile(w, r, indexPath)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (s *Server) handlePublic(method, path string, h http.HandlerFunc) {
+	s.routes = append(s.routes, RegisteredRoute{Method: method, Path: path})
+	s.mux.HandleFunc(method+" "+path, h)
+}
+
+func (s *Server) handleAuthed(method, path, requiredScope string, h func(w http.ResponseWriter, r *http.Request, p *auth.Principal)) {
+	s.routes = append(s.routes, RegisteredRoute{Method: method, Path: path})
+	s.mux.HandleFunc(method+" "+path, func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.auth.Authenticate(r)
+		if err != nil {
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if !p.AllowsScope(requiredScope) {
+			writeErr(w, http.StatusForbidden, "token scope "+p.Scope+" does not allow this action (requires "+requiredScope+")")
+			return
+		}
+		h(w, r, p)
+	})
+}
+
+func (s *Server) registerAPIRoutes() {
+	// Health & auth
+	s.handlePublic("GET", "/api/v1/health", s.handleHealth)
+	s.handlePublic("GET", "/api/v1/auth/status", s.handleAuthStatus)
+	s.handlePublic("POST", "/api/v1/auth/setup", s.handleAuthSetup)
+	s.handlePublic("POST", "/api/v1/auth/login", s.handleAuthLogin)
+	s.handlePublic("POST", "/api/v1/auth/logout", s.handleAuthLogout)
+
+	// Account
+	s.handleAuthed("GET", "/api/v1/me", store.ScopeRead, s.handleGetMe)
+	s.handleAuthed("PATCH", "/api/v1/me", store.ScopeAct, s.handleUpdateMe)
+
+	// Schedules
+	s.handleAuthed("GET", "/api/v1/schedules", store.ScopeRead, s.handleListSchedules)
+	s.handleAuthed("POST", "/api/v1/schedules", store.ScopeAct, s.handleCreateSchedule)
+	s.handleAuthed("GET", "/api/v1/schedules/{id}", store.ScopeRead, s.handleGetSchedule)
+	s.handleAuthed("PATCH", "/api/v1/schedules/{id}", store.ScopeAct, s.handleUpdateSchedule)
+	s.handleAuthed("DELETE", "/api/v1/schedules/{id}", store.ScopeAct, s.handleDeleteSchedule)
+
+	// Resources
+	s.handleAuthed("GET", "/api/v1/resources", store.ScopeRead, s.handleListResources)
+	s.handleAuthed("POST", "/api/v1/resources", store.ScopeAct, s.handleCreateResource)
+	s.handleAuthed("GET", "/api/v1/resources/{id}", store.ScopeRead, s.handleGetResource)
+	s.handleAuthed("PATCH", "/api/v1/resources/{id}", store.ScopeAct, s.handleUpdateResource)
+	s.handleAuthed("DELETE", "/api/v1/resources/{id}", store.ScopeAct, s.handleDeleteResource)
+
+	// Event types
+	s.handleAuthed("GET", "/api/v1/event-types", store.ScopeRead, s.handleListEventTypes)
+	s.handleAuthed("POST", "/api/v1/event-types", store.ScopeAct, s.handleCreateEventType)
+	s.handleAuthed("GET", "/api/v1/event-types/{id}", store.ScopeRead, s.handleGetEventType)
+	s.handleAuthed("PATCH", "/api/v1/event-types/{id}", store.ScopeAct, s.handleUpdateEventType)
+	s.handleAuthed("DELETE", "/api/v1/event-types/{id}", store.ScopeAct, s.handleDeleteEventType)
+
+	// Public booking endpoints
+	s.handlePublic("GET", "/api/v1/public/events/{owner_slug}/{event_slug}", s.handleGetPublicEventType)
+	s.handlePublic("GET", "/api/v1/public/events/{owner_slug}/{event_slug}/slots", s.handleGetPublicSlots)
+	s.handlePublic("POST", "/api/v1/public/events/{owner_slug}/{event_slug}/bookings", s.handleCreatePublicBooking)
+	s.handlePublic("GET", "/api/v1/public/bookings/token/{token}", s.handleGetBookingByToken)
+	s.handlePublic("POST", "/api/v1/public/bookings/cancel/{token}", s.handleCancelBookingByToken)
+	s.handlePublic("POST", "/api/v1/public/bookings/reschedule/{token}", s.handleRescheduleBookingByToken)
+
+	// Slots formatter (Vimcal drag & paste)
+	s.handleAuthed("POST", "/api/v1/slots/format", store.ScopePropose, s.handleFormatSlotsText)
+
+	// Bookings management
+	s.handleAuthed("GET", "/api/v1/bookings", store.ScopeRead, s.handleListBookings)
+	s.handleAuthed("POST", "/api/v1/bookings", store.ScopePropose, s.handleCreateBooking)
+	s.handleAuthed("GET", "/api/v1/bookings/{id}", store.ScopeRead, s.handleGetBooking)
+	s.handleAuthed("POST", "/api/v1/bookings/{id}/approve", store.ScopeAct, s.handleApproveBooking)
+	s.handleAuthed("POST", "/api/v1/bookings/{id}/decline", store.ScopeAct, s.handleDeclineBooking)
+	s.handleAuthed("POST", "/api/v1/bookings/{id}/cancel", store.ScopeAct, s.handleCancelBooking)
+	s.handleAuthed("POST", "/api/v1/bookings/{id}/reschedule", store.ScopePropose, s.handleRescheduleBooking)
+	s.handleAuthed("POST", "/api/v1/bookings/{id}/no-show", store.ScopeAct, s.handleMarkNoShow)
+
+	// Tokens & embedding clients
+	s.handleAuthed("GET", "/api/v1/tokens", store.ScopeRead, s.handleListTokens)
+	s.handleAuthed("POST", "/api/v1/tokens", store.ScopeAct, s.handleCreateToken)
+	s.handleAuthed("DELETE", "/api/v1/tokens/{id}", store.ScopeAct, s.handleRevokeToken)
+	s.handleAuthed("GET", "/api/v1/clients", store.ScopeRead, s.handleListClients)
+	s.handleAuthed("POST", "/api/v1/clients", store.ScopeAct, s.handleCreateClient)
+	s.handleAuthed("DELETE", "/api/v1/clients/{id}", store.ScopeAct, s.handleRevokeClient)
+
+	// Webhooks & custom domains
+	s.handleAuthed("GET", "/api/v1/webhooks", store.ScopeRead, s.handleListWebhooks)
+	s.handleAuthed("POST", "/api/v1/webhooks", store.ScopeAct, s.handleCreateWebhook)
+	s.handleAuthed("DELETE", "/api/v1/webhooks/{id}", store.ScopeAct, s.handleDeleteWebhook)
+	s.handleAuthed("GET", "/api/v1/webhooks/{id}/deliveries", store.ScopeRead, s.handleListWebhookDeliveries)
+	s.handleAuthed("POST", "/api/v1/webhooks/deliveries/{delivery_id}/replay", store.ScopeAct, s.handleReplayWebhookDelivery)
+
+	s.handleAuthed("GET", "/api/v1/custom-domains", store.ScopeRead, s.handleListCustomDomains)
+	s.handleAuthed("POST", "/api/v1/custom-domains", store.ScopeAct, s.handleCreateCustomDomain)
+	s.handleAuthed("DELETE", "/api/v1/custom-domains/{id}", store.ScopeAct, s.handleDeleteCustomDomain)
+
+	// Calendar connections & push webhooks
+	s.handleAuthed("GET", "/api/v1/connections", store.ScopeRead, s.handleListConnections)
+	s.handleAuthed("POST", "/api/v1/connections/{provider}/start", store.ScopeAct, s.handleStartCalendarConnect)
+	s.handlePublic("GET", "/api/v1/connections/{provider}/callback", s.handleFinishCalendarConnect)
+	s.handleAuthed("DELETE", "/api/v1/connections/{id}", store.ScopeAct, s.handleDeleteConnection)
+	s.handleAuthed("POST", "/api/v1/connections/{id}/sync", store.ScopeAct, s.handleSyncConnection)
+	s.handleAuthed("PATCH", "/api/v1/calendars/{id}", store.ScopeAct, s.handleUpdateCalendar)
+	s.handlePublic("POST", "/api/v1/calendar-webhooks/google", s.handleGoogleWebhook)
+	s.handlePublic("POST", "/api/v1/calendar-webhooks/microsoft", s.handleMicrosoftWebhook)
+
+	// Audit & export
+	s.handleAuthed("GET", "/api/v1/audit", store.ScopeRead, s.handleListAudit)
+	s.handleAuthed("POST", "/api/v1/audit/{id}/undo", store.ScopeAct, s.handleUndoAudit)
+	s.handleAuthed("GET", "/api/v1/export", store.ScopeRead, s.handleExportData)
+}
+
+// --- JSON helpers ---
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	defer r.Body.Close()
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	return dec.Decode(dst)
+}
+
+// resolveOwner determines whether a request targets the authenticated host account or an owned resource.
+func (s *Server) resolveOwner(ctx context.Context, p *auth.Principal, resourceID string) (string, string, error) {
+	if resourceID == "" {
+		return store.OwnerAccount, p.Account.ID, nil
+	}
+	res, err := s.store.GetResourceByID(ctx, resourceID)
+	if err != nil {
+		return "", "", err
+	}
+	if res.OwnerType == store.OwnerAccount && res.OwnerID == p.Account.ID {
+		return store.OwnerResource, res.ID, nil
+	}
+	if res.OwnerType == store.OwnerClient && p.ClientID != "" && res.OwnerID == p.ClientID {
+		return store.OwnerResource, res.ID, nil
+	}
+	return "", "", store.ErrNotFound
+}
+
+// --- Handlers ---
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":     "ok",
+		"public_url": s.cfg.PublicURL,
+		"auth_mode":  s.auth.Mode(),
+	})
+}
+
+func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	count, _ := s.store.CountAccounts(r.Context())
+	resp := map[string]any{
+		"mode":        s.auth.Mode(),
+		"needs_setup": s.auth.Mode() == "local" && count == 0,
+		"signed_in":   false,
+	}
+	if p, err := s.auth.Authenticate(r); err == nil {
+		resp["signed_in"] = true
+		resp["account"] = p.Account
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
+	if s.auth.Mode() != "local" {
+		writeErr(w, http.StatusBadRequest, "setup is only available in local sign-in mode")
+		return
+	}
+	count, err := s.store.CountAccounts(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if count > 0 {
+		writeErr(w, http.StatusConflict, "owner account already configured")
+		return
+	}
+	var in struct {
+		Email    string `json:"email"`
+		Name     string `json:"name"`
+		Slug     string `json:"slug"`
+		Password string `json:"password"`
+		Timezone string `json:"timezone"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if _, err := mail.ParseAddress(in.Email); err != nil {
+		writeErr(w, http.StatusBadRequest, "valid email required")
+		return
+	}
+	if len(in.Password) < 8 {
+		writeErr(w, http.StatusBadRequest, "password must be at least 8 characters")
+		return
+	}
+	in.Slug = strings.ToLower(strings.TrimSpace(in.Slug))
+	if !ValidateSlug(in.Slug) {
+		writeErr(w, http.StatusBadRequest, "invalid or reserved slug")
+		return
+	}
+	if in.Timezone == "" {
+		in.Timezone = "UTC"
+	}
+	if _, err := time.LoadLocation(in.Timezone); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid timezone")
+		return
+	}
+	hash, err := auth.HashPassword(in.Password)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	acc := &store.Account{
+		Issuer:       "local",
+		Subject:      "owner",
+		Slug:         in.Slug,
+		Email:        strings.TrimSpace(in.Email),
+		Name:         strings.TrimSpace(in.Name),
+		Timezone:     in.Timezone,
+		PasswordHash: hash,
+		IsOwner:      true,
+	}
+	if acc.Name == "" {
+		acc.Name = in.Slug
+	}
+	if err := s.store.CreateAccount(r.Context(), acc); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+
+	// Provision a sensible Mon-Fri 9:00-17:00 default schedule + 30-min event type.
+	actor := store.Actor{Type: "host", ID: acc.ID, AccountID: acc.ID}
+	defaultSch := &store.Schedule{
+		OwnerType: store.OwnerAccount,
+		OwnerID:   acc.ID,
+		Name:      "Working Hours",
+		Timezone:  acc.Timezone,
+		IsDefault: true,
+		Weekly: []core.WeeklyWindow{
+			{Weekday: 1, StartMin: 9 * 60, EndMin: 17 * 60},
+			{Weekday: 2, StartMin: 9 * 60, EndMin: 17 * 60},
+			{Weekday: 3, StartMin: 9 * 60, EndMin: 17 * 60},
+			{Weekday: 4, StartMin: 9 * 60, EndMin: 17 * 60},
+			{Weekday: 5, StartMin: 9 * 60, EndMin: 17 * 60},
+		},
+	}
+	if err := s.store.CreateSchedule(r.Context(), defaultSch, actor); err == nil {
+		_ = s.store.CreateEventType(r.Context(), &store.EventType{
+			OwnerType:      store.OwnerAccount,
+			OwnerID:        acc.ID,
+			ScheduleID:     defaultSch.ID,
+			Slug:           "30min",
+			Name:           "30 Minute Meeting",
+			Description:    "A quick 30-minute conversation.",
+			DurationMin:    30,
+			StepMin:        30,
+			MaxAdvanceDays: 60,
+			LocationType:   "custom",
+			LocationValue:  "Video call",
+			Active:         true,
+		}, actor)
+	}
+
+	_ = s.auth.IssueLocalSession(r.Context(), w, acc.ID)
+	writeJSON(w, http.StatusCreated, map[string]any{"account": acc})
+}
+
+func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if s.auth.Mode() != "local" {
+		writeErr(w, http.StatusBadRequest, "use OIDC sign-in at /auth/login")
+		return
+	}
+	var in struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	acc, err := s.store.GetAccountByEmail(r.Context(), strings.TrimSpace(in.Email))
+	if err != nil || acc.PasswordHash == "" || !auth.CheckPassword(acc.PasswordHash, in.Password) {
+		writeErr(w, http.StatusUnauthorized, "invalid email or password")
+		return
+	}
+	if err := s.auth.IssueLocalSession(r.Context(), w, acc.ID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": acc})
+}
+
+func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	s.auth.ClearLocalSession(r.Context(), w, r)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	writeJSON(w, http.StatusOK, p.Account)
+}
+
+func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		Slug     *string `json:"slug"`
+		Name     *string `json:"name"`
+		Timezone *string `json:"timezone"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	acc := *p.Account
+	if in.Slug != nil {
+		slug := strings.ToLower(strings.TrimSpace(*in.Slug))
+		if !ValidateSlug(slug) {
+			writeErr(w, http.StatusBadRequest, "invalid or reserved slug")
+			return
+		}
+		acc.Slug = slug
+	}
+	if in.Name != nil {
+		acc.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Timezone != nil {
+		if _, err := time.LoadLocation(*in.Timezone); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid timezone")
+			return
+		}
+		acc.Timezone = *in.Timezone
+	}
+	if err := s.store.UpdateAccount(r.Context(), &acc, p.Actor()); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeErr(w, http.StatusConflict, "slug already taken")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, acc)
+}
+
+// --- Schedules ---
+
+func (s *Server) handleListSchedules(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ownerType, ownerID, err := s.resolveOwner(r.Context(), p, r.URL.Query().Get("resource_id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	list, err := s.store.ListSchedules(r.Context(), ownerType, ownerID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedules": list})
+}
+
+func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		ResourceID string              `json:"resource_id"`
+		Name       string              `json:"name"`
+		Timezone   string              `json:"timezone"`
+		IsDefault  bool                `json:"is_default"`
+		Weekly     []core.WeeklyWindow `json:"weekly"`
+		Overrides  []core.DateOverride `json:"overrides"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	ownerType, ownerID, err := s.resolveOwner(r.Context(), p, in.ResourceID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	if in.Timezone == "" {
+		in.Timezone = p.Account.Timezone
+	}
+	if _, err := time.LoadLocation(in.Timezone); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid timezone")
+		return
+	}
+	sch := &store.Schedule{
+		OwnerType: ownerType,
+		OwnerID:   ownerID,
+		Name:      strings.TrimSpace(in.Name),
+		Timezone:  in.Timezone,
+		IsDefault: in.IsDefault,
+		Weekly:    in.Weekly,
+		Overrides: in.Overrides,
+	}
+	if sch.Name == "" {
+		sch.Name = "Schedule"
+	}
+	if err := s.store.CreateSchedule(r.Context(), sch, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, sch)
+}
+
+func (s *Server) checkScheduleOwnership(ctx context.Context, p *auth.Principal, sch *store.Schedule) bool {
+	if sch.OwnerType == store.OwnerAccount {
+		return sch.OwnerID == p.Account.ID
+	}
+	if sch.OwnerType == store.OwnerResource {
+		_, _, err := s.resolveOwner(ctx, p, sch.OwnerID)
+		return err == nil
+	}
+	return false
+}
+
+func (s *Server) handleGetSchedule(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	sch, err := s.store.GetScheduleByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkScheduleOwnership(r.Context(), p, sch) {
+		writeErr(w, http.StatusNotFound, "schedule not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, sch)
+}
+
+func (s *Server) handleUpdateSchedule(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	sch, err := s.store.GetScheduleByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkScheduleOwnership(r.Context(), p, sch) {
+		writeErr(w, http.StatusNotFound, "schedule not found")
+		return
+	}
+	var in struct {
+		Name      *string              `json:"name"`
+		Timezone  *string              `json:"timezone"`
+		IsDefault *bool                `json:"is_default"`
+		Weekly    *[]core.WeeklyWindow `json:"weekly"`
+		Overrides *[]core.DateOverride `json:"overrides"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.Name != nil {
+		sch.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Timezone != nil {
+		if _, err := time.LoadLocation(*in.Timezone); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid timezone")
+			return
+		}
+		sch.Timezone = *in.Timezone
+	}
+	if in.IsDefault != nil {
+		sch.IsDefault = *in.IsDefault
+	}
+	if in.Weekly != nil {
+		sch.Weekly = *in.Weekly
+	}
+	if in.Overrides != nil {
+		sch.Overrides = *in.Overrides
+	}
+	if err := s.store.UpdateSchedule(r.Context(), sch, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sch)
+}
+
+func (s *Server) handleDeleteSchedule(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	sch, err := s.store.GetScheduleByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkScheduleOwnership(r.Context(), p, sch) {
+		writeErr(w, http.StatusNotFound, "schedule not found")
+		return
+	}
+	if err := s.store.DeleteSchedule(r.Context(), sch.ID, p.Actor()); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// --- Resources ---
+
+func (s *Server) handleListResources(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ownerType, ownerID := store.OwnerAccount, p.Account.ID
+	if p.ClientID != "" {
+		ownerType, ownerID = store.OwnerClient, p.ClientID
+	}
+	list, err := s.store.ListResources(r.Context(), ownerType, ownerID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"resources": list})
+}
+
+func (s *Server) handleCreateResource(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		Slug     string         `json:"slug"`
+		Name     string         `json:"name"`
+		Timezone string         `json:"timezone"`
+		Metadata map[string]any `json:"metadata"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	in.Slug = strings.ToLower(strings.TrimSpace(in.Slug))
+	if !ValidateSlug(in.Slug) {
+		writeErr(w, http.StatusBadRequest, "invalid or reserved slug")
+		return
+	}
+	if in.Timezone == "" {
+		in.Timezone = p.Account.Timezone
+	}
+	if _, err := time.LoadLocation(in.Timezone); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid timezone")
+		return
+	}
+	ownerType, ownerID := store.OwnerAccount, p.Account.ID
+	if p.ClientID != "" {
+		ownerType, ownerID = store.OwnerClient, p.ClientID
+	}
+	res := &store.Resource{
+		OwnerType: ownerType,
+		OwnerID:   ownerID,
+		Slug:      in.Slug,
+		Name:      strings.TrimSpace(in.Name),
+		Timezone:  in.Timezone,
+		Metadata:  in.Metadata,
+	}
+	if res.Name == "" {
+		res.Name = res.Slug
+	}
+	if err := s.store.CreateResource(r.Context(), res, p.Actor()); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeErr(w, http.StatusConflict, "slug already taken")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (s *Server) handleGetResource(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	if _, _, err := s.resolveOwner(r.Context(), p, r.PathValue("id")); err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	res, err := s.store.GetResourceByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleUpdateResource(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	if _, _, err := s.resolveOwner(r.Context(), p, r.PathValue("id")); err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	res, err := s.store.GetResourceByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	var in struct {
+		Slug     *string        `json:"slug"`
+		Name     *string        `json:"name"`
+		Timezone *string        `json:"timezone"`
+		Metadata map[string]any `json:"metadata"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.Slug != nil {
+		slug := strings.ToLower(strings.TrimSpace(*in.Slug))
+		if !ValidateSlug(slug) {
+			writeErr(w, http.StatusBadRequest, "invalid or reserved slug")
+			return
+		}
+		res.Slug = slug
+	}
+	if in.Name != nil {
+		res.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Timezone != nil {
+		if _, err := time.LoadLocation(*in.Timezone); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid timezone")
+			return
+		}
+		res.Timezone = *in.Timezone
+	}
+	if in.Metadata != nil {
+		res.Metadata = in.Metadata
+	}
+	if err := s.store.UpdateResource(r.Context(), res, p.Actor()); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeErr(w, http.StatusConflict, "slug already taken")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDeleteResource(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	if _, _, err := s.resolveOwner(r.Context(), p, r.PathValue("id")); err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	if err := s.store.DeleteResource(r.Context(), r.PathValue("id"), p.Actor()); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// --- Event Types ---
+
+func (s *Server) handleListEventTypes(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ownerType, ownerID, err := s.resolveOwner(r.Context(), p, r.URL.Query().Get("resource_id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	list, err := s.store.ListEventTypes(r.Context(), ownerType, ownerID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	filtered := make([]store.EventType, 0, len(list))
+	for _, et := range list {
+		if p.AllowsEventType(et.ID) {
+			filtered = append(filtered, et)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"event_types": filtered})
+}
+
+func (s *Server) handleCreateEventType(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		ResourceID        string           `json:"resource_id"`
+		ScheduleID        string           `json:"schedule_id"`
+		Slug              string           `json:"slug"`
+		Name              string           `json:"name"`
+		Description       string           `json:"description"`
+		DurationMin       int32            `json:"duration_min"`
+		StepMin           int32            `json:"step_min"`
+		BufferBeforeMin   int32            `json:"buffer_before_min"`
+		BufferAfterMin    int32            `json:"buffer_after_min"`
+		MinNoticeMin      int32            `json:"min_notice_min"`
+		MaxAdvanceDays    int32            `json:"max_advance_days"`
+		MaxBookingsPerDay int32            `json:"max_bookings_per_day"`
+		LocationType      string           `json:"location_type"`
+		LocationValue     string           `json:"location_value"`
+		Questions         []store.Question `json:"questions"`
+		RequiresApproval  bool             `json:"requires_approval"`
+		HoldExpiryMin     int32            `json:"hold_expiry_min"`
+		Active            *bool            `json:"active"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	ownerType, ownerID, err := s.resolveOwner(r.Context(), p, in.ResourceID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	if in.DurationMin <= 0 {
+		writeErr(w, http.StatusBadRequest, "duration_min must be positive")
+		return
+	}
+	in.Slug = strings.ToLower(strings.TrimSpace(in.Slug))
+	if !slugPattern.MatchString(in.Slug) {
+		writeErr(w, http.StatusBadRequest, "invalid event slug")
+		return
+	}
+	if in.ScheduleID == "" {
+		schedules, _ := s.store.ListSchedules(r.Context(), ownerType, ownerID)
+		if len(schedules) == 0 {
+			writeErr(w, http.StatusBadRequest, "schedule_id required (no default schedule found)")
+			return
+		}
+		in.ScheduleID = schedules[0].ID
+	}
+	active := true
+	if in.Active != nil {
+		active = *in.Active
+	}
+	et := &store.EventType{
+		OwnerType:         ownerType,
+		OwnerID:           ownerID,
+		ScheduleID:        in.ScheduleID,
+		Slug:              in.Slug,
+		Name:              strings.TrimSpace(in.Name),
+		Description:       in.Description,
+		DurationMin:       in.DurationMin,
+		StepMin:           in.StepMin,
+		BufferBeforeMin:   in.BufferBeforeMin,
+		BufferAfterMin:    in.BufferAfterMin,
+		MinNoticeMin:      in.MinNoticeMin,
+		MaxAdvanceDays:    in.MaxAdvanceDays,
+		MaxBookingsPerDay: in.MaxBookingsPerDay,
+		LocationType:      in.LocationType,
+		LocationValue:     in.LocationValue,
+		Questions:         in.Questions,
+		RequiresApproval:  in.RequiresApproval,
+		HoldExpiryMin:     in.HoldExpiryMin,
+		Active:            active,
+	}
+	if et.Name == "" {
+		et.Name = et.Slug
+	}
+	if err := s.store.CreateEventType(r.Context(), et, p.Actor()); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeErr(w, http.StatusConflict, "event slug already exists for owner")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, et)
+}
+
+func (s *Server) checkEventTypeOwnership(ctx context.Context, p *auth.Principal, et *store.EventType) bool {
+	if !p.AllowsEventType(et.ID) {
+		return false
+	}
+	if et.OwnerType == store.OwnerAccount {
+		return et.OwnerID == p.Account.ID
+	}
+	if et.OwnerType == store.OwnerResource {
+		_, _, err := s.resolveOwner(ctx, p, et.OwnerID)
+		return err == nil
+	}
+	return false
+}
+
+func (s *Server) handleGetEventType(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	et, err := s.store.GetEventTypeByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkEventTypeOwnership(r.Context(), p, et) {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, et)
+}
+
+func (s *Server) handleUpdateEventType(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	et, err := s.store.GetEventTypeByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkEventTypeOwnership(r.Context(), p, et) {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	var in struct {
+		ScheduleID        *string           `json:"schedule_id"`
+		Slug              *string           `json:"slug"`
+		Name              *string           `json:"name"`
+		Description       *string           `json:"description"`
+		DurationMin       *int32            `json:"duration_min"`
+		StepMin           *int32            `json:"step_min"`
+		BufferBeforeMin   *int32            `json:"buffer_before_min"`
+		BufferAfterMin    *int32            `json:"buffer_after_min"`
+		MinNoticeMin      *int32            `json:"min_notice_min"`
+		MaxAdvanceDays    *int32            `json:"max_advance_days"`
+		MaxBookingsPerDay *int32            `json:"max_bookings_per_day"`
+		LocationType      *string           `json:"location_type"`
+		LocationValue     *string           `json:"location_value"`
+		Questions         *[]store.Question `json:"questions"`
+		RequiresApproval  *bool             `json:"requires_approval"`
+		HoldExpiryMin     *int32            `json:"hold_expiry_min"`
+		Active            *bool             `json:"active"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.ScheduleID != nil {
+		et.ScheduleID = *in.ScheduleID
+	}
+	if in.Slug != nil {
+		slug := strings.ToLower(strings.TrimSpace(*in.Slug))
+		if !slugPattern.MatchString(slug) {
+			writeErr(w, http.StatusBadRequest, "invalid event slug")
+			return
+		}
+		et.Slug = slug
+	}
+	if in.Name != nil {
+		et.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Description != nil {
+		et.Description = *in.Description
+	}
+	if in.DurationMin != nil {
+		et.DurationMin = *in.DurationMin
+	}
+	if in.StepMin != nil {
+		et.StepMin = *in.StepMin
+	}
+	if in.BufferBeforeMin != nil {
+		et.BufferBeforeMin = *in.BufferBeforeMin
+	}
+	if in.BufferAfterMin != nil {
+		et.BufferAfterMin = *in.BufferAfterMin
+	}
+	if in.MinNoticeMin != nil {
+		et.MinNoticeMin = *in.MinNoticeMin
+	}
+	if in.MaxAdvanceDays != nil {
+		et.MaxAdvanceDays = *in.MaxAdvanceDays
+	}
+	if in.MaxBookingsPerDay != nil {
+		et.MaxBookingsPerDay = *in.MaxBookingsPerDay
+	}
+	if in.LocationType != nil {
+		et.LocationType = *in.LocationType
+	}
+	if in.LocationValue != nil {
+		et.LocationValue = *in.LocationValue
+	}
+	if in.Questions != nil {
+		et.Questions = *in.Questions
+	}
+	if in.RequiresApproval != nil {
+		et.RequiresApproval = *in.RequiresApproval
+	}
+	if in.HoldExpiryMin != nil {
+		et.HoldExpiryMin = *in.HoldExpiryMin
+	}
+	if in.Active != nil {
+		et.Active = *in.Active
+	}
+	if err := s.store.UpdateEventType(r.Context(), et, p.Actor()); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeErr(w, http.StatusConflict, "event slug already exists")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, et)
+}
+
+func (s *Server) handleDeleteEventType(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	et, err := s.store.GetEventTypeByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkEventTypeOwnership(r.Context(), p, et) {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	if err := s.store.DeleteEventType(r.Context(), et.ID, p.Actor()); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// --- Public Booking & Availability ---
+
+func (s *Server) lookupPublicEventType(ctx context.Context, ownerSlug, eventSlug string) (ownerType, ownerID, ownerName, ownerTZ string, et *store.EventType, err error) {
+	ownerSlug = strings.ToLower(strings.TrimSpace(ownerSlug))
+	eventSlug = strings.ToLower(strings.TrimSpace(eventSlug))
+
+	if acc, aErr := s.store.GetAccountBySlug(ctx, ownerSlug); aErr == nil {
+		et, err = s.store.GetEventTypeByOwnerSlug(ctx, store.OwnerAccount, acc.ID, eventSlug)
+		return store.OwnerAccount, acc.ID, acc.Name, acc.Timezone, et, err
+	}
+	if res, rErr := s.store.GetResourceBySlug(ctx, ownerSlug); rErr == nil {
+		et, err = s.store.GetEventTypeByOwnerSlug(ctx, store.OwnerResource, res.ID, eventSlug)
+		return store.OwnerResource, res.ID, res.Name, res.Timezone, et, err
+	}
+	return "", "", "", "", nil, store.ErrNotFound
+}
+
+func (s *Server) buildAvailabilityRequest(ctx context.Context, et *store.EventType, sch *store.Schedule, rangeStart, rangeEnd, now time.Time, existing []store.Booking, externalBusy []core.Interval) core.Request {
+	busy := make([]core.Interval, 0, len(existing)+len(externalBusy))
+	existingIntervals := make([]core.Interval, 0, len(existing))
+	for _, b := range existing {
+		iv := core.Interval{StartUTC: b.StartUTC, EndUTC: b.EndUTC}
+		busy = append(busy, iv)
+		existingIntervals = append(existingIntervals, iv)
+	}
+	busy = append(busy, externalBusy...)
+	return core.Request{
+		RangeStart:        rangeStart,
+		RangeEnd:          rangeEnd,
+		Now:               now,
+		HostTimezone:      sch.Timezone,
+		DurationMin:       et.DurationMin,
+		StepMin:           et.StepMin,
+		BufferBeforeMin:   et.BufferBeforeMin,
+		BufferAfterMin:    et.BufferAfterMin,
+		MinNoticeMin:      et.MinNoticeMin,
+		MaxAdvanceDays:    et.MaxAdvanceDays,
+		MaxBookingsPerDay: et.MaxBookingsPerDay,
+		Weekly:            sch.Weekly,
+		Overrides:         sch.Overrides,
+		Busy:              busy,
+		ExistingBookings:  existingIntervals,
+	}
+}
+
+func (s *Server) handleGetPublicEventType(w http.ResponseWriter, r *http.Request) {
+	_, _, ownerName, ownerTZ, et, err := s.lookupPublicEventType(r.Context(), r.PathValue("owner_slug"), r.PathValue("event_slug"))
+	if err != nil || !et.Active {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"owner_name":     ownerName,
+		"owner_timezone": ownerTZ,
+		"event_type":     et,
+	})
+}
+
+func parseTimeParam(raw string, fallback time.Time) (time.Time, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	if sec, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		return time.Unix(sec, 0).UTC(), nil
+	}
+	return time.Parse(time.RFC3339, raw)
+}
+
+func (s *Server) handleGetPublicSlots(w http.ResponseWriter, r *http.Request) {
+	ownerType, ownerID, _, _, et, err := s.lookupPublicEventType(r.Context(), r.PathValue("owner_slug"), r.PathValue("event_slug"))
+	if err != nil || !et.Active {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	sch, err := s.store.GetScheduleByID(r.Context(), et.ScheduleID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "schedule missing")
+		return
+	}
+	now := s.nowFunc()
+	rangeStart, err := parseTimeParam(r.URL.Query().Get("start"), now)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid start parameter (RFC3339 or unix seconds)")
+		return
+	}
+	rangeEnd, err := parseTimeParam(r.URL.Query().Get("end"), rangeStart.Add(14*24*time.Hour))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid end parameter (RFC3339 or unix seconds)")
+		return
+	}
+	if !rangeEnd.After(rangeStart) || rangeEnd.Sub(rangeStart) > 90*24*time.Hour {
+		writeErr(w, http.StatusBadRequest, "range must be positive and at most 90 days")
+		return
+	}
+
+	bufBeforeSec := int64(et.BufferBeforeMin) * 60
+	bufAfterSec := int64(et.BufferAfterMin) * 60
+	existing, err := s.store.ListActiveBookingsInRange(r.Context(), ownerType, ownerID, rangeStart.Unix()-86400-bufBeforeSec, rangeEnd.Unix()+86400+bufAfterSec, now.Unix())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	var externalBusy []core.Interval
+	if s.cal != nil && ownerType == store.OwnerAccount {
+		externalBusy, err = s.cal.FetchBusy(r.Context(), ownerID, rangeStart.Add(-24*time.Hour), rangeEnd.Add(24*time.Hour))
+		if err != nil {
+			writeErr(w, http.StatusServiceUnavailable, "unable to check connected calendar availability: "+err.Error())
+			return
+		}
+	}
+
+	req := s.buildAvailabilityRequest(r.Context(), et, sch, rangeStart, rangeEnd, now, existing, externalBusy)
+	slots, err := s.engine.ComputeSlots(r.Context(), req)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"host_timezone": sch.Timezone,
+		"slots":         slots,
+	})
+}
+
+type bookingInput struct {
+	EventTypeID     string            `json:"event_type_id"`
+	StartUTC        int64             `json:"start_utc"`
+	InviteeName     string            `json:"invitee_name"`
+	InviteeEmail    string            `json:"invitee_email"`
+	InviteeTimezone string            `json:"invitee_timezone"`
+	Answers         map[string]string `json:"answers"`
+	Notes           string            `json:"notes"`
+	ExternalRef     string            `json:"external_ref"`
+}
+
+func (s *Server) createBookingForEventType(ctx context.Context, et *store.EventType, in bookingInput, forcePending bool, clientID string, actor store.Actor) (*store.Booking, int, error) {
+	if _, err := mail.ParseAddress(in.InviteeEmail); err != nil {
+		return nil, http.StatusBadRequest, errors.New("valid invitee_email required")
+	}
+	if strings.TrimSpace(in.InviteeName) == "" {
+		return nil, http.StatusBadRequest, errors.New("invitee_name required")
+	}
+	if in.InviteeTimezone == "" {
+		in.InviteeTimezone = "UTC"
+	}
+	if _, err := time.LoadLocation(in.InviteeTimezone); err != nil {
+		return nil, http.StatusBadRequest, errors.New("invalid invitee_timezone")
+	}
+
+	sch, err := s.store.GetScheduleByID(ctx, et.ScheduleID)
+	if err != nil {
+		return nil, http.StatusInternalServerError, errors.New("schedule missing")
+	}
+
+	now := s.nowFunc()
+	startTime := time.Unix(in.StartUTC, 0).UTC()
+	endTime := startTime.Add(time.Duration(et.DurationMin) * time.Minute)
+
+	status := store.BookingConfirmed
+	var holdExpires int64
+	if et.RequiresApproval || forcePending {
+		status = store.BookingPendingApproval
+		expMin := et.HoldExpiryMin
+		if expMin <= 0 {
+			expMin = 1440
+		}
+		holdExpires = now.Unix() + int64(expMin)*60
+	}
+
+	b := &store.Booking{
+		EventTypeID:     et.ID,
+		OwnerType:       et.OwnerType,
+		OwnerID:         et.OwnerID,
+		StartUTC:        startTime.Unix(),
+		EndUTC:          endTime.Unix(),
+		HostTimezone:    sch.Timezone,
+		InviteeTimezone: in.InviteeTimezone,
+		Status:          status,
+		HoldExpiresAt:   holdExpires,
+		ClientID:        clientID,
+		ExternalRef:     in.ExternalRef,
+		Answers:         in.Answers,
+		Notes:           in.Notes,
+	}
+
+	attendee := store.Attendee{
+		Name:     strings.TrimSpace(in.InviteeName),
+		Email:    strings.TrimSpace(in.InviteeEmail),
+		Timezone: in.InviteeTimezone,
+	}
+
+	bufBefore := int64(et.BufferBeforeMin) * 60
+	bufAfter := int64(et.BufferAfterMin) * 60
+
+	var externalBusy []core.Interval
+	if s.cal != nil && et.OwnerType == store.OwnerAccount {
+		externalBusy, err = s.cal.FetchBusy(ctx, et.OwnerID, startTime.Add(-24*time.Hour), endTime.Add(24*time.Hour))
+		if err != nil {
+			return nil, http.StatusServiceUnavailable, fmt.Errorf("unable to verify connected calendar availability: %w", err)
+		}
+	}
+
+	// Re-verify using the exact same Odin WASM core inside the atomic booking transaction.
+	recheck := func(txCtx context.Context, existingActive []store.Booking) error {
+		req := s.buildAvailabilityRequest(txCtx, et, sch, startTime.Add(-24*time.Hour), endTime.Add(24*time.Hour), now, existingActive, externalBusy)
+		ok, err := s.engine.IsSlotAvailable(txCtx, req, startTime, endTime)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return store.ErrSlotConflict
+		}
+		return nil
+	}
+
+	if err := s.store.CreateBookingAtomic(ctx, b, []store.Attendee{attendee}, bufBefore, bufAfter, now.Unix(), recheck, actor); err != nil {
+		if errors.Is(err, store.ErrSlotConflict) {
+			return nil, http.StatusConflict, store.ErrSlotConflict
+		}
+		return nil, http.StatusInternalServerError, err
+	}
+
+	if s.cal != nil && b.Status == store.BookingConfirmed {
+		_ = s.cal.WriteBooking(ctx, et.OwnerID, et, b)
+	}
+	if s.notify != nil {
+		_ = s.notify.SendBookingCreated(ctx, et, b)
+	}
+
+	s.dispatchWebhookEvent(ctx, et.OwnerType, et.OwnerID, "booking.created", b)
+	return b, http.StatusCreated, nil
+}
+
+func (s *Server) handleCreatePublicBooking(w http.ResponseWriter, r *http.Request) {
+	_, _, _, _, et, err := s.lookupPublicEventType(r.Context(), r.PathValue("owner_slug"), r.PathValue("event_slug"))
+	if err != nil || !et.Active {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	var in bookingInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	actor := store.Actor{Type: "invitee", ID: in.InviteeEmail, AccountID: et.OwnerID}
+	b, code, err := s.createBookingForEventType(r.Context(), et, in, false, "", actor)
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, code, b)
+}
+
+func (s *Server) handleGetBookingByToken(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	b, err := s.store.GetBookingByCancelToken(r.Context(), token)
+	tokenKind := "cancel"
+	if err != nil {
+		b, err = s.store.GetBookingByRescheduleToken(r.Context(), token)
+		tokenKind = "reschedule"
+	}
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "booking not found")
+		return
+	}
+	et, err := s.store.GetEventTypeByID(r.Context(), b.EventTypeID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	var ownerSlug, ownerName string
+	if b.OwnerType == store.OwnerAccount {
+		if acc, err := s.store.GetAccountByID(r.Context(), b.OwnerID); err == nil {
+			ownerSlug = acc.Slug
+			ownerName = acc.Name
+		}
+	} else if b.OwnerType == store.OwnerResource {
+		if res, err := s.store.GetResourceByID(r.Context(), b.OwnerID); err == nil {
+			ownerSlug = res.Slug
+			ownerName = res.Name
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token_kind":       tokenKind,
+		"id":               b.ID,
+		"status":           b.Status,
+		"start_utc":        b.StartUTC,
+		"end_utc":          b.EndUTC,
+		"invitee_timezone": b.InviteeTimezone,
+		"owner_slug":       ownerSlug,
+		"owner_name":       ownerName,
+		"event_slug":       et.Slug,
+		"event_name":       et.Name,
+		"duration_min":     et.DurationMin,
+		"location_value":   et.LocationValue,
+	})
+}
+
+func (s *Server) handleCancelBookingByToken(w http.ResponseWriter, r *http.Request) {
+	b, err := s.store.GetBookingByCancelToken(r.Context(), r.PathValue("token"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "booking not found")
+		return
+	}
+	updated, err := s.store.UpdateBookingStatus(r.Context(), b.ID, store.BookingCancelled, store.Actor{Type: "invitee", ID: "cancel_token", AccountID: b.OwnerID})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if s.cal != nil {
+		_ = s.cal.DeleteBookingEvent(r.Context(), updated)
+	}
+	if s.notify != nil {
+		if et, err := s.store.GetEventTypeByID(r.Context(), updated.EventTypeID); err == nil {
+			_ = s.notify.SendBookingCancelled(r.Context(), et, updated)
+		}
+	}
+	s.dispatchWebhookEvent(r.Context(), b.OwnerType, b.OwnerID, "booking.cancelled", updated)
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleRescheduleBookingByToken(w http.ResponseWriter, r *http.Request) {
+	b, err := s.store.GetBookingByRescheduleToken(r.Context(), r.PathValue("token"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "booking not found")
+		return
+	}
+	var in struct {
+		StartUTC int64 `json:"start_utc"`
+	}
+	if err := decodeJSON(r, &in); err != nil || in.StartUTC <= 0 {
+		writeErr(w, http.StatusBadRequest, "valid start_utc required")
+		return
+	}
+	updated, code, err := s.rescheduleBooking(r.Context(), b, in.StartUTC, store.Actor{Type: "invitee", ID: "reschedule_token", AccountID: b.OwnerID})
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, code, updated)
+}
+
+func (s *Server) rescheduleBooking(ctx context.Context, b *store.Booking, newStartUTC int64, actor store.Actor) (*store.Booking, int, error) {
+	et, err := s.store.GetEventTypeByID(ctx, b.EventTypeID)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	sch, err := s.store.GetScheduleByID(ctx, et.ScheduleID)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	now := s.nowFunc()
+	startTime := time.Unix(newStartUTC, 0).UTC()
+	endTime := startTime.Add(time.Duration(et.DurationMin) * time.Minute)
+	bufBefore := int64(et.BufferBeforeMin) * 60
+	bufAfter := int64(et.BufferAfterMin) * 60
+
+	var externalBusy []core.Interval
+	if s.cal != nil && et.OwnerType == store.OwnerAccount {
+		externalBusy, err = s.cal.FetchBusy(ctx, et.OwnerID, startTime.Add(-24*time.Hour), endTime.Add(24*time.Hour))
+		if err != nil {
+			return nil, http.StatusServiceUnavailable, fmt.Errorf("unable to verify connected calendar availability: %w", err)
+		}
+		// Exclude the booking's own current event interval so moving partially overlapping itself works.
+		filteredBusy := make([]core.Interval, 0, len(externalBusy))
+		for _, iv := range externalBusy {
+			if iv.StartUTC == b.StartUTC && iv.EndUTC == b.EndUTC {
+				continue
+			}
+			filteredBusy = append(filteredBusy, iv)
+		}
+		externalBusy = filteredBusy
+	}
+
+	recheck := func(txCtx context.Context, existingActive []store.Booking) error {
+		req := s.buildAvailabilityRequest(txCtx, et, sch, startTime.Add(-24*time.Hour), endTime.Add(24*time.Hour), now, existingActive, externalBusy)
+		ok, err := s.engine.IsSlotAvailable(txCtx, req, startTime, endTime)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return store.ErrSlotConflict
+		}
+		return nil
+	}
+
+	updated, err := s.store.RescheduleBookingAtomic(ctx, b.ID, startTime.Unix(), endTime.Unix(), bufBefore, bufAfter, now.Unix(), recheck, actor)
+	if err != nil {
+		if errors.Is(err, store.ErrSlotConflict) {
+			return nil, http.StatusConflict, store.ErrSlotConflict
+		}
+		return nil, http.StatusInternalServerError, err
+	}
+	if s.cal != nil {
+		_ = s.cal.UpdateBookingEvent(ctx, updated)
+	}
+	if s.notify != nil {
+		_ = s.notify.SendBookingRescheduled(ctx, et, updated)
+	}
+	s.dispatchWebhookEvent(ctx, b.OwnerType, b.OwnerID, "booking.rescheduled", updated)
+	return updated, http.StatusOK, nil
+}
+
+// --- Slots text formatter (Vimcal idea) ---
+
+func (s *Server) handleFormatSlotsText(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		EventTypeID string          `json:"event_type_id"`
+		Timezone    string          `json:"timezone"`
+		Use24Hour   bool            `json:"use_24h"`
+		Slots       []core.Interval `json:"slots"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.Timezone == "" {
+		in.Timezone = p.Account.Timezone
+	}
+	loc, err := time.LoadLocation(in.Timezone)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid timezone")
+		return
+	}
+
+	var baseLink string
+	if in.EventTypeID != "" {
+		if et, err := s.store.GetEventTypeByID(r.Context(), in.EventTypeID); err == nil && s.checkEventTypeOwnership(r.Context(), p, et) {
+			ownerSlug := p.Account.Slug
+			if et.OwnerType == store.OwnerResource {
+				if res, err := s.store.GetResourceByID(r.Context(), et.OwnerID); err == nil {
+					ownerSlug = res.Slug
+				}
+			}
+			baseLink = fmt.Sprintf("%s/%s/%s", s.cfg.PublicURL, ownerSlug, et.Slug)
+		}
+	}
+
+	timeFmt := "3:04 PM"
+	if in.Use24Hour {
+		timeFmt = "15:04"
+	}
+
+	var plainLines []string
+	var markdownLines []string
+	for _, sl := range in.Slots {
+		st := time.Unix(sl.StartUTC, 0).In(loc)
+		en := time.Unix(sl.EndUTC, 0).In(loc)
+		label := fmt.Sprintf("%s %s–%s (%s)", st.Format("Mon, Jan 2"), st.Format(timeFmt), en.Format(timeFmt), st.Format("MST"))
+		if baseLink != "" {
+			link := fmt.Sprintf("%s?slot=%d", baseLink, sl.StartUTC)
+			plainLines = append(plainLines, fmt.Sprintf("- %s: %s", label, link))
+			markdownLines = append(markdownLines, fmt.Sprintf("- [%s](%s)", label, link))
+		} else {
+			plainLines = append(plainLines, "- "+label)
+			markdownLines = append(markdownLines, "- "+label)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"text":     strings.Join(plainLines, "\n"),
+		"markdown": strings.Join(markdownLines, "\n"),
+		"count":    len(in.Slots),
+	})
+}
+
+// --- Bookings management ---
+
+func (s *Server) handleListBookings(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ownerType, ownerID, err := s.resolveOwner(r.Context(), p, r.URL.Query().Get("resource_id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	list, err := s.store.ListBookings(r.Context(), ownerType, ownerID, r.URL.Query().Get("status"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	filtered := make([]store.Booking, 0, len(list))
+	for _, b := range list {
+		if p.AllowsEventType(b.EventTypeID) {
+			filtered = append(filtered, b)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"bookings": filtered})
+}
+
+func (s *Server) handleCreateBooking(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in bookingInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	et, err := s.store.GetEventTypeByID(r.Context(), in.EventTypeID)
+	if err != nil || !s.checkEventTypeOwnership(r.Context(), p, et) {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	// Propose-only agent tokens always create pending_approval bookings for host review.
+	forcePending := p.Scope == store.ScopePropose
+	b, code, err := s.createBookingForEventType(r.Context(), et, in, forcePending, p.ClientID, p.Actor())
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, code, b)
+}
+
+func (s *Server) checkBookingOwnership(ctx context.Context, p *auth.Principal, b *store.Booking) bool {
+	if !p.AllowsEventType(b.EventTypeID) {
+		return false
+	}
+	if b.OwnerType == store.OwnerAccount {
+		return b.OwnerID == p.Account.ID
+	}
+	if b.OwnerType == store.OwnerResource {
+		_, _, err := s.resolveOwner(ctx, p, b.OwnerID)
+		return err == nil
+	}
+	return false
+}
+
+func (s *Server) handleGetBooking(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	b, err := s.store.GetBookingByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkBookingOwnership(r.Context(), p, b) {
+		writeErr(w, http.StatusNotFound, "booking not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, b)
+}
+
+func (s *Server) handleApproveBooking(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	b, err := s.store.GetBookingByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkBookingOwnership(r.Context(), p, b) {
+		writeErr(w, http.StatusNotFound, "booking not found")
+		return
+	}
+	updated, err := s.store.UpdateBookingStatus(r.Context(), b.ID, store.BookingConfirmed, p.Actor())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if s.cal != nil || s.notify != nil {
+		if et, err := s.store.GetEventTypeByID(r.Context(), b.EventTypeID); err == nil {
+			if s.cal != nil {
+				_ = s.cal.WriteBooking(r.Context(), b.OwnerID, et, updated)
+			}
+			if s.notify != nil {
+				_ = s.notify.SendBookingConfirmed(r.Context(), et, updated)
+			}
+		}
+	}
+	s.dispatchWebhookEvent(r.Context(), b.OwnerType, b.OwnerID, "booking.approved", updated)
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeclineBooking(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	b, err := s.store.GetBookingByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkBookingOwnership(r.Context(), p, b) {
+		writeErr(w, http.StatusNotFound, "booking not found")
+		return
+	}
+	updated, err := s.store.UpdateBookingStatus(r.Context(), b.ID, store.BookingDeclined, p.Actor())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if s.cal != nil {
+		_ = s.cal.DeleteBookingEvent(r.Context(), updated)
+	}
+	if s.notify != nil {
+		if et, err := s.store.GetEventTypeByID(r.Context(), updated.EventTypeID); err == nil {
+			_ = s.notify.SendBookingCancelled(r.Context(), et, updated)
+		}
+	}
+	s.dispatchWebhookEvent(r.Context(), b.OwnerType, b.OwnerID, "booking.declined", updated)
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleCancelBooking(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	b, err := s.store.GetBookingByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkBookingOwnership(r.Context(), p, b) {
+		writeErr(w, http.StatusNotFound, "booking not found")
+		return
+	}
+	updated, err := s.store.UpdateBookingStatus(r.Context(), b.ID, store.BookingCancelled, p.Actor())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if s.cal != nil {
+		_ = s.cal.DeleteBookingEvent(r.Context(), updated)
+	}
+	if s.notify != nil {
+		if et, err := s.store.GetEventTypeByID(r.Context(), updated.EventTypeID); err == nil {
+			_ = s.notify.SendBookingCancelled(r.Context(), et, updated)
+		}
+	}
+	s.dispatchWebhookEvent(r.Context(), b.OwnerType, b.OwnerID, "booking.cancelled", updated)
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleRescheduleBooking(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	b, err := s.store.GetBookingByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkBookingOwnership(r.Context(), p, b) {
+		writeErr(w, http.StatusNotFound, "booking not found")
+		return
+	}
+	var in struct {
+		StartUTC int64 `json:"start_utc"`
+	}
+	if err := decodeJSON(r, &in); err != nil || in.StartUTC <= 0 {
+		writeErr(w, http.StatusBadRequest, "valid start_utc required")
+		return
+	}
+	updated, code, err := s.rescheduleBooking(r.Context(), b, in.StartUTC, p.Actor())
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, code, updated)
+}
+
+func (s *Server) handleMarkNoShow(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	b, err := s.store.GetBookingByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkBookingOwnership(r.Context(), p, b) {
+		writeErr(w, http.StatusNotFound, "booking not found")
+		return
+	}
+	updated, err := s.store.UpdateBookingStatus(r.Context(), b.ID, store.BookingNoShow, p.Actor())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.dispatchWebhookEvent(r.Context(), b.OwnerType, b.OwnerID, "booking.no_show", updated)
+	writeJSON(w, http.StatusOK, updated)
+}
+
+// --- Agent tokens & embedding clients ---
+
+func (s *Server) handleListTokens(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	list, err := s.store.ListAgentTokens(r.Context(), p.Account.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tokens": list})
+}
+
+func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		Name         string   `json:"name"`
+		Scope        string   `json:"scope"`
+		EventTypeIDs []string `json:"event_type_ids"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.Scope == "" {
+		in.Scope = store.ScopeRead
+	}
+	if in.Scope != store.ScopeRead && in.Scope != store.ScopePropose && in.Scope != store.ScopeAct {
+		writeErr(w, http.StatusBadRequest, "scope must be read, propose, or act")
+		return
+	}
+	rawToken := "vcal_" + store.NewSecretToken()
+	tok := &store.AgentToken{
+		AccountID:    p.Account.ID,
+		Name:         strings.TrimSpace(in.Name),
+		TokenHash:    auth.HashToken(rawToken),
+		Scope:        in.Scope,
+		EventTypeIDs: in.EventTypeIDs,
+	}
+	if tok.Name == "" {
+		tok.Name = "Agent token"
+	}
+	if err := s.store.CreateAgentToken(r.Context(), tok, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"token":     tok,
+		"raw_token": rawToken, // shown once only
+	})
+}
+
+func (s *Server) handleRevokeToken(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	if err := s.store.RevokeAgentToken(r.Context(), r.PathValue("id"), p.Account.ID, p.Actor()); err != nil {
+		writeErr(w, http.StatusNotFound, "token not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
+}
+
+func (s *Server) handleListClients(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	list, err := s.store.ListEmbedClients(r.Context(), p.Account.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"clients": list})
+}
+
+func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	rawSecret := "vcs_" + store.NewSecretToken()
+	secretHash, err := auth.HashPassword(rawSecret)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	cli := &store.EmbedClient{
+		OwnerAccountID:   p.Account.ID,
+		Name:             strings.TrimSpace(in.Name),
+		ClientID:         store.NewID("vcc"),
+		ClientSecretHash: secretHash,
+	}
+	if cli.Name == "" {
+		cli.Name = "Embedded Product"
+	}
+	if err := s.store.CreateEmbedClient(r.Context(), cli, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"client":        cli,
+		"client_secret": rawSecret, // shown once only
+	})
+}
+
+func (s *Server) handleRevokeClient(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	if err := s.store.RevokeEmbedClient(r.Context(), r.PathValue("id"), p.Account.ID, p.Actor()); err != nil {
+		writeErr(w, http.StatusNotFound, "client not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
+}
+
+// --- Webhooks & custom domains ---
+
+func (s *Server) handleListWebhooks(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ownerType, ownerID, err := s.resolveOwner(r.Context(), p, r.URL.Query().Get("resource_id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	list, err := s.store.ListWebhooks(r.Context(), ownerType, ownerID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"webhooks": list})
+}
+
+func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		ResourceID string   `json:"resource_id"`
+		URL        string   `json:"url"`
+		Events     []string `json:"events"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if !strings.HasPrefix(in.URL, "http://") && !strings.HasPrefix(in.URL, "https://") {
+		writeErr(w, http.StatusBadRequest, "valid http(s) url required")
+		return
+	}
+	ownerType, ownerID, err := s.resolveOwner(r.Context(), p, in.ResourceID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	wh := &store.Webhook{
+		OwnerType: ownerType,
+		OwnerID:   ownerID,
+		URL:       in.URL,
+		Events:    in.Events,
+		Active:    true,
+	}
+	if err := s.store.CreateWebhook(r.Context(), wh, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, wh)
+}
+
+func (s *Server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	if err := s.store.DeleteWebhook(r.Context(), r.PathValue("id"), p.Actor()); err != nil {
+		writeErr(w, http.StatusNotFound, "webhook not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleListWebhookDeliveries(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	list, err := s.store.ListWebhookDeliveries(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deliveries": list})
+}
+
+func (s *Server) handleReplayWebhookDelivery(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	d, err := s.store.GetWebhookDeliveryByID(r.Context(), r.PathValue("delivery_id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "delivery not found")
+		return
+	}
+	hooks, _ := s.store.ListWebhooks(r.Context(), store.OwnerAccount, p.Account.ID)
+	var target *store.Webhook
+	for i := range hooks {
+		if hooks[i].ID == d.WebhookID {
+			target = &hooks[i]
+			break
+		}
+	}
+	if target == nil {
+		writeErr(w, http.StatusNotFound, "webhook not found")
+		return
+	}
+	s.deliverWebhook(r.Context(), *target, d)
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleListCustomDomains(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	list, err := s.store.ListCustomDomains(r.Context(), store.OwnerAccount, p.Account.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"custom_domains": list})
+}
+
+func (s *Server) handleCreateCustomDomain(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		Domain       string `json:"domain"`
+		HideBranding *bool  `json:"hide_branding"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	domain := strings.ToLower(strings.TrimSpace(in.Domain))
+	if domain == "" || !strings.Contains(domain, ".") || strings.Contains(domain, "/") {
+		writeErr(w, http.StatusBadRequest, "valid hostname required")
+		return
+	}
+	hide := true
+	if in.HideBranding != nil {
+		hide = *in.HideBranding
+	}
+	cd := &store.CustomDomain{
+		OwnerType:    store.OwnerAccount,
+		OwnerID:      p.Account.ID,
+		Domain:       domain,
+		Verified:     false,
+		HideBranding: hide,
+	}
+	if err := s.store.CreateCustomDomain(r.Context(), cd, p.Actor()); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeErr(w, http.StatusConflict, "domain already configured")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, cd)
+}
+
+func (s *Server) handleDeleteCustomDomain(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	if err := s.store.DeleteCustomDomain(r.Context(), r.PathValue("id"), p.Actor()); err != nil {
+		writeErr(w, http.StatusNotFound, "custom domain not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// --- Audit & Export ---
+
+func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.store.ListAudit(r.Context(), p.Account.ID, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"audit": list})
+}
+
+func (s *Server) handleUndoAudit(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	entry, err := s.store.UndoAudit(r.Context(), r.PathValue("id"), p.Account.ID, p.Actor())
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "audit entry not found")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
+func (s *Server) handleExportData(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ctx := r.Context()
+	schedules, _ := s.store.ListSchedules(ctx, store.OwnerAccount, p.Account.ID)
+	resources, _ := s.store.ListResources(ctx, store.OwnerAccount, p.Account.ID)
+	eventTypes, _ := s.store.ListEventTypes(ctx, store.OwnerAccount, p.Account.ID)
+	bookings, _ := s.store.ListBookings(ctx, store.OwnerAccount, p.Account.ID, "")
+	webhooks, _ := s.store.ListWebhooks(ctx, store.OwnerAccount, p.Account.ID)
+	domains, _ := s.store.ListCustomDomains(ctx, store.OwnerAccount, p.Account.ID)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"exported_at":    store.NowUnix(),
+		"account":        p.Account,
+		"schedules":      schedules,
+		"resources":      resources,
+		"event_types":    eventTypes,
+		"bookings":       bookings,
+		"webhooks":       webhooks,
+		"custom_domains": domains,
+	})
+}

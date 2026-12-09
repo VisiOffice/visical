@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Deploy the VisiCal Go API to visiapi (visihub-api, 5.78.104.194) behind kamal-proxy
+# at api.visical.app, using its own `visical` schema inside visigrid-production-db.
+# The React frontend deploys separately to Cloudflare Workers at app.visical.app (`pnpm --filter @visical/web deploy`).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+API_HOST="${VISICAL_API_HOST:-api.visical.app}"
+PUBLIC_URL="${VISICAL_PUBLIC_URL:-https://visical.app}"
+REMOTE_HOST="${VISICAL_REMOTE:-visiapi}"
+
+remote=(ssh -o ConnectTimeout=10)
+if [[ -r ~/.ssh/config ]]; then remote+=(-F "$HOME/.ssh/config"); fi
+remote+=("$REMOTE_HOST")
+
+if [[ -z "${DATABASE_URL:-}" ]]; then
+  echo "DATABASE_URL is required (e.g. postgres://visical:<pw>@visigrid-production-db:5432/visigrid_production?sslmode=disable&search_path=visical)" >&2
+  exit 1
+fi
+if [[ -z "${VISICAL_ENCRYPTION_KEY:-}" ]]; then
+  echo "VISICAL_ENCRYPTION_KEY is required in production (64-char hex key)" >&2
+  exit 1
+fi
+
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+echo "Checking remote host ($REMOTE_HOST)..."
+arch=$("${remote[@]}" 'docker inspect kamal-proxy >/dev/null && docker network inspect kamal >/dev/null && uname -m')
+case "$arch" in
+  x86_64) arch=amd64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) echo "Unsupported arch: $arch" >&2; exit 1 ;;
+esac
+
+echo "Building static Go API binary ($arch)..."
+GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$tmp/visical" ./cmd/visical
+
+cat >"$tmp/Dockerfile" <<'DOCKER'
+FROM scratch
+COPY visical /visical
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+USER 65534:65534
+EXPOSE 8080
+ENTRYPOINT ["/visical", "serve", "--addr", ":8080", "--production"]
+DOCKER
+
+echo "Building container image on $REMOTE_HOST..."
+image=$(tar -C "$tmp" -czf - Dockerfile visical | "${remote[@]}" 'set -eu
+  stage=$(mktemp -d); trap '\''rm -rf "$stage"'\'' EXIT
+  cd "$stage"; tar -xzf -; cp /etc/ssl/certs/ca-certificates.crt .
+  chmod 0555 visical; chmod 0444 ca-certificates.crt; docker build -q .')
+[[ "$image" =~ ^sha256:[[:xdigit:]]{64}$ ]]
+echo "Built image: $image"
+
+activate=$(cat <<'REMOTE'
+  set -euo pipefail
+  IFS= read -r -d "" DATABASE_URL
+  IFS= read -r -d "" VISICAL_ENCRYPTION_KEY
+  IFS= read -r -d "" VISICAL_PUBLIC_URL
+  IFS= read -r -d "" VISICAL_OIDC_ISSUER
+  IFS= read -r -d "" VISICAL_OIDC_CLIENT_ID
+  IFS= read -r -d "" VISICAL_OIDC_CLIENT_SECRET
+  IFS= read -r -d "" VISICAL_EMAIL_FROM
+  IFS= read -r -d "" VISICAL_RESEND_API_KEY
+  IFS= read -r -d "" VISICAL_SES_REGION
+  IFS= read -r -d "" AWS_ACCESS_KEY_ID
+  IFS= read -r -d "" AWS_SECRET_ACCESS_KEY
+  IFS= read -r -d "" VISICAL_GOOGLE_CLIENT_ID
+  IFS= read -r -d "" VISICAL_GOOGLE_CLIENT_SECRET
+  IFS= read -r -d "" VISICAL_MICROSOFT_CLIENT_ID
+  IFS= read -r -d "" VISICAL_MICROSOFT_CLIENT_SECRET
+  export DATABASE_URL VISICAL_ENCRYPTION_KEY VISICAL_PUBLIC_URL \
+    VISICAL_OIDC_ISSUER VISICAL_OIDC_CLIENT_ID VISICAL_OIDC_CLIENT_SECRET \
+    VISICAL_EMAIL_FROM VISICAL_RESEND_API_KEY VISICAL_SES_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY \
+    VISICAL_GOOGLE_CLIENT_ID VISICAL_GOOGLE_CLIENT_SECRET VISICAL_MICROSOFT_CLIENT_ID VISICAL_MICROSOFT_CLIENT_SECRET
+
+  exec 9>/run/lock/visical-api.lock; flock 9
+  old=$(docker ps -aq --filter label=visical.service=api)
+  candidate="visical-api-$(date +%s)-$$"
+
+  docker run -d --name "$candidate" --label visical.service=api --network kamal \
+    --restart unless-stopped --read-only --tmpfs /tmp:mode=1777,size=64m \
+    --cap-drop ALL --security-opt no-new-privileges \
+    -e DATABASE_URL -e VISICAL_ENCRYPTION_KEY -e VISICAL_PUBLIC_URL \
+    -e VISICAL_OIDC_ISSUER -e VISICAL_OIDC_CLIENT_ID -e VISICAL_OIDC_CLIENT_SECRET \
+    -e VISICAL_EMAIL_FROM -e VISICAL_RESEND_API_KEY -e VISICAL_SES_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
+    -e VISICAL_GOOGLE_CLIENT_ID -e VISICAL_GOOGLE_CLIENT_SECRET -e VISICAL_MICROSOFT_CLIENT_ID -e VISICAL_MICROSOFT_CLIENT_SECRET \
+    "$1" >/dev/null
+
+  if ! docker exec kamal-proxy kamal-proxy deploy visical-api --host="$2" --tls \
+    --target="$candidate:8080" --health-check-path=/up --deploy-timeout=60s; then
+    docker logs "$candidate" || true
+    docker rm -f "$candidate" >/dev/null
+    exit 1
+  fi
+
+  for id in $old; do docker rm -f "$id" >/dev/null; done
+REMOTE
+)
+
+echo "Activating visical-api for https://$API_HOST behind kamal-proxy..."
+printf "%s\0" \
+  "$DATABASE_URL" \
+  "$VISICAL_ENCRYPTION_KEY" \
+  "$PUBLIC_URL" \
+  "${VISICAL_OIDC_ISSUER:-}" \
+  "${VISICAL_OIDC_CLIENT_ID:-}" \
+  "${VISICAL_OIDC_CLIENT_SECRET:-}" \
+  "${VISICAL_EMAIL_FROM:-VisiCal <noreply@visical.app>}" \
+  "${VISICAL_RESEND_API_KEY:-}" \
+  "${VISICAL_SES_REGION:-}" \
+  "${AWS_ACCESS_KEY_ID:-}" \
+  "${AWS_SECRET_ACCESS_KEY:-}" \
+  "${VISICAL_GOOGLE_CLIENT_ID:-}" \
+  "${VISICAL_GOOGLE_CLIENT_SECRET:-}" \
+  "${VISICAL_MICROSOFT_CLIENT_ID:-}" \
+  "${VISICAL_MICROSOFT_CLIENT_SECRET:-}" \
+  | "${remote[@]}" "bash -c '$activate' _ $image $API_HOST"
+
+echo "Checking https://$API_HOST/api/v1/health ..."
+curl -fsS --retry 5 --retry-delay 2 --retry-all-errors "https://$API_HOST/api/v1/health"
+echo ""

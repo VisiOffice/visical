@@ -1,0 +1,66 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background: #050814;
+    color: #e2e8f0;
+  }
+
+  html:not(.dark) {
+    background: #f8fafc;
+    color: #0f172a;
+  }
+}
+
+@layer components {
+  .container-wide {
+    @apply max-w-7xl mx-auto px-4 sm:px-6 lg:px-8;
+  }
+
+  .container-narrow {
+    @apply max-w-5xl mx-auto px-4 sm:px-6 lg:px-8;
+  }
+
+  .section {
+    @apply py-20 md:py-28;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg transition-all duration-150;
+  }
+
+  .btn-primary {
+    @apply bg-teal-500 text-slate-950 font-semibold hover:bg-teal-400 shadow-lg shadow-teal-500/15;
+  }
+
+  .btn-secondary {
+    @apply bg-slate-900/80 text-slate-100 hover:bg-slate-800 border border-slate-700/80;
+  }
+
+  :root:not(.dark) .btn-secondary {
+    @apply bg-white text-slate-900 hover:bg-slate-100 border-slate-300;
+  }
+
+  .badge-pill {
+    @apply inline-flex items-center gap-1.5 px-3 py-1 text-xs font-mono font-medium rounded-full bg-slate-900/80 text-slate-300 border border-slate-800;
+  }
+
+  :root:not(.dark) .badge-pill {
+    @apply bg-white text-slate-700 border-slate-200;
+  }
+
+  .surface-card {
+    @apply rounded-xl border border-slate-800/90 bg-slate-900/55 backdrop-blur-sm p-6 transition-colors;
+  }
+
+  :root:not(.dark) .surface-card {
+    @apply border-slate-200 bg-white shadow-sm;
+  }
+}
+
+.text-balance {
+  text-wrap: balance;
+}

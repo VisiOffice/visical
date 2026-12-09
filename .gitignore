@@ -1,0 +1,25 @@
+# Build outputs
+/bin/
+dist/
+.astro/
+.wrangler/
+*.tsbuildinfo
+/core/build/
+*.wasm
+!internal/core/visical_core.wasm
+
+# Tooling & dependencies
+/.tools/
+node_modules/
+.pnpm-store/
+
+# Local data & env
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.local
+
+# OS / editors
+.DS_Store
+*.swp

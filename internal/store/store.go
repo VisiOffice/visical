@@ -1,0 +1,391 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"time"
+
+	"github.com/VisiOffice/visical/internal/core"
+)
+
+var (
+	ErrNotFound     = errors.New("not found")
+	ErrConflict     = errors.New("conflict")
+	ErrSlotConflict = errors.New("slot is no longer available")
+	ErrAlreadyUndone = errors.New("audit entry already undone")
+)
+
+const (
+	OwnerAccount  = "account"
+	OwnerResource = "resource"
+	OwnerClient   = "client"
+
+	BookingPendingApproval   = "pending_approval"
+	BookingAwaitingPayment   = "awaiting_payment"
+	BookingAwaitingSignature = "awaiting_signature"
+	BookingConfirmed         = "confirmed"
+	BookingCancelled         = "cancelled"
+	BookingDeclined          = "declined"
+	BookingNoShow            = "no_show"
+
+	ScopeRead    = "read"
+	ScopePropose = "propose"
+	ScopeAct     = "act"
+)
+
+type Actor struct {
+	Type      string // 'host' | 'token' | 'client' | 'invitee' | 'system'
+	ID        string
+	AccountID string
+}
+
+type Connection struct {
+	ID              string     `json:"id"`
+	AccountID       string     `json:"account_id"`
+	Provider        string     `json:"provider"` // 'google' | 'microsoft' | 'caldav'
+	ProviderEmail   string     `json:"provider_email"`
+	EncryptedTokens string     `json:"-"` // NEVER serialized to API responses
+	Status          string     `json:"status"`
+	Calendars       []Calendar `json:"calendars,omitempty"`
+	CreatedAt       int64      `json:"created_at"`
+	UpdatedAt       int64      `json:"updated_at"`
+}
+
+type Calendar struct {
+	ID               string `json:"id"`
+	ConnectionID     string `json:"connection_id"`
+	ExternalID       string `json:"external_id"`
+	Name             string `json:"name"`
+	CheckConflicts   bool   `json:"check_conflicts"`
+	WriteBookings    bool   `json:"write_bookings"`
+	SyncToken        string `json:"-"`
+	WebhookChannelID string `json:"-"`
+	WebhookExpiresAt int64  `json:"webhook_expires_at,omitempty"`
+	CreatedAt        int64  `json:"created_at"`
+	UpdatedAt        int64  `json:"updated_at"`
+}
+
+type Account struct {
+	ID           string `json:"id"`
+	Issuer       string `json:"issuer"`
+	Subject      string `json:"subject"`
+	Slug         string `json:"slug"`
+	Email        string `json:"email"`
+	Name         string `json:"name"`
+	Timezone     string `json:"timezone"`
+	PasswordHash string `json:"-"`
+	IsOwner      bool   `json:"is_owner"`
+	CreatedAt    int64  `json:"created_at"`
+	UpdatedAt    int64  `json:"updated_at"`
+}
+
+type Resource struct {
+	ID        string         `json:"id"`
+	OwnerType string         `json:"owner_type"`
+	OwnerID   string         `json:"owner_id"`
+	Slug      string         `json:"slug"`
+	Name      string         `json:"name"`
+	Timezone  string         `json:"timezone"`
+	Metadata  map[string]any `json:"metadata,omitempty"`
+	CreatedAt int64          `json:"created_at"`
+	UpdatedAt int64          `json:"updated_at"`
+}
+
+type Schedule struct {
+	ID        string              `json:"id"`
+	OwnerType string              `json:"owner_type"`
+	OwnerID   string              `json:"owner_id"`
+	Name      string              `json:"name"`
+	Timezone  string              `json:"timezone"`
+	IsDefault bool                `json:"is_default"`
+	Weekly    []core.WeeklyWindow `json:"weekly"`
+	Overrides []core.DateOverride `json:"overrides"`
+	CreatedAt int64               `json:"created_at"`
+	UpdatedAt int64               `json:"updated_at"`
+}
+
+type Question struct {
+	ID       string   `json:"id"`
+	Label    string   `json:"label"`
+	Type     string   `json:"type"` // 'text' | 'textarea' | 'select' | 'checkbox'
+	Required bool     `json:"required"`
+	Options  []string `json:"options,omitempty"`
+}
+
+type EventType struct {
+	ID                string     `json:"id"`
+	OwnerType         string     `json:"owner_type"`
+	OwnerID           string     `json:"owner_id"`
+	ScheduleID        string     `json:"schedule_id"`
+	Slug              string     `json:"slug"`
+	Name              string     `json:"name"`
+	Description       string     `json:"description"`
+	DurationMin       int32      `json:"duration_min"`
+	StepMin           int32      `json:"step_min"`
+	BufferBeforeMin   int32      `json:"buffer_before_min"`
+	BufferAfterMin    int32      `json:"buffer_after_min"`
+	MinNoticeMin      int32      `json:"min_notice_min"`
+	MaxAdvanceDays    int32      `json:"max_advance_days"`
+	MaxBookingsPerDay int32      `json:"max_bookings_per_day"`
+	LocationType      string     `json:"location_type"`
+	LocationValue     string     `json:"location_value"`
+	Questions         []Question `json:"questions"`
+	RequiresApproval  bool       `json:"requires_approval"`
+	HoldExpiryMin     int32      `json:"hold_expiry_min"`
+	Active            bool       `json:"active"`
+	CreatedAt         int64      `json:"created_at"`
+	UpdatedAt         int64      `json:"updated_at"`
+}
+
+type Attendee struct {
+	ID        string `json:"id"`
+	BookingID string `json:"booking_id"`
+	Name      string `json:"name"`
+	Email     string `json:"email"`
+	Timezone  string `json:"timezone"`
+	Status    string `json:"status"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+type Booking struct {
+	ID                 string            `json:"id"`
+	EventTypeID        string            `json:"event_type_id"`
+	OwnerType          string            `json:"owner_type"`
+	OwnerID            string            `json:"owner_id"`
+	StartUTC           int64             `json:"start_utc"`
+	EndUTC             int64             `json:"end_utc"`
+	HostTimezone       string            `json:"host_timezone"`
+	InviteeTimezone    string            `json:"invitee_timezone"`
+	Status             string            `json:"status"`
+	HoldExpiresAt      int64             `json:"hold_expires_at,omitempty"`
+	CancelToken        string            `json:"cancel_token,omitempty"`
+	RescheduleToken    string            `json:"reschedule_token,omitempty"`
+	ExternalEventID    string            `json:"external_event_id,omitempty"`
+	ExternalCalendarID string            `json:"external_calendar_id,omitempty"`
+	ClientID           string            `json:"client_id,omitempty"`
+	ExternalRef        string            `json:"external_ref,omitempty"`
+	Answers            map[string]string `json:"answers,omitempty"`
+	Notes              string            `json:"notes,omitempty"`
+	Attendees          []Attendee        `json:"attendees"`
+	CreatedAt          int64             `json:"created_at"`
+	UpdatedAt          int64             `json:"updated_at"`
+}
+
+type AgentToken struct {
+	ID           string   `json:"id"`
+	AccountID    string   `json:"account_id"`
+	Name         string   `json:"name"`
+	TokenHash    string   `json:"-"`
+	Scope        string   `json:"scope"`
+	EventTypeIDs []string `json:"event_type_ids"`
+	LastUsedAt   int64    `json:"last_used_at,omitempty"`
+	CreatedAt    int64    `json:"created_at"`
+	RevokedAt    int64    `json:"revoked_at,omitempty"`
+}
+
+type EmbedClient struct {
+	ID               string `json:"id"`
+	OwnerAccountID   string `json:"owner_account_id"`
+	Name             string `json:"name"`
+	ClientID         string `json:"client_id"`
+	ClientSecretHash string `json:"-"`
+	CreatedAt        int64  `json:"created_at"`
+	RevokedAt        int64  `json:"revoked_at,omitempty"`
+}
+
+type Webhook struct {
+	ID        string   `json:"id"`
+	OwnerType string   `json:"owner_type"`
+	OwnerID   string   `json:"owner_id"`
+	URL       string   `json:"url"`
+	Secret    string   `json:"secret,omitempty"`
+	Events    []string `json:"events"`
+	Active    bool     `json:"active"`
+	CreatedAt int64    `json:"created_at"`
+	UpdatedAt int64    `json:"updated_at"`
+}
+
+type WebhookDelivery struct {
+	ID             string `json:"id"`
+	WebhookID      string `json:"webhook_id"`
+	EventType      string `json:"event_type"`
+	PayloadJSON    string `json:"payload_json"`
+	Status         string `json:"status"`
+	Attempts       int    `json:"attempts"`
+	LastStatusCode int    `json:"last_status_code"`
+	LastError      string `json:"last_error,omitempty"`
+	NextRetryAt    int64  `json:"next_retry_at,omitempty"`
+	CreatedAt      int64  `json:"created_at"`
+	DeliveredAt    int64  `json:"delivered_at,omitempty"`
+}
+
+type CustomDomain struct {
+	ID           string `json:"id"`
+	OwnerType    string `json:"owner_type"`
+	OwnerID      string `json:"owner_id"`
+	Domain       string `json:"domain"`
+	Verified     bool   `json:"verified"`
+	HideBranding bool   `json:"hide_branding"`
+	CreatedAt    int64  `json:"created_at"`
+}
+
+type AuditEntry struct {
+	ID         string `json:"id"`
+	ActorType  string `json:"actor_type"`
+	ActorID    string `json:"actor_id"`
+	AccountID  string `json:"account_id"`
+	EntityType string `json:"entity_type"`
+	EntityID   string `json:"entity_id"`
+	Action     string `json:"action"`
+	BeforeJSON string `json:"before_json,omitempty"`
+	AfterJSON  string `json:"after_json,omitempty"`
+	UndoneAt   int64  `json:"undone_at,omitempty"`
+	CreatedAt  int64  `json:"created_at"`
+}
+
+type Session struct {
+	ID        string
+	AccountID string
+	TokenHash string
+	ExpiresAt int64
+	CreatedAt int64
+}
+
+// Store is the persistence contract implemented by SQLite (self-host default)
+// and Postgres (hosted). Both must satisfy identical transactional semantics.
+type Store interface {
+	Close() error
+
+	// Accounts & sessions
+	CountAccounts(ctx context.Context) (int, error)
+	CreateAccount(ctx context.Context, a *Account) error
+	GetAccountByID(ctx context.Context, id string) (*Account, error)
+	GetAccountBySlug(ctx context.Context, slug string) (*Account, error)
+	GetAccountByEmail(ctx context.Context, email string) (*Account, error)
+	GetAccountByIssuerSubject(ctx context.Context, issuer, subject string) (*Account, error)
+	UpdateAccount(ctx context.Context, a *Account, actor Actor) error
+
+	CreateSession(ctx context.Context, s *Session) error
+	GetSessionByTokenHash(ctx context.Context, hash string) (*Session, error)
+	DeleteSessionByTokenHash(ctx context.Context, hash string) error
+
+	// Resources
+	CreateResource(ctx context.Context, r *Resource, actor Actor) error
+	ListResources(ctx context.Context, ownerType, ownerID string) ([]Resource, error)
+	GetResourceByID(ctx context.Context, id string) (*Resource, error)
+	GetResourceBySlug(ctx context.Context, slug string) (*Resource, error)
+	UpdateResource(ctx context.Context, r *Resource, actor Actor) error
+	DeleteResource(ctx context.Context, id string, actor Actor) error
+
+	// Schedules
+	CreateSchedule(ctx context.Context, s *Schedule, actor Actor) error
+	ListSchedules(ctx context.Context, ownerType, ownerID string) ([]Schedule, error)
+	GetScheduleByID(ctx context.Context, id string) (*Schedule, error)
+	UpdateSchedule(ctx context.Context, s *Schedule, actor Actor) error
+	DeleteSchedule(ctx context.Context, id string, actor Actor) error
+
+	// Event types
+	CreateEventType(ctx context.Context, et *EventType, actor Actor) error
+	ListEventTypes(ctx context.Context, ownerType, ownerID string) ([]EventType, error)
+	GetEventTypeByID(ctx context.Context, id string) (*EventType, error)
+	GetEventTypeByOwnerSlug(ctx context.Context, ownerType, ownerID, slug string) (*EventType, error)
+	UpdateEventType(ctx context.Context, et *EventType, actor Actor) error
+	DeleteEventType(ctx context.Context, id string, actor Actor) error
+
+	// Bookings (atomic no-double-booking transaction)
+	CreateBookingAtomic(
+		ctx context.Context,
+		b *Booking,
+		attendees []Attendee,
+		bufferBeforeSec int64,
+		bufferAfterSec int64,
+		nowUTC int64,
+		recheck func(ctx context.Context, existingActive []Booking) error,
+		actor Actor,
+	) error
+	ListActiveBookingsInRange(ctx context.Context, ownerType, ownerID string, startUTC, endUTC, nowUTC int64) ([]Booking, error)
+	ListBookings(ctx context.Context, ownerType, ownerID string, status string) ([]Booking, error)
+	GetBookingByID(ctx context.Context, id string) (*Booking, error)
+	GetBookingByCancelToken(ctx context.Context, token string) (*Booking, error)
+	GetBookingByRescheduleToken(ctx context.Context, token string) (*Booking, error)
+	UpdateBookingStatus(ctx context.Context, id, status string, actor Actor) (*Booking, error)
+	RescheduleBookingAtomic(
+		ctx context.Context,
+		id string,
+		newStartUTC, newEndUTC int64,
+		bufferBeforeSec, bufferAfterSec, nowUTC int64,
+		recheck func(ctx context.Context, existingActive []Booking) error,
+		actor Actor,
+	) (*Booking, error)
+
+	// Tokens & embedding clients
+	CreateAgentToken(ctx context.Context, tok *AgentToken, actor Actor) error
+	ListAgentTokens(ctx context.Context, accountID string) ([]AgentToken, error)
+	GetAgentTokenByHash(ctx context.Context, hash string) (*AgentToken, error)
+	TouchAgentToken(ctx context.Context, id string, nowUTC int64) error
+	RevokeAgentToken(ctx context.Context, id, accountID string, actor Actor) error
+
+	CreateEmbedClient(ctx context.Context, c *EmbedClient, actor Actor) error
+	ListEmbedClients(ctx context.Context, ownerAccountID string) ([]EmbedClient, error)
+	GetEmbedClientByClientID(ctx context.Context, clientID string) (*EmbedClient, error)
+	RevokeEmbedClient(ctx context.Context, id, ownerAccountID string, actor Actor) error
+
+	// Webhooks & custom domains
+	CreateWebhook(ctx context.Context, wh *Webhook, actor Actor) error
+	ListWebhooks(ctx context.Context, ownerType, ownerID string) ([]Webhook, error)
+	DeleteWebhook(ctx context.Context, id string, actor Actor) error
+	RecordWebhookDelivery(ctx context.Context, d *WebhookDelivery) error
+	ListWebhookDeliveries(ctx context.Context, webhookID string) ([]WebhookDelivery, error)
+	GetWebhookDeliveryByID(ctx context.Context, id string) (*WebhookDelivery, error)
+
+	CreateCustomDomain(ctx context.Context, cd *CustomDomain, actor Actor) error
+	ListCustomDomains(ctx context.Context, ownerType, ownerID string) ([]CustomDomain, error)
+	GetCustomDomain(ctx context.Context, domain string) (*CustomDomain, error)
+	DeleteCustomDomain(ctx context.Context, id string, actor Actor) error
+
+	// Calendar connections & calendars
+	CreateConnection(ctx context.Context, c *Connection, actor Actor) error
+	ListConnections(ctx context.Context, accountID string) ([]Connection, error)
+	ListAllActiveConnections(ctx context.Context) ([]Connection, error)
+	GetConnectionByID(ctx context.Context, id string) (*Connection, error)
+	UpdateConnectionTokens(ctx context.Context, id, encryptedTokens, status string) error
+	DeleteConnection(ctx context.Context, id, accountID string, actor Actor) error
+
+	UpsertCalendar(ctx context.Context, cal *Calendar) error
+	ListCalendarsByConnection(ctx context.Context, connectionID string) ([]Calendar, error)
+	ListCalendarsByAccount(ctx context.Context, accountID string) ([]Calendar, error)
+	GetCalendarByID(ctx context.Context, id string) (*Calendar, error)
+	GetCalendarByWebhookChannel(ctx context.Context, channelID string) (*Calendar, error)
+	UpdateCalendarSettings(ctx context.Context, id, accountID string, checkConflicts, writeBookings bool, actor Actor) (*Calendar, error)
+	UpdateCalendarSyncState(ctx context.Context, id, syncToken, channelID string, expiresAt int64) error
+
+	SetBookingExternalEvent(ctx context.Context, bookingID, externalEventID, externalCalendarID string) error
+	ListFutureExternalBookings(ctx context.Context, accountID, externalCalendarID string, nowUTC int64) ([]Booking, error)
+	SyncBookingTimesFromCalendar(ctx context.Context, bookingID string, newStartUTC, newEndUTC int64, actor Actor) (*Booking, error)
+
+	// Reminders
+	ListDueReminderBookings(ctx context.Context, windowStartUTC, windowEndUTC int64) ([]Booking, error)
+	TryClaimReminder(ctx context.Context, bookingID, reminderKey string, sentAt int64) (bool, error)
+
+	// Audit & undo
+	ListAudit(ctx context.Context, accountID string, limit int) ([]AuditEntry, error)
+	UndoAudit(ctx context.Context, auditID, accountID string, actor Actor) (*AuditEntry, error)
+}
+
+func NewID(prefix string) string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return prefix + "_" + hex.EncodeToString(b[:])
+}
+
+func NewSecretToken() string {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func NowUnix() int64 {
+	return time.Now().UTC().Unix()
+}

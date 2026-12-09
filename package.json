@@ -1,0 +1,11 @@
+{
+  "name": "visical-workspace",
+  "private": true,
+  "scripts": {
+    "build:booking": "pnpm --filter @visical/booking build",
+    "build:web": "pnpm --filter @visical/web build",
+    "build": "pnpm build:booking && pnpm build:web",
+    "dev": "pnpm --filter @visical/web dev",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

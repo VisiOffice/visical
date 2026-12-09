@@ -1,0 +1,320 @@
+---
+/**
+ * Signature pure-CSS animated calendar backdrop (inspired by visigrid.app & stratafiles.io).
+ *
+ * Decorative only (aria-hidden, pointer-events: none, zero JS).
+ * Runs on a single 20-second synchronized CSS timeline generated at build time:
+ * - Left margin: calendar time slots, busy blocks settle in, then a cursor drags open times
+ *   and formats a one-click booking snippet (Slots).
+ * - Right margin: an AI agent checks Google + Outlook freeBusy, proposes a slot, confirms,
+ *   and follows a host move with a synced badge.
+ * Under prefers-reduced-motion: reduce, shows a calm finished calendar state.
+ */
+
+const CYCLE = 20;
+const END = 18.4;
+const COL = 104;
+const ROW = 30;
+
+type Pos = { col: number; row: number };
+type Item =
+  | ({ kind: 'block'; text: string; at: number; hideAt?: number; cls?: string; span?: number; rows?: number } & Pos)
+  | ({ kind: 'type'; text: string; at: number; hideAt?: number; cls?: string; span?: number } & Pos)
+  | ({ kind: 'range'; at: number; hideAt?: number; rows: number; span?: number; cls?: string } & Pos)
+  | { kind: 'cursor'; path: (Pos & { t: number })[]; hideAt: number; agent?: boolean };
+
+const L0 = -7, L1 = -6;
+const R0 = 5, R1 = 6;
+
+const hours = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00'];
+
+const items: Item[] = [
+  // Left margin: time gutter + busy blocks + drag-selected Slots
+  { kind: 'block', text: 'TUE 15', col: L1, row: 5, at: 0.4, cls: 'vc-head' },
+  ...hours.map((h, i) => ({ kind: 'block' as const, text: h, col: L0, row: 6 + i, at: 0.5 + i * 0.08, cls: 'vc-time' })),
+  { kind: 'block', text: 'Standup', col: L1, row: 6, at: 1.4, cls: 'vc-busy', rows: 1 },
+  { kind: 'block', text: 'Dentist', col: L1, row: 9, at: 1.9, cls: 'vc-busy', rows: 1 },
+  {
+    kind: 'cursor',
+    path: [
+      { col: L1, row: 7, t: 2.8 },
+      { col: L1, row: 8, t: 4.0 },
+      { col: L1, row: 11, t: 5.8 },
+    ],
+    hideAt: 8.6,
+  },
+  { kind: 'range', col: L1, row: 7, rows: 2, at: 3.1, cls: 'vc-slot-hl' },
+  { kind: 'block', text: '10:00–11:00', col: L1, row: 7, at: 3.5, cls: 'vc-slot-txt' },
+  { kind: 'range', col: L1, row: 11, rows: 1, at: 5.9, cls: 'vc-slot-hl' },
+  { kind: 'block', text: '14:00–14:30', col: L1, row: 11, at: 6.2, cls: 'vc-slot-txt' },
+  { kind: 'type', text: 'visical.app/you/30m', col: L0, row: 14, at: 7.1, cls: 'vc-link', span: 2 },
+
+  // Right margin: AI agent checks calendars + books + follows host move
+  { kind: 'block', text: 'WED 16', col: R0, row: 5, at: 0.8, cls: 'vc-head', span: 2 },
+  { kind: 'block', text: 'Google · Primary', col: R0, row: 6, at: 2.4, cls: 'vc-muted-cell', span: 2 },
+  { kind: 'block', text: 'Outlook · Work', col: R0, row: 7, at: 2.9, cls: 'vc-muted-cell', span: 2 },
+  {
+    kind: 'cursor',
+    agent: true,
+    path: [
+      { col: R0, row: 8, t: 4.6 },
+      { col: R0, row: 9, t: 6.4 },
+      { col: R0, row: 11, t: 10.6 },
+    ],
+    hideAt: 13.4,
+  },
+  { kind: 'type', text: 'freeBusy(2 cals)', col: R0, row: 8, at: 4.8, hideAt: 8.2, cls: 'vc-agent-txt', span: 2 },
+  { kind: 'range', col: R0, row: 9, rows: 1, span: 2, at: 6.6, hideAt: 10.4, cls: 'vc-agent-hl' },
+  { kind: 'block', text: '11:00 · pending', col: R0, row: 9, at: 6.8, hideAt: 10.4, cls: 'vc-agent-txt', span: 2 },
+  { kind: 'range', col: R0, row: 11, rows: 1, span: 2, at: 10.8, cls: 'vc-ok-hl' },
+  { kind: 'block', text: '15:00 · moved', col: R0, row: 11, at: 11.0, cls: 'vc-ok', span: 2 },
+  { kind: 'block', text: '✓ synced & notified', col: R0, row: 13, at: 12.2, cls: 'vc-ok', span: 2 },
+  { kind: 'type', text: 'odin-wasm · 0.02ms', col: R0, row: 14, at: 13.0, cls: 'vc-muted-cell', span: 2 },
+];
+
+const pct = (t: number) => `${((t / CYCLE) * 100).toFixed(2)}%`;
+const TYPE_STEP = 0.055;
+
+function keyframes(item: Item, name: string): string {
+  switch (item.kind) {
+    case 'type': {
+      const d = item.text.length * TYPE_STEP;
+      const until = item.hideAt ?? END;
+      return `@keyframes ${name}{
+        0%,${pct(item.at)}{opacity:1;clip-path:inset(0 100% 0 0);animation-timing-function:steps(${item.text.length},end)}
+        ${pct(item.at + d)}{clip-path:inset(0 0 0 0)}
+        ${pct(until)}{opacity:1;clip-path:inset(0 0 0 0)}
+        ${pct(Math.min(until + 0.35, CYCLE))},100%{opacity:0;clip-path:inset(0 0 0 0)}}`;
+    }
+    case 'block':
+    case 'range': {
+      const until = item.hideAt ?? END;
+      return `@keyframes ${name}{
+        0%,${pct(item.at)}{opacity:0}
+        ${pct(item.at + 0.35)}{opacity:1}
+        ${pct(until)}{opacity:1}
+        ${pct(Math.min(until + 0.35, CYCLE))},100%{opacity:0}}`;
+    }
+    case 'cursor': {
+      const [p0, ...rest] = item.path;
+      const at = (p: Pos) => `translate(${(p.col - p0.col) * COL}px,${(p.row - p0.row) * ROW}px)`;
+      const frames = [
+        `0%,${pct(p0.t - 0.05)}{opacity:0;transform:${at(p0)}}`,
+        `${pct(p0.t)}{opacity:1;transform:${at(p0)}}`,
+      ];
+      let prev = p0;
+      for (const p of rest) {
+        frames.push(`${pct(p.t - 0.22)}{transform:${at(prev)}}`, `${pct(p.t)}{transform:${at(p)}}`);
+        prev = p;
+      }
+      frames.push(
+        `${pct(item.hideAt)}{opacity:1;transform:${at(prev)}}`,
+        `${pct(item.hideAt + 0.35)},100%{opacity:0;transform:${at(prev)}}`,
+      );
+      return `@keyframes ${name}{${frames.join('')}}`;
+    }
+  }
+}
+
+const place = (p: Pos, span = 1, rows = 1) =>
+  `left:calc(50% + ${p.col * COL}px);top:${p.row * ROW}px;width:${span * COL}px;height:${rows * ROW}px`;
+
+const rendered = items.map((item, i) => {
+  const name = `vc-k${i}`;
+  const transient = item.kind === 'cursor' || ('hideAt' in item && item.hideAt !== undefined);
+  return { item, cls: `vc-i${i}`, name, transient, css: keyframes(item, name) };
+});
+
+const css = `@media (prefers-reduced-motion: no-preference){
+  ${rendered.map((r) => `${r.css}.${r.cls}{animation:${r.name} ${CYCLE}s linear infinite both}`).join('\n')}
+  .vc-bg .vc-item.vc-transient{display:block}
+}`;
+---
+
+<div class="vc-bg" aria-hidden="true">
+  <div class="vc-grid"></div>
+  <div class="vc-aurora"></div>
+  <div class="vc-cells">
+    {rendered.map(({ item, cls, transient }) => {
+      const classes = ['vc-item', cls, transient && 'vc-transient'];
+      if (item.kind === 'cursor') {
+        return (
+          <div class:list={[...classes, 'vc-cursor', item.agent && 'vc-cursor-agent']} style={place(item.path[0], item.agent ? 2 : 1)}>
+            {item.agent && <span class="vc-agent-pill">agent</span>}
+          </div>
+        );
+      }
+      if (item.kind === 'range') {
+        return <div class:list={[...classes, 'vc-range', item.cls]} style={place(item, item.span ?? 1, item.rows)} />;
+      }
+      return (
+        <div class:list={[...classes, 'vc-cell', item.cls]} style={place(item, item.span ?? 1, item.kind === 'block' ? (item.rows ?? 1) : 1)}>
+          {item.text}
+        </div>
+      );
+    })}
+  </div>
+</div>
+
+<style is:inline set:html={css}></style>
+
+<style>
+  .vc-bg {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 46rem;
+    overflow: hidden;
+    pointer-events: none;
+    --line: rgba(15, 23, 42, 0.06);
+    --text: rgba(51, 65, 85, 0.52);
+    --strong: rgba(15, 23, 42, 0.72);
+    --accent: rgba(13, 148, 136, 0.85);
+    --agent: rgba(139, 92, 246, 0.85);
+    --ok: rgba(5, 150, 105, 0.85);
+    --busy-bg: rgba(100, 116, 139, 0.12);
+    --glow-a: rgba(20, 184, 166, 0.12);
+    --glow-b: rgba(56, 189, 248, 0.08);
+  }
+  :global(.dark) .vc-bg {
+    --line: rgba(148, 163, 184, 0.075);
+    --text: rgba(148, 163, 184, 0.48);
+    --strong: rgba(226, 232, 240, 0.65);
+    --accent: rgba(45, 212, 191, 0.8);
+    --agent: rgba(167, 139, 250, 0.85);
+    --ok: rgba(52, 211, 153, 0.82);
+    --busy-bg: rgba(148, 163, 184, 0.1);
+    --glow-a: rgba(45, 212, 191, 0.13);
+    --glow-b: rgba(56, 189, 248, 0.1);
+  }
+
+  .vc-grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 104px 30px;
+    background-position: calc(50% + 52px) 0;
+    -webkit-mask-image:
+      linear-gradient(to bottom, transparent 0, black 16%, black 62%, transparent 100%),
+      linear-gradient(to right, black 0, black 22%, rgba(0, 0, 0, 0.25) 40%, rgba(0, 0, 0, 0.25) 60%, black 78%, black 100%);
+    -webkit-mask-composite: source-in;
+    mask-image:
+      linear-gradient(to bottom, transparent 0, black 16%, black 62%, transparent 100%),
+      linear-gradient(to right, black 0, black 22%, rgba(0, 0, 0, 0.25) 40%, rgba(0, 0, 0, 0.25) 60%, black 78%, black 100%);
+    mask-composite: intersect;
+  }
+
+  .vc-aurora {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 46% 36% at 50% 24%, var(--glow-a), transparent 72%),
+      radial-gradient(ellipse 35% 30% at 62% 38%, var(--glow-b), transparent 72%);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .vc-aurora {
+      animation: vc-drift 16s ease-in-out infinite alternate;
+    }
+  }
+
+  @keyframes vc-drift {
+    from {
+      transform: translate3d(-14px, 0, 0) scale(1);
+    }
+    to {
+      transform: translate3d(14px, 10px, 0) scale(1.04);
+    }
+  }
+
+  .vc-cells {
+    display: none;
+  }
+  @media (min-width: 1360px) {
+    .vc-cells {
+      display: block;
+    }
+  }
+
+  .vc-item {
+    position: absolute;
+  }
+  .vc-transient {
+    display: none;
+  }
+  .vc-cell {
+    padding: 0 8px;
+    line-height: 30px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 11.5px;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .vc-head {
+    color: var(--strong);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+  .vc-time {
+    text-align: right;
+    opacity: 0.7;
+  }
+  .vc-busy {
+    background: var(--busy-bg);
+    border-left: 2px solid var(--text);
+    border-radius: 3px;
+    color: var(--text);
+  }
+  .vc-slot-hl {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+    border-radius: 4px;
+  }
+  .vc-slot-txt {
+    color: var(--accent);
+    font-weight: 500;
+  }
+  .vc-link {
+    color: var(--accent);
+    font-weight: 500;
+  }
+  .vc-agent-hl {
+    background: color-mix(in srgb, var(--agent) 15%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent) 55%, transparent);
+    border-radius: 4px;
+  }
+  .vc-agent-txt {
+    color: var(--agent);
+    font-weight: 500;
+  }
+  .vc-ok-hl {
+    background: color-mix(in srgb, var(--ok) 15%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 55%, transparent);
+    border-radius: 4px;
+  }
+  .vc-ok {
+    color: var(--ok);
+    font-weight: 600;
+  }
+  .vc-muted-cell {
+    color: var(--text);
+  }
+  .vc-cursor {
+    box-shadow: inset 0 0 0 2px var(--accent);
+    border-radius: 4px;
+  }
+  .vc-cursor-agent {
+    box-shadow: inset 0 0 0 2px var(--agent);
+  }
+  .vc-agent-pill {
+    position: absolute;
+    right: -1px;
+    top: -15px;
+    padding: 0 5px;
+    font: 600 9px/14px 'JetBrains Mono', monospace;
+    color: #fff;
+    background: var(--agent);
+    border-radius: 3px 3px 0 0;
+  }
+</style>

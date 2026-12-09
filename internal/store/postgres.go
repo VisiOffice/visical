@@ -1,0 +1,145 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+//go:embed migrations/postgres/0001_init.sql
+var pgMigration0001 string
+
+type sqlDialect int
+
+const (
+	dialectSQLite sqlDialect = iota
+	dialectPostgres
+)
+
+// Open automatically selects Postgres when dsn starts with postgres:// or postgresql://,
+// and pure-Go SQLite otherwise (self-hosting default).
+func Open(ctx context.Context, dsn string) (Store, error) {
+	lower := strings.ToLower(strings.TrimSpace(dsn))
+	if strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://") {
+		return OpenPostgres(ctx, dsn)
+	}
+	return OpenSQLite(dsn)
+}
+
+// OpenPostgres connects to PostgreSQL using pure-Go pgx/v5 (no CGO) and applies
+// migrations under a PostgreSQL advisory lock so concurrent starts never race.
+func OpenPostgres(ctx context.Context, connURL string) (*SQLiteStore, error) {
+	db, err := sql.Open("pgx", connURL)
+	if err != nil {
+		return nil, fmt.Errorf("open postgres: %w", err)
+	}
+	db.SetMaxOpenConns(10)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+
+	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := db.PingContext(pingCtx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping postgres: %w", err)
+	}
+
+	s := &SQLiteStore{db: db, dialect: dialectPostgres}
+	if err := s.migratePostgres(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate postgres: %w", err)
+	}
+	return s, nil
+}
+
+func (s *SQLiteStore) migratePostgres(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('visical_migrations'))`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL)`); err != nil {
+		return err
+	}
+	var applied int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 1`).Scan(&applied); err != nil {
+		return err
+	}
+	if applied == 0 {
+		if _, err := tx.ExecContext(ctx, pgMigration0001); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (1, $1) ON CONFLICT DO NOTHING`, NowUnix()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// rebind rewrites SQLite-style '?' placeholders to PostgreSQL '$1, $2, ...' placeholders.
+// Skips question marks inside single-quoted string literals.
+func (s *SQLiteStore) rebind(query string) string {
+	if s.dialect != dialectPostgres {
+		return query
+	}
+	var b strings.Builder
+	b.Grow(len(query) + 16)
+	argIdx := 1
+	inSingle := false
+	for i := 0; i < len(query); i++ {
+		c := query[i]
+		if c == '\'' {
+			inSingle = !inSingle
+			b.WriteByte(c)
+			continue
+		}
+		if c == '?' && !inSingle {
+			b.WriteByte('$')
+			b.WriteString(strconv.Itoa(argIdx))
+			argIdx++
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func (s *SQLiteStore) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return s.db.ExecContext(ctx, s.rebind(query), args...)
+}
+
+func (s *SQLiteStore) query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return s.db.QueryContext(ctx, s.rebind(query), args...)
+}
+
+func (s *SQLiteStore) queryRow(ctx context.Context, query string, args ...any) *sql.Row {
+	return s.db.QueryRowContext(ctx, s.rebind(query), args...)
+}
+
+func (s *SQLiteStore) txExec(ctx context.Context, tx *sql.Tx, query string, args ...any) (sql.Result, error) {
+	return tx.ExecContext(ctx, s.rebind(query), args...)
+}
+
+func (s *SQLiteStore) txQuery(ctx context.Context, tx *sql.Tx, query string, args ...any) (*sql.Rows, error) {
+	return tx.QueryContext(ctx, s.rebind(query), args...)
+}
+
+// lockOwnerTx serializes concurrent booking transactions per (owner_type, owner_id)
+// on Postgres via a transaction-scoped advisory lock (on SQLite, writeMu + single writer serializes).
+func (s *SQLiteStore) lockOwnerTx(ctx context.Context, tx *sql.Tx, ownerType, ownerID string) error {
+	if s.dialect != dialectPostgres {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "visical_owner:"+ownerType+":"+ownerID)
+	return err
+}

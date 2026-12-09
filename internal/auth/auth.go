@@ -1,0 +1,274 @@
+package auth
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/VisiOffice/visical/internal/store"
+	"github.com/VisiOffice/webauth"
+	"golang.org/x/crypto/bcrypt"
+)
+
+const SessionCookieName = "visical_session"
+
+type Principal struct {
+	Account      *store.Account
+	ActorType    string // "host" | "token" | "client"
+	ActorID      string
+	Scope        string // "read" | "propose" | "act"
+	EventTypeIDs []string
+	ClientID     string // non-empty when authenticated via embedding product credential
+}
+
+func (p *Principal) AllowsScope(required string) bool {
+	switch required {
+	case "", store.ScopeRead:
+		return p.Scope == store.ScopeRead || p.Scope == store.ScopePropose || p.Scope == store.ScopeAct
+	case store.ScopePropose:
+		return p.Scope == store.ScopePropose || p.Scope == store.ScopeAct
+	case store.ScopeAct:
+		return p.Scope == store.ScopeAct
+	default:
+		return false
+	}
+}
+
+func (p *Principal) AllowsEventType(eventTypeID string) bool {
+	if len(p.EventTypeIDs) == 0 {
+		return true
+	}
+	for _, id := range p.EventTypeIDs {
+		if id == eventTypeID {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Principal) Actor() store.Actor {
+	return store.Actor{
+		Type:      p.ActorType,
+		ID:        p.ActorID,
+		AccountID: p.Account.ID,
+	}
+}
+
+type Config struct {
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
+	PublicOrigin     string
+	Production       bool
+}
+
+type Manager struct {
+	store store.Store
+	cfg   Config
+	oidc  *webauth.Auth
+}
+
+func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, error) {
+	m := &Manager{store: st, cfg: cfg}
+	if cfg.OIDCIssuer != "" {
+		wa, err := webauth.New(ctx, webauth.Config{
+			Issuer:       cfg.OIDCIssuer,
+			ClientID:     cfg.OIDCClientID,
+			ClientSecret: cfg.OIDCClientSecret,
+			PublicOrigin: cfg.PublicOrigin,
+			Production:   cfg.Production,
+			CookiePrefix: "visical",
+		}, webauth.Hooks{})
+		if err != nil {
+			return nil, err
+		}
+		m.oidc = wa
+	}
+	return m, nil
+}
+
+func (m *Manager) Mode() string {
+	if m.oidc != nil {
+		return "oidc"
+	}
+	return "local"
+}
+
+func (m *Manager) MountOIDCRoutes(mux *http.ServeMux) {
+	if m.oidc != nil {
+		m.oidc.Routes(mux)
+	}
+}
+
+func HashToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func HashPassword(pw string) (string, error) {
+	b, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
+	return string(b), err
+}
+
+func CheckPassword(hash, pw string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
+}
+
+func (m *Manager) IssueLocalSession(ctx context.Context, w http.ResponseWriter, accountID string) error {
+	raw := store.NewSecretToken()
+	now := store.NowUnix()
+	sess := &store.Session{
+		AccountID: accountID,
+		TokenHash: HashToken(raw),
+		ExpiresAt: now + int64((7 * 24 * time.Hour).Seconds()),
+		CreatedAt: now,
+	}
+	if err := m.store.CreateSession(ctx, sess); err != nil {
+		return err
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookieName,
+		Value:    raw,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   m.cfg.Production,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   7 * 24 * 3600,
+	})
+	return nil
+}
+
+func (m *Manager) ClearLocalSession(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
+		_ = m.store.DeleteSessionByTokenHash(ctx, HashToken(c.Value))
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   m.cfg.Production,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+}
+
+// Authenticate inspects Bearer agent tokens, Basic embedding client credentials,
+// OIDC webauth sessions, and local owner session cookies.
+func (m *Manager) Authenticate(r *http.Request) (*Principal, error) {
+	ctx := r.Context()
+
+	// 1. Agent Bearer token: Authorization: Bearer vcal_...
+	if hdr := r.Header.Get("Authorization"); hdr != "" {
+		if strings.HasPrefix(hdr, "Bearer ") {
+			raw := strings.TrimSpace(strings.TrimPrefix(hdr, "Bearer "))
+			tok, err := m.store.GetAgentTokenByHash(ctx, HashToken(raw))
+			if err != nil {
+				return nil, errors.New("invalid agent token")
+			}
+			acc, err := m.store.GetAccountByID(ctx, tok.AccountID)
+			if err != nil {
+				return nil, errors.New("token account not found")
+			}
+			_ = m.store.TouchAgentToken(ctx, tok.ID, store.NowUnix())
+			return &Principal{
+				Account:      acc,
+				ActorType:    "token",
+				ActorID:      tok.ID,
+				Scope:        tok.Scope,
+				EventTypeIDs: tok.EventTypeIDs,
+			}, nil
+		}
+
+		// 2. Embedding product Basic auth: client_id:client_secret
+		if clientID, clientSecret, ok := r.BasicAuth(); ok && clientID != "" {
+			cli, err := m.store.GetEmbedClientByClientID(ctx, clientID)
+			if err != nil || !CheckPassword(cli.ClientSecretHash, clientSecret) {
+				return nil, errors.New("invalid client credentials")
+			}
+			acc, err := m.store.GetAccountByID(ctx, cli.OwnerAccountID)
+			if err != nil {
+				return nil, errors.New("client owner not found")
+			}
+			return &Principal{
+				Account:   acc,
+				ActorType: "client",
+				ActorID:   cli.ID,
+				Scope:     store.ScopeAct,
+				ClientID:  cli.ClientID,
+			}, nil
+		}
+	}
+
+	// 3. OIDC session via VisiOffice/webauth
+	if m.oidc != nil {
+		if sess, ok := m.oidc.Current(r); ok {
+			acc, err := m.store.GetAccountByIssuerSubject(ctx, sess.Identity.Issuer, sess.Identity.Subject)
+			if errors.Is(err, store.ErrNotFound) {
+				// Auto-provision account on first OIDC sign-in.
+				slug := defaultSlugFromEmail(sess.Identity.Email)
+				acc = &store.Account{
+					Issuer:   sess.Identity.Issuer,
+					Subject:  sess.Identity.Subject,
+					Slug:     slug,
+					Email:    sess.Identity.Email,
+					Name:     sess.Identity.Name,
+					Timezone: "UTC",
+				}
+				if err := m.store.CreateAccount(ctx, acc); err != nil {
+					acc.Slug = slug + "-" + store.NewID("u")[2:8]
+					if err := m.store.CreateAccount(ctx, acc); err != nil {
+						return nil, err
+					}
+				}
+			} else if err != nil {
+				return nil, err
+			}
+			return &Principal{
+				Account:   acc,
+				ActorType: "host",
+				ActorID:   acc.ID,
+				Scope:     store.ScopeAct,
+			}, nil
+		}
+	}
+
+	// 4. Built-in local owner session cookie
+	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
+		sess, err := m.store.GetSessionByTokenHash(ctx, HashToken(c.Value))
+		if err == nil && sess.ExpiresAt > store.NowUnix() {
+			acc, err := m.store.GetAccountByID(ctx, sess.AccountID)
+			if err == nil {
+				return &Principal{
+					Account:   acc,
+					ActorType: "host",
+					ActorID:   acc.ID,
+					Scope:     store.ScopeAct,
+				}, nil
+			}
+		}
+	}
+
+	return nil, errors.New("unauthenticated")
+}
+
+func defaultSlugFromEmail(email string) string {
+	local := strings.Split(strings.ToLower(email), "@")[0]
+	var b strings.Builder
+	for _, r := range local {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+			b.WriteRune(r)
+		} else if r == '.' || r == '_' {
+			b.WriteRune('-')
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if len(s) < 2 {
+		return "host-" + store.NewID("h")[2:8]
+	}
+	return s
+}
