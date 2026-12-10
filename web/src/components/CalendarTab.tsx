@@ -8,7 +8,13 @@ import {
   type EventType,
   type NativeCalendarItem,
 } from "../api";
-import { getZonedParts, parseQuickEventInput, zonedWallTimeToUTC } from "../lib/nlpEvent";
+import {
+  getZonedParts,
+  parseQuickEventInput,
+  zonedWallTimeToUTC,
+  type NLPContact,
+  type NLPToken,
+} from "../lib/nlpEvent";
 
 type ViewMode = "day" | "week" | "month";
 
@@ -29,17 +35,38 @@ interface UnifiedCalendarMeta {
   writable: boolean;
 }
 
-interface DraftModalState {
+type DraftLockField =
+  | "title"
+  | "date"
+  | "time"
+  | "allDay"
+  | "rrule"
+  | "location"
+  | "conferencing"
+  | "attendees"
+  | "timezone";
+
+interface DraftInspectorState {
   mode: "create" | "edit";
   eventId?: string;
+  nlpText: string;
+  ignoredTokenIds: string[];
+  tokens: NLPToken[];
+  baseDateYMD: string;
+  baseStartMin: number;
+  baseEndMin: number;
+  locked: Partial<Record<DraftLockField, boolean>>;
   title: string;
   calendarId: string;
-  dateStr: string; // YYYY-MM-DD
-  startTime: string; // HH:MM
-  endTime: string; // HH:MM
+  dateStr: string; // YYYY-MM-DD (in primaryTZ)
+  startTime: string; // HH:MM (in primaryTZ)
+  endTime: string; // HH:MM (in primaryTZ)
   allDay: boolean;
+  timezone: string; // Source TZ if inline TZ was parsed, else primaryTZ
   location: string;
+  conferencing: "" | "google_meet" | "zoom" | "teams" | "custom";
   meetingUrl: string;
+  attendees: NLPContact[];
   description: string;
   rrule: string;
   busy: "busy" | "free";
@@ -257,18 +284,16 @@ export function CalendarTab({
   const [formattedSnippet, setFormattedSnippet] = useState("");
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
-  // Modals: Quick-create (C), Event inspector, Full editor, Command Palette (Cmd+K)
-  const [quickOpen, setQuickOpen] = useState(false);
-  const [quickText, setQuickText] = useState("");
-  const [quickCalId, setQuickCalId] = useState("");
-  const quickInputRef = useRef<HTMLInputElement | null>(null);
-
+  // Command Palette (Cmd+K) & Docked Right-Hand Inspector (Create / Edit / View)
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
   const cmdInputRef = useRef<HTMLInputElement | null>(null);
 
   const [inspected, setInspected] = useState<CalendarEventItem | null>(null);
-  const [draft, setDraft] = useState<DraftModalState | null>(null);
+  const [draft, setDraft] = useState<DraftInspectorState | null>(null);
+  const [attendeeInput, setAttendeeInput] = useState("");
+  const [savingDraft, setSavingDraft] = useState(false);
+  const nlpInputRef = useRef<HTMLInputElement | null>(null);
 
   // Pointer drag state (create / move / resize)
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -424,6 +449,30 @@ export function CalendarTab({
   const todayParts = useMemo(() => getZonedParts(nowSec, primaryTZ), [nowSec, primaryTZ]);
   const todayYMD = formatDayYMD(todayParts.year, todayParts.month, todayParts.day);
 
+  // Recent contacts extracted from loaded events for attendee autocomplete & "with Alex" NLP resolution.
+  const knownContacts = useMemo<NLPContact[]>(() => {
+    const byEmail = new Map<string, NLPContact>();
+    const selfEmail = (account.email || "").toLowerCase();
+    for (const ev of events) {
+      if (ev.organizer_email) {
+        const key = ev.organizer_email.toLowerCase();
+        if (key !== selfEmail && !byEmail.has(key)) {
+          byEmail.set(key, { name: ev.organizer_name || undefined, email: key });
+        }
+      }
+      for (const a of ev.attendees || []) {
+        if (!a.email) continue;
+        const key = a.email.toLowerCase();
+        if (key === selfEmail) continue;
+        const existing = byEmail.get(key);
+        if (!existing || (!existing.name && a.name)) {
+          byEmail.set(key, { name: a.name || existing?.name, email: key });
+        }
+      }
+    }
+    return Array.from(byEmail.values());
+  }, [events, account.email]);
+
   const stepPeriod = useCallback(
     (delta: number) => {
       setAnchorDate((cur) => {
@@ -447,51 +496,286 @@ export function CalendarTab({
     setAnchorDate({ year: p.year, month: p.month, day: p.day });
   }, [primaryTZ]);
 
-  function openQuickCreate() {
-    setQuickText("");
-    setQuickCalId(nativeCals[0]?.id || allCalendars[0]?.id || "");
-    setQuickOpen(true);
-    window.setTimeout(() => quickInputRef.current?.focus(), 0);
-  }
-
-  function openDraftForRange(dayIdx: number, startMin: number, endMin: number) {
-    const day = visibleDays[dayIdx] || visibleDays[0];
+  const openQuickCreate = useCallback(() => {
+    const nowP = getZonedParts(Math.floor(Date.now() / 1000), primaryTZ);
+    const startMin = nowP.minute < 30 ? nowP.hour * 60 + 30 : Math.min(23 * 60, (nowP.hour + 1) * 60);
+    const endMin = Math.min(23 * 60 + 45, startMin + 30);
+    const baseYMD = formatDayYMD(nowP.year, nowP.month, nowP.day);
+    setInspected(null);
+    setAttendeeInput("");
     setDraft({
       mode: "create",
+      nlpText: "",
+      ignoredTokenIds: [],
+      tokens: [],
+      baseDateYMD: baseYMD,
+      baseStartMin: startMin,
+      baseEndMin: endMin,
+      locked: {},
       title: "",
       calendarId: nativeCals[0]?.id || allCalendars[0]?.id || "",
-      dateStr: formatDayYMD(day.year, day.month, day.day),
+      dateStr: baseYMD,
       startTime: minToHHMM(startMin),
-      endTime: minToHHMM(Math.max(startMin + 15, endMin)),
+      endTime: minToHHMM(endMin),
       allDay: false,
+      timezone: primaryTZ,
       location: "",
+      conferencing: "",
       meetingUrl: "",
+      attendees: [],
       description: "",
       rrule: "",
       busy: "busy",
     });
+    window.setTimeout(() => nlpInputRef.current?.focus(), 0);
+  }, [primaryTZ, nativeCals, allCalendars]);
+
+  function openDraftForRange(dayIdx: number, startMin: number, endMin: number) {
+    const day = visibleDays[dayIdx] || visibleDays[0];
+    const baseYMD = formatDayYMD(day.year, day.month, day.day);
+    const clampedEnd = Math.max(startMin + 15, endMin);
+    setInspected(null);
+    setAttendeeInput("");
+    setDraft({
+      mode: "create",
+      nlpText: "",
+      ignoredTokenIds: [],
+      tokens: [],
+      baseDateYMD: baseYMD,
+      baseStartMin: startMin,
+      baseEndMin: clampedEnd,
+      locked: {},
+      title: "",
+      calendarId: nativeCals[0]?.id || allCalendars[0]?.id || "",
+      dateStr: baseYMD,
+      startTime: minToHHMM(startMin),
+      endTime: minToHHMM(clampedEnd),
+      allDay: false,
+      timezone: primaryTZ,
+      location: "",
+      conferencing: "",
+      meetingUrl: "",
+      attendees: [],
+      description: "",
+      rrule: "",
+      busy: "busy",
+    });
+    window.setTimeout(() => nlpInputRef.current?.focus(), 0);
   }
 
   function openEditDraft(ev: CalendarEventItem) {
     const sp = getZonedParts(ev.start_utc, primaryTZ);
     const ep = getZonedParts(ev.end_utc, primaryTZ);
+    const baseYMD = formatDayYMD(sp.year, sp.month, sp.day);
+    const sMin = sp.hour * 60 + sp.minute;
+    const eMin = ep.hour * 60 + ep.minute;
+    let conf: DraftInspectorState["conferencing"] = "";
+    if (ev.meeting_url) {
+      if (ev.meeting_url.includes("meet.google.com")) conf = "google_meet";
+      else if (ev.meeting_url.includes("zoom.us")) conf = "zoom";
+      else if (ev.meeting_url.includes("teams.microsoft.com")) conf = "teams";
+      else conf = "custom";
+    }
     setInspected(null);
+    setAttendeeInput("");
     setDraft({
       mode: "edit",
       eventId: ev.event_id,
+      nlpText: "",
+      ignoredTokenIds: [],
+      tokens: [],
+      baseDateYMD: baseYMD,
+      baseStartMin: sMin,
+      baseEndMin: Math.max(sMin + 15, eMin),
+      locked: {},
       title: ev.title,
       calendarId: ev.calendar_id,
-      dateStr: formatDayYMD(sp.year, sp.month, sp.day),
-      startTime: minToHHMM(sp.hour * 60 + sp.minute),
-      endTime: minToHHMM(ep.hour * 60 + ep.minute),
+      dateStr: baseYMD,
+      startTime: minToHHMM(sMin),
+      endTime: minToHHMM(Math.max(sMin + 15, eMin)),
       allDay: ev.all_day,
+      timezone: ev.timezone || primaryTZ,
       location: ev.location || "",
+      conferencing: conf,
       meetingUrl: ev.meeting_url || "",
+      attendees: (ev.attendees || []).map((a) => ({ name: a.name || undefined, email: a.email })),
       description: ev.description || "",
       rrule: ev.rrule || "",
       busy: ev.busy === "free" ? "free" : "busy",
     });
   }
+
+  // Apply Vimcal live NLP parsing to the open draft + auto-pan calendar grid to match ghost block!
+  const applyNLPToDraft = useCallback(
+    (rawText: string, ignoredIds: string[]) => {
+      let jumpTo: { year: number; month: number; day: number } | null = null;
+      let scrollToMin: number | null = null;
+
+      setDraft((cur) => {
+        if (!cur) return null;
+        if (!rawText.trim()) {
+          return {
+            ...cur,
+            nlpText: rawText,
+            ignoredTokenIds: ignoredIds,
+            tokens: [],
+            title: cur.locked.title ? cur.title : "",
+            dateStr: cur.locked.date ? cur.dateStr : cur.baseDateYMD,
+            startTime: cur.locked.time ? cur.startTime : minToHHMM(cur.baseStartMin),
+            endTime: cur.locked.time ? cur.endTime : minToHHMM(cur.baseEndMin),
+            allDay: cur.locked.allDay ? cur.allDay : false,
+            rrule: cur.locked.rrule ? cur.rrule : "",
+            timezone: cur.locked.timezone ? cur.timezone : primaryTZ,
+            location: cur.locked.location ? cur.location : "",
+            conferencing: cur.locked.conferencing ? cur.conferencing : "",
+            attendees: cur.locked.attendees ? cur.attendees : [],
+          };
+        }
+
+        const parsed = parseQuickEventInput(rawText, primaryTZ, {
+          baseDateYMD: cur.baseDateYMD,
+          baseStartMin: cur.baseStartMin,
+          baseEndMin: cur.baseEndMin,
+          ignoredTokenIds: new Set(ignoredIds),
+          knownContacts,
+        });
+
+        let nextDateStr = cur.dateStr;
+        let nextStartTime = cur.startTime;
+        let nextEndTime = cur.endTime;
+
+        if (parsed.allDay) {
+          const d = new Date(parsed.startUTC * 1000);
+          const ymd = formatDayYMD(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+          if (!cur.locked.date) {
+            nextDateStr = ymd;
+            if (parsed.hasDate) {
+              jumpTo = { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+            }
+          }
+        } else {
+          const sp = getZonedParts(parsed.startUTC, primaryTZ);
+          const ep = getZonedParts(parsed.endUTC, primaryTZ);
+          const ymd = formatDayYMD(sp.year, sp.month, sp.day);
+          const sMin = sp.hour * 60 + sp.minute;
+          const eMin =
+            ep.year === sp.year && ep.month === sp.month && ep.day === sp.day
+              ? Math.max(sMin + 15, ep.hour * 60 + ep.minute)
+              : 23 * 60 + 45;
+          if (!cur.locked.date) {
+            nextDateStr = ymd;
+            if (parsed.hasDate || parsed.timezone !== primaryTZ) {
+              jumpTo = { year: sp.year, month: sp.month, day: sp.day };
+            }
+          }
+          if (!cur.locked.time) {
+            nextStartTime = minToHHMM(sMin);
+            nextEndTime = minToHHMM(eMin);
+            if (parsed.hasTime) scrollToMin = sMin;
+          }
+        }
+
+        return {
+          ...cur,
+          nlpText: rawText,
+          ignoredTokenIds: ignoredIds,
+          tokens: parsed.tokens,
+          title: cur.locked.title ? cur.title : parsed.title,
+          dateStr: nextDateStr,
+          startTime: nextStartTime,
+          endTime: nextEndTime,
+          allDay: cur.locked.allDay ? cur.allDay : parsed.allDay,
+          rrule: cur.locked.rrule ? cur.rrule : parsed.rrule,
+          timezone: cur.locked.timezone ? cur.timezone : parsed.timezone,
+          location: cur.locked.location ? cur.location : parsed.location,
+          conferencing: cur.locked.conferencing
+            ? cur.conferencing
+            : parsed.conferencing || (cur.meetingUrl ? "custom" : ""),
+          attendees: cur.locked.attendees ? cur.attendees : parsed.attendees,
+        };
+      });
+
+      if (jumpTo) {
+        const target = jumpTo as { year: number; month: number; day: number };
+        const targetYMD = formatDayYMD(target.year, target.month, target.day);
+        const alreadyVisible = visibleDays.some((d) => formatDayYMD(d.year, d.month, d.day) === targetYMD);
+        if (!alreadyVisible) {
+          setAnchorDate(target);
+        }
+      }
+      if (scrollToMin !== null && scrollBodyRef.current) {
+        const targetPx = (scrollToMin / 60) * HOUR_HEIGHT;
+        const sc = scrollBodyRef.current;
+        if (targetPx < sc.scrollTop + 40 || targetPx > sc.scrollTop + sc.clientHeight - 100) {
+          sc.scrollTo({ top: Math.max(0, targetPx - 120), behavior: "smooth" });
+        }
+      }
+    },
+    [primaryTZ, knownContacts, visibleDays],
+  );
+
+  function dismissNLPToken(tokenId: string) {
+    if (!draft) return;
+    if (draft.ignoredTokenIds.includes(tokenId)) return;
+    const nextIgnored = [...draft.ignoredTokenIds, tokenId];
+    applyNLPToDraft(draft.nlpText, nextIgnored);
+    nlpInputRef.current?.focus();
+  }
+
+  function addDraftAttendee(rawEmail: string, name?: string) {
+    const cleaned = rawEmail.trim().toLowerCase();
+    if (!cleaned || !cleaned.includes("@")) return;
+    setDraft((cur) => {
+      if (!cur) return null;
+      if (cur.attendees.some((a) => a.email.toLowerCase() === cleaned)) return cur;
+      const known = knownContacts.find((c) => c.email.toLowerCase() === cleaned);
+      return {
+        ...cur,
+        locked: { ...cur.locked, attendees: true },
+        attendees: [...cur.attendees, { name: name || known?.name, email: cleaned }],
+      };
+    });
+    setAttendeeInput("");
+  }
+
+  function removeDraftAttendee(email: string) {
+    setDraft((cur) => {
+      if (!cur) return null;
+      return {
+        ...cur,
+        locked: { ...cur.locked, attendees: true },
+        attendees: cur.attendees.filter((a) => a.email.toLowerCase() !== email.toLowerCase()),
+      };
+    });
+  }
+
+  // Live computed UTC bounds & conflicts for the draft ghost block on the grid
+  const draftPreview = useMemo(() => {
+    if (!draft || !draft.dateStr) return null;
+    const parts = draft.dateStr.split("-").map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+    const [y, m, d] = parts;
+    if (draft.allDay) {
+      const startUTC = Date.UTC(y, m - 1, d, 0, 0, 0) / 1000;
+      const endUTC = Date.UTC(y, m - 1, d + 1, 0, 0, 0) / 1000;
+      return { startUTC, endUTC, startMin: 0, endMin: 1440, conflicts: [] as CalendarEventItem[] };
+    }
+    const startMin = hhmmToMin(draft.startTime);
+    const endMin = Math.max(startMin + 15, hhmmToMin(draft.endTime));
+    const startUTC = zonedWallTimeToUTC(y, m - 1, d, Math.floor(startMin / 60), startMin % 60, primaryTZ);
+    const endUTC = zonedWallTimeToUTC(y, m - 1, d, Math.floor(endMin / 60), endMin % 60, primaryTZ);
+    const conflicts = visibleEvents.filter(
+      (ev) =>
+        !ev.all_day &&
+        ev.event_id !== draft.eventId &&
+        ev.status !== "cancelled" &&
+        ev.busy !== "free" &&
+        ev.rsvp_status !== "declined" &&
+        ev.start_utc < endUTC &&
+        ev.end_utc > startUTC,
+    );
+    return { startUTC, endUTC, startMin, endMin, conflicts };
+  }, [draft, primaryTZ, visibleEvents]);
 
   // Vimcal keyboard shortcuts (C, T, J/K, D/W/M, S, Cmd+K, Escape)
   useEffect(() => {
@@ -509,7 +793,6 @@ export function CalendarTab({
         return;
       }
       if (e.key === "Escape") {
-        setQuickOpen(false);
         setCmdOpen(false);
         setInspected(null);
         setDraft(null);
@@ -519,7 +802,7 @@ export function CalendarTab({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (quickOpen || cmdOpen || draft) return;
+      if (cmdOpen) return;
 
       switch (e.key.toLowerCase()) {
         case "c":
@@ -561,7 +844,7 @@ export function CalendarTab({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [quickOpen, cmdOpen, draft, jumpToday, stepPeriod, nativeCals, allCalendars]);
+  }, [cmdOpen, openQuickCreate, jumpToday, stepPeriod]);
 
   // Global pointer tracking for drag-to-create, drag-to-move, drag-to-resize
   useEffect(() => {
@@ -616,6 +899,7 @@ export function CalendarTab({
 
       if ((d.kind === "move" || d.kind === "resize") && d.event) {
         if (!d.moved) {
+          setDraft(null);
           setInspected(d.event);
           return;
         }
@@ -679,91 +963,79 @@ export function CalendarTab({
     };
   }, [drag, visibleDays, primaryTZ, slotsMode, events, loadCalendarData, onError]);
 
-  const parsedQuick = useMemo(
-    () => parseQuickEventInput(quickText || "New event", primaryTZ),
-    [quickText, primaryTZ],
-  );
-
-  async function submitQuickCreate(e: React.FormEvent) {
-    e.preventDefault();
-    if (!quickText.trim()) return;
-    onError(null);
-    try {
-      await apiFetch("/api/v1/events", {
-        method: "POST",
-        body: JSON.stringify({
-          calendar_id: quickCalId || undefined,
-          title: parsedQuick.title,
-          start_utc: parsedQuick.startUTC,
-          end_utc: parsedQuick.endUTC,
-          all_day: parsedQuick.allDay,
-          timezone: primaryTZ,
-          rrule: parsedQuick.rrule || undefined,
-          busy: "busy",
-        }),
-      });
-      setQuickOpen(false);
-      await loadCalendarData();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : "Could not create event.");
-    }
-  }
-
   async function submitDraftModal(e: React.FormEvent) {
     e.preventDefault();
-    if (!draft || !draft.title.trim()) return;
+    if (!draft || !draftPreview || savingDraft) return;
+    const finalTitle = draft.title.trim() || "New event";
     onError(null);
-    const [y, m, d] = draft.dateStr.split("-").map(Number);
-    let startUTC: number;
-    let endUTC: number;
-    if (draft.allDay) {
-      startUTC = Date.UTC(y, m - 1, d, 0, 0, 0) / 1000;
-      endUTC = Date.UTC(y, m - 1, d + 1, 0, 0, 0) / 1000;
-    } else {
-      const sMin = hhmmToMin(draft.startTime);
-      const eMin = Math.max(sMin + 15, hhmmToMin(draft.endTime));
-      startUTC = zonedWallTimeToUTC(y, m - 1, d, Math.floor(sMin / 60), sMin % 60, primaryTZ);
-      endUTC = zonedWallTimeToUTC(y, m - 1, d, Math.floor(eMin / 60), eMin % 60, primaryTZ);
+    setSavingDraft(true);
+
+    const attendeePayload = draft.attendees.map((a) => ({
+      name: a.name || "",
+      email: a.email,
+      rsvp: "needs_action",
+    }));
+
+    // Include pending email typed in the attendee box if user hit submit directly.
+    const pendingEmail = attendeeInput.trim().toLowerCase();
+    if (pendingEmail.includes("@") && !attendeePayload.some((a) => a.email === pendingEmail)) {
+      attendeePayload.push({ name: "", email: pendingEmail, rsvp: "needs_action" });
     }
+
+    const locationVal =
+      draft.location.trim() ||
+      (!draft.meetingUrl.trim() && draft.conferencing === "google_meet"
+        ? "Google Meet"
+        : !draft.meetingUrl.trim() && draft.conferencing === "zoom"
+          ? "Zoom"
+          : !draft.meetingUrl.trim() && draft.conferencing === "teams"
+            ? "Microsoft Teams"
+            : "");
+
     try {
       if (draft.mode === "create") {
         await apiFetch("/api/v1/events", {
           method: "POST",
           body: JSON.stringify({
             calendar_id: draft.calendarId || undefined,
-            title: draft.title.trim(),
+            title: finalTitle,
             description: draft.description.trim(),
-            location: draft.location.trim(),
+            location: locationVal,
             meeting_url: draft.meetingUrl.trim(),
-            start_utc: startUTC,
-            end_utc: endUTC,
+            start_utc: draftPreview.startUTC,
+            end_utc: draftPreview.endUTC,
             all_day: draft.allDay,
             timezone: primaryTZ,
             rrule: draft.rrule,
             busy: draft.busy,
+            attendees: attendeePayload.length > 0 ? attendeePayload : undefined,
           }),
         });
       } else if (draft.eventId) {
         await apiFetch(`/api/v1/events/${draft.eventId}`, {
           method: "PATCH",
           body: JSON.stringify({
-            title: draft.title.trim(),
+            title: finalTitle,
             description: draft.description.trim(),
-            location: draft.location.trim(),
+            location: locationVal,
             meeting_url: draft.meetingUrl.trim(),
-            start_utc: startUTC,
-            end_utc: endUTC,
+            start_utc: draftPreview.startUTC,
+            end_utc: draftPreview.endUTC,
             all_day: draft.allDay,
             timezone: primaryTZ,
             rrule: draft.rrule,
             busy: draft.busy,
+            attendees: attendeePayload,
           }),
         });
       }
       setDraft(null);
+      setAttendeeInput("");
       await loadCalendarData();
     } catch (err) {
       onError(err instanceof Error ? err.message : "Could not save event.");
+    } finally {
+      setSavingDraft(false);
     }
   }
 
@@ -1145,8 +1417,14 @@ export function CalendarTab({
                     const allDayEvs = visibleEvents.filter(
                       (ev) => ev.all_day && ev.start_utc < dEnd && ev.end_utc > dStart,
                     );
+                    const hasAllDayGhost = Boolean(draft && draft.allDay && draft.dateStr === ymd);
                     return (
                       <div key={ymd} className="vcal-allday-cell">
+                        {hasAllDayGhost && draft && (
+                          <div className="vcal-allday-chip ghost">
+                            {draft.title.trim() || "(No title)"}
+                          </div>
+                        )}
                         {allDayEvs.map((ev) => {
                           const color = calById.get(ev.calendar_id)?.color || "#14b8a6";
                           return (
@@ -1155,7 +1433,10 @@ export function CalendarTab({
                               type="button"
                               className="vcal-allday-chip"
                               style={{ borderLeftColor: color }}
-                              onClick={() => setInspected(ev)}
+                              onClick={() => {
+                                setDraft(null);
+                                setInspected(ev);
+                              }}
                             >
                               {ev.title}
                             </button>
@@ -1279,6 +1560,30 @@ export function CalendarTab({
                             </div>
                           )}
 
+                          {/* Live ghost block synced to docked NLP Event Composer */}
+                          {draft && draftPreview && !draft.allDay && draft.dateStr === ymd && (
+                            <div
+                              className={`vcal-ghost-event ${draftPreview.conflicts.length > 0 ? "conflict" : ""}`}
+                              style={{
+                                top: (draftPreview.startMin / 60) * HOUR_HEIGHT,
+                                height: Math.max(
+                                  24,
+                                  ((draftPreview.endMin - draftPreview.startMin) / 60) * HOUR_HEIGHT - 2,
+                                ),
+                                borderLeftColor: calById.get(draft.calendarId)?.color || "var(--accent)",
+                              }}
+                            >
+                              <div className="vcal-ghost-title">
+                                {draft.title.trim() || "(No title)"}
+                              </div>
+                              <div className="vcal-ghost-time">
+                                {formatClock(draftPreview.startUTC, primaryTZ, hour12)} –{" "}
+                                {formatClock(draftPreview.endUTC, primaryTZ, hour12)}
+                                {draftPreview.conflicts.length > 0 ? " · Conflict" : ""}
+                              </div>
+                            </div>
+                          )}
+
                           {/* Drag-to-move ghost */}
                           {drag?.kind === "move" && drag.moved && drag.dayIndex === dayIdx && drag.event && (
                             <div
@@ -1379,8 +1684,522 @@ export function CalendarTab({
           )}
         </div>
 
-        {/* Right rail: Slots snippet (when S is ON) + Calendar visibility toggles */}
-        {showRail && (
+        {/* Docked Right-Hand Panel: Live NLP Composer / Event Inspector / Calendars & Slots Rail */}
+        {draft ? (
+          <aside className="vcal-inspector">
+            <form className="vcal-inspector-form" onSubmit={submitDraftModal}>
+              {/* Top Vimcal NLP command bar */}
+              <div className="vcal-nlp-bar-wrap">
+                <div className="vcal-nlp-bar">
+                  <input
+                    ref={nlpInputRef}
+                    type="text"
+                    className="vcal-nlp-input"
+                    placeholder={
+                      draft.mode === "create"
+                        ? 'Try "Coffee with Alex tomorrow 2pm 45m at Blue Bottle zoom"'
+                        : 'Type to reschedule (e.g. "Fri 3pm 1h EST")'
+                    }
+                    value={draft.nlpText}
+                    onChange={(e) => applyNLPToDraft(e.target.value, draft.ignoredTokenIds)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setDraft(null);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="vcal-inspector-close"
+                    title="Close (Esc)"
+                    onClick={() => setDraft(null)}
+                  >
+                    &times;
+                  </button>
+                </div>
+
+                {/* Interactive parsed token pills — click × to keep literal text in title */}
+                {draft.tokens.length > 0 && (
+                  <div className="vcal-nlp-tokens">
+                    {draft.tokens.map((tok) => (
+                      <span key={tok.id} className={`vcal-nlp-chip kind-${tok.kind}`}>
+                        <span>{tok.label}</span>
+                        <button
+                          type="button"
+                          className="vcal-nlp-chip-x"
+                          title={`Keep "${tok.raw}" as plain title text`}
+                          onClick={() => dismissNLPToken(tok.id)}
+                        >
+                          &times;
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="vcal-inspector-scroll">
+                {/* Live Title field */}
+                <div className="vcal-insp-title-row">
+                  <span
+                    className="vcal-insp-color-bar"
+                    style={{ background: calById.get(draft.calendarId)?.color || "#14b8a6" }}
+                  />
+                  <input
+                    className="vcal-insp-title-input"
+                    placeholder="Event Title"
+                    value={draft.title}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        title: e.target.value,
+                        locked: { ...draft.locked, title: true },
+                      })
+                    }
+                  />
+                </div>
+
+                {/* Live conflict / availability check against the grid */}
+                {draftPreview && (
+                  <div className={`vcal-insp-conflict ${draftPreview.conflicts.length > 0 ? "warn" : "ok"}`}>
+                    {draftPreview.conflicts.length > 0 ? (
+                      <>
+                        Conflicts with <strong>{draftPreview.conflicts[0].title}</strong>
+                        {draftPreview.conflicts.length > 1
+                          ? ` (+${draftPreview.conflicts.length - 1} more)`
+                          : ""}
+                      </>
+                    ) : (
+                      <>Free during this time</>
+                    )}
+                  </div>
+                )}
+
+                {/* Date & Time section */}
+                <div className="vcal-insp-section">
+                  <div className="vcal-insp-section-head">
+                    <span>Date &amp; Time</span>
+                    <label className="vcal-insp-toggle">
+                      <span>All day?</span>
+                      <input
+                        type="checkbox"
+                        checked={draft.allDay}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            allDay: e.target.checked,
+                            locked: { ...draft.locked, allDay: true },
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div className="vcal-insp-dt-row">
+                    <input
+                      className="input mono vcal-insp-date"
+                      type="date"
+                      required
+                      value={draft.dateStr}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraft({
+                          ...draft,
+                          dateStr: val,
+                          locked: { ...draft.locked, date: true },
+                        });
+                        const parts = val.split("-").map(Number);
+                        if (parts.length === 3 && !parts.some(Number.isNaN)) {
+                          const alreadyVisible = visibleDays.some(
+                            (d) => formatDayYMD(d.year, d.month, d.day) === val,
+                          );
+                          if (!alreadyVisible) {
+                            setAnchorDate({ year: parts[0], month: parts[1] - 1, day: parts[2] });
+                          }
+                        }
+                      }}
+                    />
+                    {!draft.allDay && (
+                      <div className="vcal-insp-time-pair">
+                        <input
+                          className="input mono"
+                          type="time"
+                          value={draft.startTime}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              startTime: e.target.value,
+                              locked: { ...draft.locked, time: true },
+                            })
+                          }
+                        />
+                        <span className="muted">–</span>
+                        <input
+                          className="input mono"
+                          type="time"
+                          value={draft.endTime}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              endTime: e.target.value,
+                              locked: { ...draft.locked, time: true },
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="vcal-insp-meta-rows">
+                    <div className="vcal-insp-meta-line">
+                      <span className="vcal-insp-meta-lbl">Repeat</span>
+                      <select
+                        className="vcal-insp-inline-select"
+                        value={draft.rrule}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            rrule: e.target.value,
+                            locked: { ...draft.locked, rrule: true },
+                          })
+                        }
+                      >
+                        <option value="">Does not repeat</option>
+                        <option value="FREQ=DAILY">Daily</option>
+                        <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">Every weekday (Mon–Fri)</option>
+                        <option value="FREQ=WEEKLY">Weekly</option>
+                        <option value="FREQ=WEEKLY;INTERVAL=2">Every 2 weeks</option>
+                        <option value="FREQ=MONTHLY">Monthly</option>
+                        <option value="FREQ=YEARLY">Yearly</option>
+                        {draft.rrule &&
+                          ![
+                            "",
+                            "FREQ=DAILY",
+                            "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+                            "FREQ=WEEKLY",
+                            "FREQ=WEEKLY;INTERVAL=2",
+                            "FREQ=MONTHLY",
+                            "FREQ=YEARLY",
+                          ].includes(draft.rrule) && <option value={draft.rrule}>{draft.rrule}</option>}
+                      </select>
+                    </div>
+                    <div className="vcal-insp-meta-line">
+                      <span className="vcal-insp-meta-lbl">Timezone</span>
+                      <span className="vcal-insp-tz-val mono">
+                        {draft.timezone !== primaryTZ
+                          ? `${shortTZLabel(draft.timezone)} → ${shortTZLabel(primaryTZ)} (${primaryTZ})`
+                          : `(${shortTZLabel(primaryTZ)}) ${primaryTZ}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Location & Conferencing section */}
+                <div className="vcal-insp-section">
+                  <div className="vcal-insp-section-head">
+                    <span>Location &amp; Conferencing</span>
+                  </div>
+                  <input
+                    className="input"
+                    placeholder="Add location (or type @Place in bar)"
+                    value={draft.location}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        location: e.target.value,
+                        locked: { ...draft.locked, location: true },
+                      })
+                    }
+                  />
+                  <select
+                    className="input"
+                    value={draft.conferencing}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        conferencing: e.target.value as DraftInspectorState["conferencing"],
+                        locked: { ...draft.locked, conferencing: true },
+                      })
+                    }
+                  >
+                    <option value="">No conferencing</option>
+                    <option value="google_meet">Google Meet</option>
+                    <option value="zoom">Zoom</option>
+                    <option value="teams">Microsoft Teams</option>
+                    <option value="custom">Custom video URL</option>
+                  </select>
+                  {draft.conferencing !== "" && (
+                    <input
+                      className="input mono"
+                      type="url"
+                      placeholder={
+                        draft.conferencing === "google_meet"
+                          ? "https://meet.google.com/..."
+                          : draft.conferencing === "zoom"
+                            ? "https://zoom.us/j/..."
+                            : draft.conferencing === "teams"
+                              ? "https://teams.microsoft.com/l/meetup-join/..."
+                              : "https://..."
+                      }
+                      value={draft.meetingUrl}
+                      onChange={(e) => setDraft({ ...draft, meetingUrl: e.target.value })}
+                    />
+                  )}
+                </div>
+
+                {/* Attendees section with recent-contact autocomplete */}
+                <div className="vcal-insp-section">
+                  <div className="vcal-insp-section-head">
+                    <span>Attendees</span>
+                    <span className="muted" style={{ fontSize: 11 }}>
+                      {draft.attendees.length} {draft.attendees.length === 1 ? "guest" : "guests"}
+                    </span>
+                  </div>
+                  {draft.attendees.length > 0 && (
+                    <div className="vcal-insp-attendee-chips">
+                      {draft.attendees.map((a) => (
+                        <span key={a.email} className="vcal-insp-att-chip">
+                          <span>{a.name ? `${a.name} (${a.email})` : a.email}</span>
+                          <button
+                            type="button"
+                            className="vcal-nlp-chip-x"
+                            onClick={() => removeDraftAttendee(a.email)}
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="vcal-insp-att-input-wrap">
+                    <input
+                      className="input"
+                      placeholder="Add attendees (email or name)"
+                      value={attendeeInput}
+                      onChange={(e) => setAttendeeInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === ",") {
+                          if (attendeeInput.trim()) {
+                            e.preventDefault();
+                            const q = attendeeInput.trim().toLowerCase();
+                            const suggestion = knownContacts.find(
+                              (c) =>
+                                !draft.attendees.some((a) => a.email === c.email) &&
+                                (c.email.includes(q) || (c.name || "").toLowerCase().includes(q)),
+                            );
+                            if (!q.includes("@") && suggestion) {
+                              addDraftAttendee(suggestion.email, suggestion.name);
+                            } else {
+                              addDraftAttendee(attendeeInput);
+                            }
+                          }
+                        }
+                      }}
+                    />
+                    {attendeeInput.trim().length > 0 && (() => {
+                      const q = attendeeInput.trim().toLowerCase();
+                      const matches = knownContacts
+                        .filter(
+                          (c) =>
+                            !draft.attendees.some((a) => a.email === c.email) &&
+                            (c.email.includes(q) || (c.name || "").toLowerCase().includes(q)),
+                        )
+                        .slice(0, 5);
+                      if (matches.length === 0) return null;
+                      return (
+                        <div className="vcal-insp-att-suggest">
+                          {matches.map((c) => (
+                            <button
+                              key={c.email}
+                              type="button"
+                              className="vcal-insp-att-opt"
+                              onClick={() => addDraftAttendee(c.email, c.name)}
+                            >
+                              <strong>{c.name || c.email}</strong>
+                              {c.name && <span className="muted">{c.email}</span>}
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                {/* Calendar, Busy/Free & Notes */}
+                <div className="vcal-insp-section">
+                  <div className="vcal-insp-section-head">
+                    <span>Calendar &amp; Notes</span>
+                  </div>
+                  <div className="grid-2" style={{ gap: 8 }}>
+                    <select
+                      className="input"
+                      disabled={draft.mode === "edit"}
+                      value={draft.calendarId}
+                      onChange={(e) => setDraft({ ...draft, calendarId: e.target.value })}
+                    >
+                      {allCalendars.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.source})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="input"
+                      value={draft.busy}
+                      onChange={(e) =>
+                        setDraft({ ...draft, busy: e.target.value === "free" ? "free" : "busy" })
+                      }
+                    >
+                      <option value="busy">Busy (blocks slots)</option>
+                      <option value="free">Free</option>
+                    </select>
+                  </div>
+                  <textarea
+                    className="input"
+                    rows={2}
+                    placeholder="Description or agenda notes"
+                    value={draft.description}
+                    onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="vcal-inspector-foot">
+                <Button className="btn btn-sm" type="button" onClick={() => setDraft(null)}>
+                  Cancel
+                </Button>
+                <Button className="btn btn-sm btn-primary" type="submit" disabled={savingDraft}>
+                  {savingDraft
+                    ? "Saving…"
+                    : draft.mode === "create"
+                      ? "Create event ↵"
+                      : "Save changes ↵"}
+                </Button>
+              </div>
+            </form>
+          </aside>
+        ) : inspected ? (
+          <aside className="vcal-inspector">
+            <div className="vcal-inspector-view">
+              <div className="vcal-insp-view-head">
+                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                  <span
+                    className="vcal-cal-swatch"
+                    style={{ background: calById.get(inspected.calendar_id)?.color || "#14b8a6" }}
+                  />
+                  <strong style={{ fontSize: 15, overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {inspected.title}
+                  </strong>
+                </div>
+                <button
+                  type="button"
+                  className="vcal-inspector-close"
+                  title="Close (Esc)"
+                  onClick={() => setInspected(null)}
+                >
+                  &times;
+                </button>
+              </div>
+
+              <div className="vcal-inspector-scroll">
+                <div className="mono muted" style={{ fontSize: 12 }}>
+                  {inspected.all_day
+                    ? `All day · ${new Date(inspected.start_utc * 1000).toISOString().slice(0, 10)}`
+                    : `${new Date(inspected.start_utc * 1000).toLocaleString(undefined, {
+                        timeZone: primaryTZ,
+                        weekday: "short",
+                        month: "short",
+                        day: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                        hour12,
+                      })} – ${formatClock(inspected.end_utc, primaryTZ, hour12)} (${shortTZLabel(primaryTZ)})`}
+                </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <span className="badge">
+                    {calById.get(inspected.calendar_id)?.name || inspected.calendar_source}
+                  </span>
+                  {inspected.recurring && <span className="badge">Recurring</span>}
+                  {inspected.busy === "free" && <span className="badge">Free</span>}
+                </div>
+                {inspected.meeting_url && (
+                  <div>
+                    <a
+                      href={inspected.meeting_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-sm btn-primary"
+                      style={{ textDecoration: "none", display: "inline-flex" }}
+                    >
+                      Join video meeting &rarr;
+                    </a>
+                  </div>
+                )}
+                {inspected.location && (
+                  <div style={{ fontSize: 13 }}>
+                    <span className="muted">Location:</span> {inspected.location}
+                  </div>
+                )}
+                {inspected.description && (
+                  <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)", whiteSpace: "pre-wrap" }}>
+                    {inspected.description}
+                  </p>
+                )}
+                {inspected.attendees && inspected.attendees.length > 0 && (
+                  <div>
+                    <div className="field-label">Attendees ({inspected.attendees.length})</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      {inspected.attendees.map((a) => (
+                        <span key={a.email} className="badge">
+                          {a.name || a.email} {a.rsvp ? `(${a.rsvp})` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    paddingTop: 10,
+                    borderTop: "1px solid var(--border)",
+                  }}
+                >
+                  <span className="muted" style={{ fontSize: 12 }}>Going?</span>
+                  {(["accepted", "tentative", "declined"] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      className={`btn btn-sm ${inspected.rsvp_status === st ? "btn-primary" : ""}`}
+                      onClick={() => handleRSVP(inspected, st)}
+                    >
+                      {st === "accepted" ? "Yes" : st === "tentative" ? "Maybe" : "No"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="vcal-inspector-foot" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {inspected.recurring && inspected.calendar_source === "native" && (
+                    <Button className="btn btn-sm btn-danger" onClick={() => handleDelete(inspected, true)}>
+                      Delete occurrence
+                    </Button>
+                  )}
+                  <Button className="btn btn-sm btn-danger" onClick={() => handleDelete(inspected, false)}>
+                    {inspected.recurring ? "Delete series" : "Delete"}
+                  </Button>
+                </div>
+                <Button className="btn btn-sm btn-primary" onClick={() => openEditDraft(inspected)}>
+                  Edit event
+                </Button>
+              </div>
+            </div>
+          </aside>
+        ) : showRail ? (
           <aside className="vcal-rail">
             {slotsMode ? (
               <div className="vcal-rail-section">
@@ -1466,7 +2285,7 @@ export function CalendarTab({
                 <strong>Shortcuts</strong>
               </div>
               <div className="vcal-kbd-list">
-                <div><span>Quick create</span><kbd className="kbd">C</kbd></div>
+                <div><span>New event (NLP)</span><kbd className="kbd">C</kbd></div>
                 <div><span>Slots overlay</span><kbd className="kbd">S</kbd></div>
                 <div><span>Today</span><kbd className="kbd">T</kbd></div>
                 <div><span>Prev / Next</span><span><kbd className="kbd">K</kbd> <kbd className="kbd">J</kbd></span></div>
@@ -1475,68 +2294,8 @@ export function CalendarTab({
               </div>
             </div>
           </aside>
-        )}
+        ) : null}
       </div>
-
-      {/* Natural-language Quick Create Modal (C) */}
-      {quickOpen && (
-        <div className="vcal-modal-backdrop" onClick={() => setQuickOpen(false)}>
-          <form className="vcal-modal vcal-quick-modal" onSubmit={submitQuickCreate} onClick={(e) => e.stopPropagation()}>
-            <div className="vcal-modal-head">
-              <strong>Quick create event</strong>
-              <kbd className="kbd">ESC</kbd>
-            </div>
-            <input
-              ref={quickInputRef}
-              className="input vcal-quick-input"
-              placeholder='e.g. "Coffee with Alex tomorrow 2pm 45m" or "Standup Thu 9:30am weekly"'
-              value={quickText}
-              onChange={(e) => setQuickText(e.target.value)}
-            />
-            <div className="vcal-quick-preview">
-              <div>
-                <strong>{parsedQuick.title}</strong>
-              </div>
-              <div className="muted mono" style={{ fontSize: 11.5 }}>
-                {parsedQuick.allDay
-                  ? `All day · ${new Date(parsedQuick.startUTC * 1000).toISOString().slice(0, 10)}`
-                  : `${new Date(parsedQuick.startUTC * 1000).toLocaleString(undefined, {
-                      timeZone: primaryTZ,
-                      weekday: "short",
-                      month: "short",
-                      day: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                      hour12,
-                    })} – ${formatClock(parsedQuick.endUTC, primaryTZ, hour12)} (${shortTZLabel(primaryTZ)})`}
-                {parsedQuick.rrule ? ` · ${parsedQuick.rrule}` : ""}
-              </div>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-              <select
-                className="input"
-                style={{ width: 210 }}
-                value={quickCalId}
-                onChange={(e) => setQuickCalId(e.target.value)}
-              >
-                {allCalendars.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.source})
-                  </option>
-                ))}
-              </select>
-              <div style={{ display: "flex", gap: 8 }}>
-                <Button className="btn btn-sm" type="button" onClick={() => setQuickOpen(false)}>
-                  Cancel
-                </Button>
-                <Button className="btn btn-sm btn-primary" type="submit" disabled={!quickText.trim()}>
-                  Create event ↵
-                </Button>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
 
       {/* Command Palette Modal (Cmd+K) */}
       {cmdOpen && (
@@ -1573,263 +2332,6 @@ export function CalendarTab({
               ))}
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Event Inspector Modal */}
-      {inspected && (
-        <div className="vcal-modal-backdrop" onClick={() => setInspected(null)}>
-          <div className="vcal-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="vcal-modal-head">
-              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                <span
-                  className="vcal-cal-swatch"
-                  style={{ background: calById.get(inspected.calendar_id)?.color || "#14b8a6" }}
-                />
-                <strong style={{ fontSize: 15, overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {inspected.title}
-                </strong>
-              </div>
-              <button type="button" className="alert-dismiss" onClick={() => setInspected(null)}>
-                &times;
-              </button>
-            </div>
-
-            <div className="stack" style={{ gap: 8, fontSize: 13 }}>
-              <div className="mono muted" style={{ fontSize: 12 }}>
-                {inspected.all_day
-                  ? `All day · ${new Date(inspected.start_utc * 1000).toISOString().slice(0, 10)}`
-                  : `${new Date(inspected.start_utc * 1000).toLocaleString(undefined, {
-                      timeZone: primaryTZ,
-                      weekday: "short",
-                      month: "short",
-                      day: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                      hour12,
-                    })} – ${formatClock(inspected.end_utc, primaryTZ, hour12)} (${primaryTZ})`}
-              </div>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                <span className="badge">{calById.get(inspected.calendar_id)?.name || inspected.calendar_source}</span>
-                {inspected.recurring && <span className="badge">Recurring</span>}
-                {inspected.busy === "free" && <span className="badge">Free</span>}
-              </div>
-              {inspected.meeting_url && (
-                <div>
-                  <a
-                    href={inspected.meeting_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-sm btn-primary"
-                    style={{ textDecoration: "none", display: "inline-flex" }}
-                  >
-                    Join video meeting &rarr;
-                  </a>
-                </div>
-              )}
-              {inspected.location && (
-                <div><span className="muted">Location:</span> {inspected.location}</div>
-              )}
-              {inspected.description && (
-                <p style={{ margin: 0, color: "var(--text-secondary)", whiteSpace: "pre-wrap" }}>
-                  {inspected.description}
-                </p>
-              )}
-              {inspected.attendees && inspected.attendees.length > 0 && (
-                <div>
-                  <div className="field-label">Attendees</div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                    {inspected.attendees.map((a) => (
-                      <span key={a.email} className="badge">
-                        {a.name || a.email} {a.rsvp ? `(${a.rsvp})` : ""}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* RSVP controls */}
-              <div style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
-                <span className="muted" style={{ fontSize: 12 }}>Going?</span>
-                {(["accepted", "tentative", "declined"] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    className={`btn btn-sm ${inspected.rsvp_status === st ? "btn-primary" : ""}`}
-                    onClick={() => handleRSVP(inspected, st)}
-                  >
-                    {st === "accepted" ? "Yes" : st === "tentative" ? "Maybe" : "No"}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, paddingTop: 12, borderTop: "1px solid var(--border)", flexWrap: "wrap" }}>
-              <div style={{ display: "flex", gap: 6 }}>
-                {inspected.recurring && inspected.calendar_source === "native" && (
-                  <Button className="btn btn-sm btn-danger" onClick={() => handleDelete(inspected, true)}>
-                    Delete this occurrence
-                  </Button>
-                )}
-                <Button className="btn btn-sm btn-danger" onClick={() => handleDelete(inspected, false)}>
-                  {inspected.recurring ? "Delete series" : "Delete"}
-                </Button>
-              </div>
-              <Button className="btn btn-sm" onClick={() => openEditDraft(inspected)}>
-                Edit event
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Full Event Create / Edit Modal */}
-      {draft && (
-        <div className="vcal-modal-backdrop" onClick={() => setDraft(null)}>
-          <form className="vcal-modal" onSubmit={submitDraftModal} onClick={(e) => e.stopPropagation()}>
-            <div className="vcal-modal-head">
-              <strong>{draft.mode === "create" ? "New event" : "Edit event"}</strong>
-              <button type="button" className="alert-dismiss" onClick={() => setDraft(null)}>
-                &times;
-              </button>
-            </div>
-            <div className="stack" style={{ gap: 10 }}>
-              <div>
-                <label className="field-label">Title</label>
-                <input
-                  className="input"
-                  required
-                  autoFocus
-                  placeholder="Meeting title"
-                  value={draft.title}
-                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                />
-              </div>
-              <div className="grid-2" style={{ gap: 10 }}>
-                <div>
-                  <label className="field-label">Calendar</label>
-                  <select
-                    className="input"
-                    disabled={draft.mode === "edit"}
-                    value={draft.calendarId}
-                    onChange={(e) => setDraft({ ...draft, calendarId: e.target.value })}
-                  >
-                    {allCalendars.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.source})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="field-label">Date</label>
-                  <input
-                    className="input mono"
-                    type="date"
-                    required
-                    value={draft.dateStr}
-                    onChange={(e) => setDraft({ ...draft, dateStr: e.target.value })}
-                  />
-                </div>
-              </div>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12.5, cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={draft.allDay}
-                  onChange={(e) => setDraft({ ...draft, allDay: e.target.checked })}
-                />
-                All-day event
-              </label>
-              {!draft.allDay && (
-                <div className="grid-2" style={{ gap: 10 }}>
-                  <div>
-                    <label className="field-label">Start ({shortTZLabel(primaryTZ)})</label>
-                    <input
-                      className="input mono"
-                      type="time"
-                      value={draft.startTime}
-                      onChange={(e) => setDraft({ ...draft, startTime: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <label className="field-label">End ({shortTZLabel(primaryTZ)})</label>
-                    <input
-                      className="input mono"
-                      type="time"
-                      value={draft.endTime}
-                      onChange={(e) => setDraft({ ...draft, endTime: e.target.value })}
-                    />
-                  </div>
-                </div>
-              )}
-              <div className="grid-2" style={{ gap: 10 }}>
-                <div>
-                  <label className="field-label">Repeat</label>
-                  <select
-                    className="input"
-                    value={draft.rrule}
-                    onChange={(e) => setDraft({ ...draft, rrule: e.target.value })}
-                  >
-                    <option value="">Does not repeat</option>
-                    <option value="FREQ=DAILY">Daily</option>
-                    <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">Every weekday (Mon–Fri)</option>
-                    <option value="FREQ=WEEKLY">Weekly</option>
-                    <option value="FREQ=MONTHLY">Monthly</option>
-                    <option value="FREQ=YEARLY">Yearly</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="field-label">Show as</label>
-                  <select
-                    className="input"
-                    value={draft.busy}
-                    onChange={(e) => setDraft({ ...draft, busy: e.target.value === "free" ? "free" : "busy" })}
-                  >
-                    <option value="busy">Busy (blocks booking slots)</option>
-                    <option value="free">Free (does not block slots)</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid-2" style={{ gap: 10 }}>
-                <div>
-                  <label className="field-label">Location</label>
-                  <input
-                    className="input"
-                    placeholder="Office, Zoom, or address"
-                    value={draft.location}
-                    onChange={(e) => setDraft({ ...draft, location: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label className="field-label">Video link (optional)</label>
-                  <input
-                    className="input mono"
-                    type="url"
-                    placeholder="https://meet.google.com/..."
-                    value={draft.meetingUrl}
-                    onChange={(e) => setDraft({ ...draft, meetingUrl: e.target.value })}
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="field-label">Description</label>
-                <textarea
-                  className="input"
-                  rows={2}
-                  value={draft.description}
-                  onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                />
-              </div>
-            </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 8 }}>
-              <Button className="btn btn-sm" type="button" onClick={() => setDraft(null)}>
-                Cancel
-              </Button>
-              <Button className="btn btn-sm btn-primary" type="submit">
-                {draft.mode === "create" ? "Create event" : "Save changes"}
-              </Button>
-            </div>
-          </form>
         </div>
       )}
     </div>
