@@ -33,6 +33,8 @@ interface UnifiedCalendarMeta {
   name: string;
   color: string;
   writable: boolean;
+  isMain: boolean;
+  accountLabel?: string;
 }
 
 type DraftLockField =
@@ -295,6 +297,31 @@ export function CalendarTab({
   const [savingDraft, setSavingDraft] = useState(false);
   const nlpInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Instant Event Search ("/") & Mini-Month state & transient toast ("V" join feedback)
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchMainOnly, setSearchMainOnly] = useState(false);
+  const [searchPool, setSearchPool] = useState<CalendarEventItem[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchIdx, setSearchIdx] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [miniMonth, setMiniMonth] = useState<{ year: number; month: number }>(() => {
+    const p = getZonedParts(Math.floor(Date.now() / 1000), primaryTZ);
+    return { year: p.year, month: p.month };
+  });
+  const [togglingMainId, setTogglingMainId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Keep mini-month synced whenever the main grid moves to a new month.
+  useEffect(() => {
+    setMiniMonth((cur) =>
+      cur.year === anchorDate.year && cur.month === anchorDate.month
+        ? cur
+        : { year: anchorDate.year, month: anchorDate.month },
+    );
+  }, [anchorDate.year, anchorDate.month]);
+
   // Pointer drag state (create / move / resize)
   const [drag, setDrag] = useState<DragState | null>(null);
   const gridColsRef = useRef<HTMLDivElement | null>(null);
@@ -320,7 +347,7 @@ export function CalendarTab({
     }
   }, [eventTypes, slotsETId]);
 
-  // Unified calendar metadata list (Native + Google + Microsoft)
+  // Unified calendar metadata list (Native + Google + Microsoft), with Main Calendar flag mapped from check_conflicts
   const allCalendars = useMemo<UnifiedCalendarMeta[]>(() => {
     const list: UnifiedCalendarMeta[] = [];
     for (const nc of nativeCals) {
@@ -330,6 +357,8 @@ export function CalendarTab({
         name: nc.name,
         color: nc.color || "#14b8a6",
         writable: true,
+        isMain: Boolean(nc.check_conflicts),
+        accountLabel: "VisiCal",
       });
     }
     for (const conn of connections) {
@@ -341,6 +370,8 @@ export function CalendarTab({
           name: c.name || c.external_id,
           color: defaultColor,
           writable: true,
+          isMain: Boolean(c.check_conflicts),
+          accountLabel: conn.provider_email || conn.provider,
         });
       }
     }
@@ -352,6 +383,10 @@ export function CalendarTab({
     for (const c of allCalendars) m.set(c.id, c);
     return m;
   }, [allCalendars]);
+
+  const mainCalendars = useMemo(() => allCalendars.filter((c) => c.isMain), [allCalendars]);
+  const otherCalendars = useMemo(() => allCalendars.filter((c) => !c.isMain), [allCalendars]);
+  const mainCalIds = useMemo(() => new Set(mainCalendars.map((c) => c.id)), [mainCalendars]);
 
   // Visible days for current view
   const visibleDays = useMemo(() => {
@@ -436,15 +471,186 @@ export function CalendarTab({
     [events, hiddenCalIds],
   );
 
-  // Live "Up Next" HUD event (currently running or starting within 12 hours)
+  // Live "Up Next" HUD event — prioritizes Main Calendars across all accounts (never hijacked by teammate/holiday feeds).
   const upNextEvent = useMemo(() => {
-    const horizon = nowSec + 12 * 3600;
+    const horizon = nowSec + 24 * 3600;
+    const pool = mainCalIds.size > 0
+      ? events.filter((ev) => mainCalIds.has(ev.calendar_id))
+      : visibleEvents;
     return (
-      visibleEvents.find(
-        (ev) => !ev.all_day && ev.end_utc > nowSec && ev.start_utc <= horizon && ev.rsvp_status !== "declined",
-      ) || null
+      pool
+        .filter(
+          (ev) =>
+            !ev.all_day &&
+            ev.status !== "cancelled" &&
+            ev.end_utc > nowSec &&
+            ev.start_utc <= horizon &&
+            ev.rsvp_status !== "declined",
+        )
+        .sort((a, b) => a.start_utc - b.start_utc)[0] || null
     );
-  }, [visibleEvents, nowSec]);
+  }, [events, visibleEvents, mainCalIds, nowSec]);
+
+  // Helper to show a brief non-blocking status toast (e.g. when pressing V with no video link).
+  const flashToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2400);
+  }, []);
+
+  // Vimcal "V" shortcut: instantaneously join the current or next Main Calendar video meeting!
+  const joinNextMeeting = useCallback(() => {
+    const horizon = nowSec + 12 * 3600;
+    const pool = mainCalIds.size > 0
+      ? events.filter((ev) => mainCalIds.has(ev.calendar_id))
+      : visibleEvents;
+    const nextWithVideo = pool
+      .filter(
+        (ev) =>
+          !ev.all_day &&
+          ev.status !== "cancelled" &&
+          ev.rsvp_status !== "declined" &&
+          ev.end_utc > nowSec &&
+          ev.start_utc <= horizon &&
+          Boolean(ev.meeting_url),
+      )
+      .sort((a, b) => a.start_utc - b.start_utc)[0];
+
+    if (nextWithVideo?.meeting_url) {
+      window.open(nextWithVideo.meeting_url, "_blank", "noopener,noreferrer");
+      flashToast(`Joining "${nextWithVideo.title}"…`);
+      return;
+    }
+    if (upNextEvent) {
+      setDraft(null);
+      setInspected(upNextEvent);
+      flashToast(`No video link on "${upNextEvent.title}" — opened details.`);
+      return;
+    }
+    flashToast("No upcoming meetings on your Main Calendars.");
+  }, [events, visibleEvents, mainCalIds, nowSec, upNextEvent, flashToast]);
+
+  // Open "/" Event Search and fetch a 6-month window (-30d to +150d) so past & upcoming events are searchable immediately.
+  const openSearch = useCallback(() => {
+    setSearchOpen(true);
+    setSearchIdx(0);
+    window.setTimeout(() => searchInputRef.current?.focus(), 0);
+    setSearchLoading(true);
+    const start = Math.floor(Date.now() / 1000) - 30 * 86400;
+    const end = Math.floor(Date.now() / 1000) + 150 * 86400;
+    apiFetch<{ events: CalendarEventItem[] }>(`/api/v1/events?start=${start}&end=${end}`)
+      .then((res) => setSearchPool(res.events || []))
+      .catch(() => {})
+      .finally(() => setSearchLoading(false));
+  }, []);
+
+  // Filtered & ranked search results: Main Calendars first, then closest upcoming/recent time.
+  const searchResults = useMemo(() => {
+    const byId = new Map<string, CalendarEventItem>();
+    for (const ev of events) byId.set(ev.id, ev);
+    for (const ev of searchPool) byId.set(ev.id, ev);
+
+    const q = searchQuery.trim().toLowerCase();
+    const list: Array<{ ev: CalendarEventItem; isMain: boolean }> = [];
+    for (const ev of byId.values()) {
+      if (ev.status === "cancelled") continue;
+      const isMain = mainCalIds.has(ev.calendar_id);
+      if (searchMainOnly && !isMain) continue;
+      if (q) {
+        const hay = [
+          ev.title,
+          ev.location || "",
+          ev.description || "",
+          ev.organizer_name || "",
+          ev.organizer_email || "",
+          ...(ev.attendees || []).map((a) => `${a.name || ""} ${a.email}`),
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      list.push({ ev, isMain });
+    }
+
+    list.sort((a, b) => {
+      // Main Calendars always rank ahead of secondary/shared calendars!
+      if (a.isMain !== b.isMain) return a.isMain ? -1 : 1;
+      // Upcoming events ahead of past events, closest first.
+      const aFuture = a.ev.end_utc >= nowSec;
+      const bFuture = b.ev.end_utc >= nowSec;
+      if (aFuture !== bFuture) return aFuture ? -1 : 1;
+      return aFuture ? a.ev.start_utc - b.ev.start_utc : b.ev.start_utc - a.ev.start_utc;
+    });
+    return list.slice(0, 30);
+  }, [events, searchPool, searchQuery, searchMainOnly, mainCalIds, nowSec]);
+
+  function jumpToEvent(ev: CalendarEventItem) {
+    const sp = getZonedParts(ev.start_utc, primaryTZ);
+    setAnchorDate({ year: sp.year, month: sp.month, day: sp.day });
+    setSearchOpen(false);
+    setDraft(null);
+    setInspected(ev);
+    if (!ev.all_day && scrollBodyRef.current) {
+      const targetPx = ((sp.hour * 60 + sp.minute) / 60) * HOUR_HEIGHT;
+      window.setTimeout(() => {
+        scrollBodyRef.current?.scrollTo({ top: Math.max(0, targetPx - 120), behavior: "smooth" });
+      }, 40);
+    }
+  }
+
+  async function toggleMainCalendar(cal: UnifiedCalendarMeta) {
+    if (togglingMainId) return;
+    setTogglingMainId(cal.id);
+    onError(null);
+    const nextVal = !cal.isMain;
+    try {
+      if (cal.source === "native") {
+        await apiFetch(`/api/v1/native-calendars/${cal.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ check_conflicts: nextVal }),
+        });
+      } else {
+        await apiFetch(`/api/v1/calendars/${cal.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ check_conflicts: nextVal }),
+        });
+      }
+      await Promise.all([loadCalendarData(), onRefreshWorkspace()]);
+      flashToast(nextVal ? `Starred "${cal.name}" as Main Calendar` : `Removed "${cal.name}" from Main Calendars`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not update Main Calendar setting.");
+    } finally {
+      setTogglingMainId(null);
+    }
+  }
+
+  // Mini-month 42-day grid + set of YMD dates with Main Calendar events (for subtle dot indicators)
+  const miniMonthDays = useMemo(() => {
+    const first = new Date(Date.UTC(miniMonth.year, miniMonth.month, 1, 12));
+    const lead = first.getUTCDay();
+    const start = new Date(Date.UTC(miniMonth.year, miniMonth.month, 1 - lead, 12));
+    return Array.from({ length: 42 }, (_, i) => {
+      const d = new Date(start.getTime() + i * 86400_000);
+      return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+    });
+  }, [miniMonth]);
+
+  const busyDayYMDs = useMemo(() => {
+    const set = new Set<string>();
+    const pool = mainCalIds.size > 0
+      ? events.filter((ev) => mainCalIds.has(ev.calendar_id))
+      : visibleEvents;
+    for (const ev of pool) {
+      if (ev.status === "cancelled" || ev.rsvp_status === "declined") continue;
+      const p = getZonedParts(ev.start_utc, primaryTZ);
+      set.add(formatDayYMD(p.year, p.month, p.day));
+    }
+    return set;
+  }, [events, visibleEvents, mainCalIds, primaryTZ]);
+
+  const activeVisibleYMDSet = useMemo(
+    () => new Set(visibleDays.map((d) => formatDayYMD(d.year, d.month, d.day))),
+    [visibleDays],
+  );
 
   const todayParts = useMemo(() => getZonedParts(nowSec, primaryTZ), [nowSec, primaryTZ]);
   const todayYMD = formatDayYMD(todayParts.year, todayParts.month, todayParts.day);
@@ -771,17 +977,19 @@ export function CalendarTab({
         ev.status !== "cancelled" &&
         ev.busy !== "free" &&
         ev.rsvp_status !== "declined" &&
+        (mainCalIds.size === 0 || mainCalIds.has(ev.calendar_id)) &&
         ev.start_utc < endUTC &&
         ev.end_utc > startUTC,
     );
     return { startUTC, endUTC, startMin, endMin, conflicts };
-  }, [draft, primaryTZ, visibleEvents]);
+  }, [draft, primaryTZ, visibleEvents, mainCalIds]);
 
-  // Vimcal keyboard shortcuts (C, T, J/K, D/W/M, S, Cmd+K, Escape)
+  // Vimcal keyboard shortcuts (C, V, /, T, J/K, D/W/M, S, Cmd+K, Escape)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setSearchOpen(false);
         setCmdOpen((o) => {
           const next = !o;
           if (next) {
@@ -794,6 +1002,7 @@ export function CalendarTab({
       }
       if (e.key === "Escape") {
         setCmdOpen(false);
+        setSearchOpen(false);
         setInspected(null);
         setDraft(null);
         setTzMenuOpen(false);
@@ -802,12 +1011,22 @@ export function CalendarTab({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (cmdOpen) return;
+      if (cmdOpen || searchOpen) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        openSearch();
+        return;
+      }
 
       switch (e.key.toLowerCase()) {
         case "c":
           e.preventDefault();
           openQuickCreate();
+          break;
+        case "v":
+          e.preventDefault();
+          joinNextMeeting();
           break;
         case "t":
           e.preventDefault();
@@ -844,7 +1063,7 @@ export function CalendarTab({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cmdOpen, openQuickCreate, jumpToday, stepPeriod]);
+  }, [cmdOpen, searchOpen, openQuickCreate, joinNextMeeting, openSearch, jumpToday, stepPeriod]);
 
   // Global pointer tracking for drag-to-create, drag-to-move, drag-to-resize
   useEffect(() => {
@@ -1120,6 +1339,8 @@ export function CalendarTab({
   const cmdItems = useMemo(() => {
     const all = [
       { id: "new", label: "New event (natural language)", kbd: "C", run: () => openQuickCreate() },
+      { id: "search", label: "Search events (Main Calendars first)", kbd: "/", run: () => openSearch() },
+      { id: "join", label: "Join next Main Calendar video meeting", kbd: "V", run: () => joinNextMeeting() },
       { id: "slots", label: slotsMode ? "Exit Slots drag mode" : "Enter Slots drag mode (offer times)", kbd: "S", run: () => { setSlotsMode((v) => !v); setShowRail(true); } },
       { id: "today", label: "Jump to Today", kbd: "T", run: () => jumpToday() },
       { id: "day", label: "Switch to Day view", kbd: "D", run: () => setView("day") },
@@ -1145,7 +1366,7 @@ export function CalendarTab({
     const q = cmdQuery.trim().toLowerCase();
     if (!q) return all;
     return all.filter((item) => item.label.toLowerCase().includes(q));
-  }, [cmdQuery, slotsMode, connections, jumpToday, loadCalendarData, onRefreshWorkspace, onSwitchTab]);
+  }, [cmdQuery, slotsMode, connections, openQuickCreate, openSearch, joinNextMeeting, jumpToday, loadCalendarData, onRefreshWorkspace, onSwitchTab]);
 
   const gutterZones = useMemo(() => [...pinnedTZs.filter((z) => z !== primaryTZ), primaryTZ], [pinnedTZs, primaryTZ]);
 
@@ -1179,9 +1400,11 @@ export function CalendarTab({
           {loading && <span className="muted mono" style={{ fontSize: 11 }}>syncing…</span>}
         </div>
 
-        {/* Live Up Next HUD */}
+        {/* Live Up Next HUD (Main Calendars) or transient toast */}
         <div className="vcal-tb-center">
-          {upNextEvent && (
+          {toastMsg ? (
+            <div className="vcal-toast-pill">{toastMsg}</div>
+          ) : upNextEvent ? (
             <div className="vcal-upnext">
               <span className="status-dot accent" />
               <span className="vcal-upnext-when">
@@ -1192,7 +1415,10 @@ export function CalendarTab({
               <button
                 type="button"
                 className="vcal-upnext-title"
-                onClick={() => setInspected(upNextEvent)}
+                onClick={() => {
+                  setDraft(null);
+                  setInspected(upNextEvent);
+                }}
               >
                 {upNextEvent.title}
               </button>
@@ -1202,15 +1428,25 @@ export function CalendarTab({
                   target="_blank"
                   rel="noopener noreferrer"
                   className="vcal-join-pill"
+                  title="Join next Main Calendar meeting (V)"
                 >
-                  Join &rarr;
+                  Join <kbd className="vcal-join-kbd">V</kbd>
                 </a>
               )}
             </div>
-          )}
+          ) : null}
         </div>
 
         <div className="vcal-tb-right">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={openSearch}
+            title="Search events across Main & all calendars (/)"
+          >
+            Search <kbd className="kbd" style={{ marginLeft: 4 }}>/</kbd>
+          </button>
+
           <button
             type="button"
             className={`btn btn-sm ${slotsMode ? "btn-primary" : ""}`}
@@ -2201,6 +2437,107 @@ export function CalendarTab({
           </aside>
         ) : showRail ? (
           <aside className="vcal-rail">
+            {/* Compact Mini-Month Calendar Picker */}
+            <div className="vcal-rail-section vcal-minical">
+              <div className="vcal-minical-head">
+                <button
+                  type="button"
+                  className="vcal-minical-nav"
+                  aria-label="Previous month"
+                  onClick={() =>
+                    setMiniMonth((m) => {
+                      const d = new Date(Date.UTC(m.year, m.month - 1, 1));
+                      return { year: d.getUTCFullYear(), month: d.getUTCMonth() };
+                    })
+                  }
+                >
+                  ‹
+                </button>
+                <strong>
+                  {new Intl.DateTimeFormat(undefined, {
+                    month: "short",
+                    year: "numeric",
+                    timeZone: "UTC",
+                  }).format(new Date(Date.UTC(miniMonth.year, miniMonth.month, 15)))}
+                </strong>
+                <button
+                  type="button"
+                  className="vcal-minical-nav"
+                  aria-label="Next month"
+                  onClick={() =>
+                    setMiniMonth((m) => {
+                      const d = new Date(Date.UTC(m.year, m.month + 1, 1));
+                      return { year: d.getUTCFullYear(), month: d.getUTCMonth() };
+                    })
+                  }
+                >
+                  ›
+                </button>
+              </div>
+              <div className="vcal-minical-grid vcal-minical-dows">
+                {["S", "M", "T", "W", "T", "F", "S"].map((lbl, idx) => (
+                  <span key={idx}>{lbl}</span>
+                ))}
+              </div>
+              <div className="vcal-minical-grid">
+                {miniMonthDays.map((d) => {
+                  const ymd = formatDayYMD(d.year, d.month, d.day);
+                  const isToday = ymd === todayYMD;
+                  const isOther = d.month !== miniMonth.month;
+                  const inView = activeVisibleYMDSet.has(ymd);
+                  const hasBusy = busyDayYMDs.has(ymd);
+                  return (
+                    <button
+                      key={ymd}
+                      type="button"
+                      className={`vcal-minical-day${isOther ? " outside" : ""}${inView ? " in-view" : ""}${isToday ? " today" : ""}`}
+                      onClick={() => setAnchorDate({ year: d.year, month: d.month, day: d.day })}
+                    >
+                      <span>{d.day}</span>
+                      {hasBusy && <span className="vcal-minical-dot" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Upcoming / Up Next Card (Main Calendars only) */}
+            {upNextEvent && !slotsMode && (
+              <div className="vcal-rail-section vcal-rail-upcoming">
+                <div className="vcal-rail-head">
+                  <strong>Upcoming</strong>
+                  <span className="vcal-upcoming-pill">
+                    {upNextEvent.start_utc <= nowSec
+                      ? "Now"
+                      : `in ${Math.max(1, Math.round((upNextEvent.start_utc - nowSec) / 60))}m`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="vcal-upcoming-card"
+                  onClick={() => {
+                    setDraft(null);
+                    setInspected(upNextEvent);
+                  }}
+                >
+                  <div className="vcal-upcoming-title">{upNextEvent.title}</div>
+                  <div className="vcal-upcoming-time mono">
+                    {formatClock(upNextEvent.start_utc, primaryTZ, hour12)} –{" "}
+                    {formatClock(upNextEvent.end_utc, primaryTZ, hour12)}
+                  </div>
+                </button>
+                {upNextEvent.meeting_url && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={joinNextMeeting}
+                  >
+                    Join meeting <kbd className="vcal-join-kbd">V</kbd>
+                  </button>
+                )}
+              </div>
+            )}
+
             {slotsMode ? (
               <div className="vcal-rail-section">
                 <div className="vcal-rail-head">
@@ -2250,9 +2587,12 @@ export function CalendarTab({
               </div>
             ) : null}
 
+            {/* Main Calendars (cross-account priority calendars) */}
             <div className="vcal-rail-section">
               <div className="vcal-rail-head">
-                <strong>Calendars</strong>
+                <strong title="Main Calendars block booking slots, feed Up Next & V join, and rank first in / search">
+                  Main Calendars
+                </strong>
                 <button
                   type="button"
                   className="vcal-rail-link"
@@ -2261,23 +2601,76 @@ export function CalendarTab({
                   Manage
                 </button>
               </div>
-              <div className="vcal-cal-list">
-                {allCalendars.map((c) => {
-                  const visible = !hiddenCalIds[c.id];
-                  return (
-                    <label key={c.id} className="vcal-cal-toggle">
-                      <input
-                        type="checkbox"
-                        checked={visible}
-                        onChange={() => toggleCalVisibility(c.id)}
-                      />
-                      <span className="vcal-cal-swatch" style={{ background: c.color }} />
-                      <span className="vcal-cal-name">{c.name}</span>
-                      <span className="vcal-cal-src">{c.source}</span>
-                    </label>
-                  );
-                })}
-              </div>
+              {mainCalendars.length === 0 ? (
+                <div className="muted" style={{ fontSize: 11.5 }}>
+                  Star a calendar below to make it a Main Calendar.
+                </div>
+              ) : (
+                <div className="vcal-cal-list">
+                  {mainCalendars.map((c) => {
+                    const visible = !hiddenCalIds[c.id];
+                    return (
+                      <div key={c.id} className="vcal-cal-row">
+                        <label className="vcal-cal-toggle">
+                          <input
+                            type="checkbox"
+                            checked={visible}
+                            onChange={() => toggleCalVisibility(c.id)}
+                          />
+                          <span className="vcal-cal-swatch" style={{ background: c.color }} />
+                          <span className="vcal-cal-name" title={`${c.name} (${c.accountLabel || c.source})`}>
+                            {c.name}
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          className="vcal-cal-star active"
+                          disabled={togglingMainId === c.id}
+                          title="Main Calendar (blocks booking slots, powers Up Next & V join). Click to remove."
+                          onClick={() => toggleMainCalendar(c)}
+                        >
+                          ★
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {otherCalendars.length > 0 && (
+                <>
+                  <div className="vcal-rail-subhead">Other Calendars</div>
+                  <div className="vcal-cal-list">
+                    {otherCalendars.map((c) => {
+                      const visible = !hiddenCalIds[c.id];
+                      return (
+                        <div key={c.id} className="vcal-cal-row">
+                          <label className="vcal-cal-toggle">
+                            <input
+                              type="checkbox"
+                              checked={visible}
+                              onChange={() => toggleCalVisibility(c.id)}
+                            />
+                            <span className="vcal-cal-swatch" style={{ background: c.color }} />
+                            <span className="vcal-cal-name" title={`${c.name} (${c.accountLabel || c.source})`}>
+                              {c.name}
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            className="vcal-cal-star"
+                            disabled={togglingMainId === c.id}
+                            title="Promote to Main Calendar (blocks booking slots & prioritizes in Up Next, V, and / search)"
+                            onClick={() => toggleMainCalendar(c)}
+                          >
+                            ☆
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="vcal-rail-section vcal-shortcuts-box">
@@ -2286,16 +2679,104 @@ export function CalendarTab({
               </div>
               <div className="vcal-kbd-list">
                 <div><span>New event (NLP)</span><kbd className="kbd">C</kbd></div>
+                <div><span>Join next meeting</span><kbd className="kbd">V</kbd></div>
+                <div><span>Search events</span><kbd className="kbd">/</kbd></div>
                 <div><span>Slots overlay</span><kbd className="kbd">S</kbd></div>
                 <div><span>Today</span><kbd className="kbd">T</kbd></div>
                 <div><span>Prev / Next</span><span><kbd className="kbd">K</kbd> <kbd className="kbd">J</kbd></span></div>
-                <div><span>Day / Week / Month</span><span><kbd className="kbd">D</kbd> <kbd className="kbd">W</kbd> <kbd className="kbd">M</kbd></span></div>
                 <div><span>Command palette</span><kbd className="kbd">⌘K</kbd></div>
               </div>
             </div>
           </aside>
         ) : null}
       </div>
+
+      {/* Instant Event Search Modal ("/") — Main Calendars ranked first */}
+      {searchOpen && (
+        <div className="vcal-modal-backdrop" onClick={() => setSearchOpen(false)}>
+          <div className="vcal-modal vcal-cmd-modal" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                ref={searchInputRef}
+                className="input vcal-quick-input"
+                style={{ flex: 1 }}
+                placeholder="Search events, attendees, locations…"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSearchIdx((i) => Math.min(Math.max(0, searchResults.length - 1), i + 1));
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSearchIdx((i) => Math.max(0, i - 1));
+                  } else if (e.key === "Enter" && searchResults[searchIdx]) {
+                    e.preventDefault();
+                    jumpToEvent(searchResults[searchIdx].ev);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className={`btn btn-sm ${searchMainOnly ? "btn-primary" : ""}`}
+                onClick={() => setSearchMainOnly((v) => !v)}
+                title="Show only Main Calendars"
+              >
+                ★ Main only
+              </button>
+            </div>
+            <div className="vcal-cmd-list">
+              {searchResults.length === 0 ? (
+                <div className="muted" style={{ padding: "12px 10px", fontSize: 12.5 }}>
+                  {searchLoading ? "Searching calendars…" : "No matching events in the next 5 months."}
+                </div>
+              ) : (
+                searchResults.map(({ ev, isMain }, idx) => {
+                  const cal = calById.get(ev.calendar_id);
+                  return (
+                    <button
+                      key={`${ev.id}-${idx}`}
+                      type="button"
+                      className={`vcal-search-item ${idx === searchIdx ? "active" : ""}`}
+                      onMouseEnter={() => setSearchIdx(idx)}
+                      onClick={() => jumpToEvent(ev)}
+                    >
+                      <span
+                        className="vcal-cal-swatch"
+                        style={{ background: cal?.color || "#14b8a6", marginTop: 3 }}
+                      />
+                      <div className="vcal-search-main">
+                        <div className="vcal-search-title">
+                          <span>{ev.title}</span>
+                          {isMain && <span className="vcal-search-main-tag">★ Main</span>}
+                        </div>
+                        <div className="vcal-search-meta mono">
+                          {ev.all_day
+                            ? new Date(ev.start_utc * 1000).toISOString().slice(0, 10)
+                            : new Date(ev.start_utc * 1000).toLocaleString(undefined, {
+                                timeZone: primaryTZ,
+                                weekday: "short",
+                                month: "short",
+                                day: "numeric",
+                                hour: "numeric",
+                                minute: "2-digit",
+                                hour12,
+                              })}
+                          {cal ? ` · ${cal.name}` : ""}
+                          {ev.location ? ` · ${ev.location}` : ""}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Command Palette Modal (Cmd+K) */}
       {cmdOpen && (

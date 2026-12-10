@@ -177,13 +177,16 @@ export function CalendarsTab({ connections, onRefresh, onError }: CalendarsTabPr
                 </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-secondary)", cursor: "pointer" }}>
+                <label
+                  style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-secondary)", cursor: "pointer" }}
+                  title="Main Calendars block booking slots, feed Up Next & V join, and rank first in / search"
+                >
                   <input
                     type="checkbox"
                     checked={cal.check_conflicts}
                     onChange={() => toggleNativeConflict(cal)}
                   />
-                  Check conflicts
+                  ★ Main calendar
                 </label>
                 <Button className="btn btn-sm" onClick={() => copyFeedURL(cal)}>
                   {copiedFeedId === cal.id ? "Copied .ics URL" : "Copy .ics feed"}
@@ -271,13 +274,16 @@ export function CalendarsTab({ connections, onRefresh, onError }: CalendarsTabPr
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-secondary)", cursor: "pointer" }}>
+                    <label
+                      style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-secondary)", cursor: "pointer" }}
+                      title="Main Calendars block booking slots, feed Up Next & V join, and rank first in / search"
+                    >
                       <input
                         type="checkbox"
                         checked={cal.check_conflicts}
                         onChange={() => toggleConflict(cal)}
                       />
-                      Check conflicts
+                      ★ Main calendar
                     </label>
                     {!cal.write_bookings && (
                       <Button className="btn btn-sm" onClick={() => setWriteTarget(cal)}>

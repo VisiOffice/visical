@@ -2677,6 +2677,273 @@ html[data-theme="light"] .slot-cell {
   flex-shrink: 0;
 }
 
+/* Main Calendars, Mini-Month Rail, Upcoming Card, Join V & Search Modal */
+.vcal-toast-pill {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.vcal-join-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+  color: inherit;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.vcal-minical {
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vcal-minical-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.vcal-minical-nav {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.vcal-minical-nav:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vcal-minical-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 1px;
+}
+
+.vcal-minical-dows span {
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  padding: 2px 0;
+}
+
+.vcal-minical-day {
+  position: relative;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11px;
+  height: 26px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.vcal-minical-day:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-minical-day.outside {
+  color: var(--text-tertiary);
+  opacity: 0.45;
+}
+
+.vcal-minical-day.in-view {
+  background: var(--accent-soft);
+}
+
+.vcal-minical-day.today {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.vcal-minical-dot {
+  position: absolute;
+  bottom: 2px;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.vcal-minical-day.today .vcal-minical-dot {
+  background: var(--accent-ink);
+}
+
+.vcal-rail-upcoming {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vcal-upcoming-pill {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.vcal-upcoming-card {
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  padding: 8px 10px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-upcoming-card:hover {
+  border-color: var(--accent);
+}
+
+.vcal-upcoming-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-upcoming-time {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.vcal-rail-subhead {
+  margin-top: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.vcal-cal-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vcal-cal-row .vcal-cal-toggle {
+  flex: 1;
+  min-width: 0;
+}
+
+.vcal-cal-star {
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vcal-cal-star:hover {
+  background: var(--bg-hover);
+  color: #f59e0b;
+}
+
+.vcal-cal-star.active {
+  color: #f59e0b;
+}
+
+.vcal-search-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vcal-search-item.active,
+.vcal-search-item:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-search-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-search-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.vcal-search-main-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+  flex-shrink: 0;
+}
+
+.vcal-search-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 900px) {
   .vcal-rail {
     display: none;
