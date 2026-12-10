@@ -953,16 +953,50 @@ export function Booking({
 
             {eventType.questions?.map((q) => (
               <div className="vc-field" key={q.id}>
-                <label htmlFor={`vc-q-${q.id}`}>{q.label}</label>
-                <input
-                  id={`vc-q-${q.id}`}
-                  className="vc-input"
-                  required={q.required}
-                  value={answers[q.id] || ""}
-                  onChange={(e) =>
-                    setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
-                  }
-                />
+                <label htmlFor={`vc-q-${q.id}`}>
+                  {q.label}
+                  {q.required && <span aria-hidden="true"> *</span>}
+                </label>
+                {q.type === "textarea" ? (
+                  <textarea
+                    id={`vc-q-${q.id}`}
+                    rows={3}
+                    className="vc-input"
+                    required={q.required}
+                    value={answers[q.id] || ""}
+                    onChange={(e) =>
+                      setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                    }
+                  />
+                ) : q.type === "select" && q.options && q.options.length > 0 ? (
+                  <select
+                    id={`vc-q-${q.id}`}
+                    className="vc-input"
+                    required={q.required}
+                    value={answers[q.id] || ""}
+                    onChange={(e) =>
+                      setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                    }
+                  >
+                    <option value="">Select an option…</option>
+                    {q.options.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id={`vc-q-${q.id}`}
+                    type="text"
+                    className="vc-input"
+                    required={q.required}
+                    value={answers[q.id] || ""}
+                    onChange={(e) =>
+                      setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                    }
+                  />
+                )}
               </div>
             ))}
 

@@ -16,6 +16,7 @@ import {
 } from "./api";
 import { AuthScreen } from "./components/AuthScreen";
 import { CalendarsTab } from "./components/CalendarsTab";
+import { EventTypeEditor } from "./components/EventTypeEditor";
 import { PublicBookingStandalone, PublicHostPage } from "./components/PublicHostPage";
 import { PublicManageBooking } from "./components/PublicManageBooking";
 import { SchedulesTab } from "./components/SchedulesTab";
@@ -226,6 +227,7 @@ function HostApp() {
   const [audit, setAudit] = useState<AuditItem[]>([]);
 
   const [showNewET, setShowNewET] = useState(false);
+  const [editingET, setEditingET] = useState<EventType | null>(null);
   const [showNewRes, setShowNewRes] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
@@ -681,7 +683,7 @@ function HostApp() {
             <span className="view-sub">{viewMeta[tab].sub}</span>
           </div>
           <div className="view-actions">
-            {tab === "event-types" && (
+            {tab === "event-types" && !editingET && (
               <Button className="btn btn-primary" onClick={() => setShowNewET((v) => !v)}>
                 {showNewET ? "Cancel" : "+ New event type"}
               </Button>
@@ -729,7 +731,31 @@ function HostApp() {
         ) : (
           <div className="view-scroll">
             <div className="content-narrow stack">
-              {tab === "event-types" && (
+              {tab === "event-types" && editingET && (
+                <EventTypeEditor
+                  key={editingET.id}
+                  eventType={editingET}
+                  ownerSlug={acc.slug}
+                  bookingOrigin={bookingOrigin}
+                  schedules={schedules}
+                  onSaved={async (updated) => {
+                    await refreshAll();
+                    setEditingET(null);
+                    setNotice(`Saved "${updated.name}".`);
+                  }}
+                  onDeleted={async () => {
+                    const name = editingET.name;
+                    setEditingET(null);
+                    if (previewET?.id === editingET.id) setPreviewET(null);
+                    await refreshAll();
+                    setNotice(`Deleted "${name}".`);
+                  }}
+                  onCancel={() => setEditingET(null)}
+                  onError={setError}
+                />
+              )}
+
+              {tab === "event-types" && !editingET && (
                 <>
                   {showNewET && (
                     <div className="panel">
@@ -799,7 +825,13 @@ function HostApp() {
                                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                                   <span className="row-title">{et.name}</span>
                                   <span className="badge">{et.duration_min}m</span>
+                                  {!et.active && <span className="badge">Paused</span>}
                                   {et.requires_approval && <span className="badge badge-warn">Approval</span>}
+                                  {et.questions && et.questions.length > 0 && (
+                                    <span className="badge">
+                                      {et.questions.length} {et.questions.length === 1 ? "question" : "questions"}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="row-sub mono" style={{ fontSize: 11.5 }}>
                                   <a href={link} target="_blank" rel="noreferrer">
@@ -809,7 +841,17 @@ function HostApp() {
                                 </div>
                               </div>
                             </div>
-                            <div style={{ display: "flex", gap: 6 }}>
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              <Button
+                                className="btn btn-sm"
+                                onClick={() => {
+                                  setShowNewET(false);
+                                  setPreviewET(null);
+                                  setEditingET(et);
+                                }}
+                              >
+                                Edit
+                              </Button>
                               <Button className="btn btn-sm" onClick={() => copyText(`et-${et.id}`, link)}>
                                 {copiedKey === `et-${et.id}` ? "Copied" : "Copy link"}
                               </Button>
@@ -862,6 +904,28 @@ function HostApp() {
                             <div className="row-sub mono" style={{ fontSize: 11.5 }}>
                               {new Date(b.start_utc * 1000).toLocaleString(undefined, { timeZone: acc.timezone })} ({acc.timezone})
                             </div>
+                            {(() => {
+                              const et = eventTypes.find((x) => x.id === b.event_type_id);
+                              const ansEntries = Object.entries(b.answers || {}).filter(([, v]) => Boolean(v));
+                              if (ansEntries.length === 0 && !b.notes) return null;
+                              return (
+                                <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 3, fontSize: 12, color: "var(--text-secondary)" }}>
+                                  {ansEntries.map(([qId, val]) => {
+                                    const label = et?.questions?.find((q) => q.id === qId)?.label || qId;
+                                    return (
+                                      <div key={qId}>
+                                        <span className="muted">{label}:</span> {val}
+                                      </div>
+                                    );
+                                  })}
+                                  {b.notes && (
+                                    <div>
+                                      <span className="muted">Notes:</span> {b.notes}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>

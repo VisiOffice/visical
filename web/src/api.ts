@@ -38,6 +38,14 @@ export interface ScheduleItem {
   overrides: DateOverride[];
 }
 
+export interface EventQuestion {
+  id: string;
+  label: string;
+  type: "text" | "textarea" | "select";
+  required: boolean;
+  options?: string[];
+}
+
 export interface EventType {
   id: string;
   schedule_id: string;
@@ -45,11 +53,17 @@ export interface EventType {
   name: string;
   description: string;
   duration_min: number;
+  step_min: number;
   buffer_before_min: number;
   buffer_after_min: number;
   min_notice_min: number;
+  max_advance_days: number;
+  max_bookings_per_day: number;
+  location_type: string;
   location_value: string;
+  questions: EventQuestion[];
   requires_approval: boolean;
+  hold_expiry_min: number;
   active: boolean;
 }
 
@@ -62,6 +76,7 @@ export interface BookingItem {
   invitee_timezone: string;
   status: string;
   notes?: string;
+  answers?: Record<string, string>;
   external_event_id?: string;
   attendees: Array<{ name: string; email: string }>;
 }
