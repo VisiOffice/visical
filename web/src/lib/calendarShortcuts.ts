@@ -1,5 +1,5 @@
 export interface ShortcutEntry {
-  section: "Most frequently used" | "Navigation" | "Events" | "Time Travel & Slots";
+  section: "Most frequently used" | "Navigation" | "Events" | "Local Time & Slots";
   label: string;
   keys: string[];
   /** Optional separator between keys, e.g. "then" for chords like G then Y, or "or" for alternatives like U or K */
@@ -22,10 +22,10 @@ export const CALENDAR_SHORTCUTS: ShortcutEntry[] = [
   { section: "Most frequently used", label: "Open Settings", keys: ["⌘", ","] },
   { section: "Most frequently used", label: "Keyboard Shortcuts", keys: ["?"] },
 
-  // Time Travel & Slots
-  { section: "Time Travel & Slots", label: "Time Travel to another timezone", keys: ["Z"] },
-  { section: "Time Travel & Slots", label: "Toggle Home / Travel timezone", keys: ["'"] },
-  { section: "Time Travel & Slots", label: "Slots / Availability drag mode", keys: ["S", "A"], joiner: "or" },
+  // Local Time & Slots
+  { section: "Local Time & Slots", label: "View in another Local Time", keys: ["Z"] },
+  { section: "Local Time & Slots", label: "Toggle Home / Local Time", keys: ["'"] },
+  { section: "Local Time & Slots", label: "Slots / Availability drag mode", keys: ["S", "A"], joiner: "or" },
 
   // Navigation
   { section: "Navigation", label: "Jump to today", keys: ["T"] },

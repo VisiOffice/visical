@@ -1063,7 +1063,7 @@ export function CalendarTab({
       try {
         localStorage.setItem("visical-last-travel-tz", tz);
       } catch {}
-      flashToast(`✈ Time Traveling in ${tz} (${shortTZLabel(tz)})`);
+      flashToast(`Viewing Local Time: ${tz} (${shortTZLabel(tz)})`);
     },
     [homeTZ, flashToast],
   );
@@ -1074,7 +1074,7 @@ export function CalendarTab({
       flashToast(`Switched back to home (${shortTZLabel(homeTZ)})`);
     } else if (lastTravelTZ && lastTravelTZ !== homeTZ) {
       setTravelTZ(lastTravelTZ);
-      flashToast(`✈ Time Traveling in ${lastTravelTZ} (${shortTZLabel(lastTravelTZ)})`);
+      flashToast(`Viewing Local Time: ${lastTravelTZ} (${shortTZLabel(lastTravelTZ)})`);
     } else {
       openTimeTravel();
     }
@@ -1724,7 +1724,7 @@ export function CalendarTab({
   const cmdItems = useMemo(() => {
     const all = [
       { id: "new", label: "New event (natural language)", kbd: "C", run: () => openQuickCreate() },
-      { id: "travel", label: travelTZ ? `Time Travel (currently ${travelTZ})` : "Time Travel to another timezone", kbd: "Z", run: () => openTimeTravel() },
+      { id: "travel", label: travelTZ ? `Local Time (currently ${travelTZ})` : "View in another Local Time", kbd: "Z", run: () => openTimeTravel() },
       ...(travelTZ
         ? [{ id: "travel-home", label: `Return to home timezone (${homeTZ})`, kbd: "'", run: () => selectTravelTZ(null) }]
         : []),
@@ -1867,9 +1867,9 @@ export function CalendarTab({
             type="button"
             className={`btn btn-sm ${travelTZ ? "btn-primary" : ""}`}
             onClick={openTimeTravel}
-            title="Time Travel to another timezone (Z) — also formats Slots in their time"
+            title="View calendar & format Slots in another city's Local Time (Z)"
           >
-            ✈ {travelTZ ? shortTZLabel(travelTZ) : "Travel"} <kbd className="kbd" style={{ marginLeft: 4 }}>Z</kbd>
+            {travelTZ ? shortTZLabel(travelTZ) : "Local Time"} <kbd className="kbd" style={{ marginLeft: 4 }}>Z</kbd>
           </button>
 
           <button
@@ -1953,10 +1953,10 @@ export function CalendarTab({
           {travelTZ && (
             <div className="vcal-travel-banner">
               <span>
-                <strong>✈ Time Travel:</strong> {travelTZ} ({shortTZLabel(travelTZ)},{" "}
+                <strong>Local Time:</strong> {travelTZ} ({shortTZLabel(travelTZ)},{" "}
                 {formatHourDelta(travelTZ, homeTZ, nowSec)}) — mapped alongside your home{" "}
                 <strong>{shortTZLabel(homeTZ)}</strong>
-                {slotsMode ? " · Slots are formatted in their timezone" : ""}
+                {slotsMode ? " · Slots are formatted in their local time" : ""}
               </span>
               <div style={{ display: "flex", gap: 6 }}>
                 <button type="button" className="btn btn-sm" onClick={openTimeTravel}>
@@ -1973,12 +1973,12 @@ export function CalendarTab({
             <div className="vcal-slots-banner">
               <span>
                 <strong>Slots mode ({shortTZLabel(primaryTZ)}):</strong> Drag across open times below to offer one-click booking links
-                {travelTZ ? ` in ${travelTZ} time` : ""}.
+                {travelTZ ? ` in ${travelTZ} local time` : ""}.
               </span>
               <div style={{ display: "flex", gap: 6 }}>
                 {!travelTZ && (
                   <button type="button" className="btn btn-sm" onClick={openTimeTravel}>
-                    ✈ Offer in their TZ (Z)
+                    Offer in their Local Time (Z)
                   </button>
                 )}
                 <button type="button" className="btn btn-sm" onClick={() => setSlotsMode(false)}>
@@ -3158,7 +3158,7 @@ export function CalendarTab({
               </div>
               <div className="vcal-kbd-list">
                 <div><span>New event (NLP)</span><kbd className="kbd">C</kbd></div>
-                <div><span>Time Travel</span><kbd className="kbd">Z</kbd></div>
+                <div><span>Local Time</span><kbd className="kbd">Z</kbd></div>
                 <div><span>Join next meeting</span><kbd className="kbd">V</kbd></div>
                 <div><span>Search events</span><kbd className="kbd">/</kbd></div>
                 <div><span>Slots overlay</span><kbd className="kbd">S</kbd></div>
@@ -3257,14 +3257,14 @@ export function CalendarTab({
         </div>
       )}
 
-      {/* Time Travel Picker Modal ("Z") */}
+      {/* Local Time Picker Modal ("Z") */}
       {travelOpen && (
         <div className="vcal-modal-backdrop" onClick={() => setTravelOpen(false)}>
           <div className="vcal-modal vcal-cmd-modal" onClick={(e) => e.stopPropagation()}>
             <div className="vcal-modal-head">
-              <strong>✈ Time Travel</strong>
+              <strong>Local Time</strong>
               <span className="muted" style={{ fontSize: 11.5 }}>
-                Map another timezone onto your grid &amp; Slots
+                View your calendar &amp; offer Slots in another timezone
               </span>
             </div>
             <input
@@ -3352,14 +3352,14 @@ export function CalendarTab({
               <input
                 ref={shortcutsInputRef}
                 className="input"
-                placeholder="Filter shortcuts (e.g. RSVP, Time Travel, Copy)…"
+                placeholder="Filter shortcuts (e.g. RSVP, Local Time, Copy)…"
                 value={shortcutsQuery}
                 onChange={(e) => setShortcutsQuery(e.target.value)}
               />
             </div>
             <div className="vcal-shortcuts-drawer-body">
               {(
-                ["Most frequently used", "Time Travel & Slots", "Navigation", "Events"] as const
+                ["Most frequently used", "Local Time & Slots", "Navigation", "Events"] as const
               ).map((section) => {
                 const q = shortcutsQuery.trim().toLowerCase();
                 const items = CALENDAR_SHORTCUTS.filter(
