@@ -243,6 +243,7 @@ function HostApp() {
   const [editingET, setEditingET] = useState<EventType | null>(null);
   const [showNewRes, setShowNewRes] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [previewET, setPreviewET] = useState<EventType | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -360,12 +361,24 @@ function HostApp() {
     document.title = authStatus?.signed_in ? `${titles[tab]} — VisiCal` : "Sign in — VisiCal";
   }, [tab, authStatus?.signed_in]);
 
-  // Linear-style numeric keyboard shortcuts (1–8) when not focused in a form field.
+  // Linear-style numeric keyboard shortcuts (1–8), global Cmd+, (Settings), and [ (left sidebar).
+  // On the Calendar tab, 4 and 7 are reserved for Vimcal's 4-day and 7-day views.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setTab("settings");
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "[") {
+        e.preventDefault();
+        setSidebarCollapsed((v) => !v);
+        return;
+      }
+      if (tab === "calendar" && (e.key === "4" || e.key === "7")) return;
       const idx = Number(e.key) - 1;
       if (idx >= 0 && idx < TAB_ORDER.length) {
         setTab(TAB_ORDER[idx]);
@@ -373,7 +386,7 @@ function HostApp() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [tab]);
 
   async function handleCreateEventType(e: React.FormEvent) {
     e.preventDefault();
@@ -503,7 +516,7 @@ function HostApp() {
   };
 
   return (
-    <div className="workspace">
+    <div className={`workspace ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       {/* Linear-inspired left sidebar */}
       <aside className="sidebar" aria-label="Workspace navigation">
         <div className="sidebar-head">
@@ -748,6 +761,8 @@ function HostApp() {
               account={acc}
               connections={connections}
               eventTypes={eventTypes}
+              sidebarCollapsed={sidebarCollapsed}
+              onSetSidebarCollapsed={setSidebarCollapsed}
               onSwitchTab={(next) => {
                 if (TAB_ORDER.includes(next as TabKey)) setTab(next as TabKey);
               }}

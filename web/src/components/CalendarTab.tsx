@@ -15,13 +15,21 @@ import {
   type NLPContact,
   type NLPToken,
 } from "../lib/nlpEvent";
+import {
+  CALENDAR_SHORTCUTS,
+  formatHourDelta,
+  formatZoneLiveClock,
+  getAllTravelZones,
+} from "../lib/calendarShortcuts";
 
-type ViewMode = "day" | "week" | "month";
+type ViewMode = "day" | "4day" | "week" | "month";
 
 interface CalendarTabProps {
   account: Account;
   connections: ConnectionItem[];
   eventTypes: EventType[];
+  sidebarCollapsed?: boolean;
+  onSetSidebarCollapsed?: (collapsed: boolean) => void;
   onSwitchTab: (tab: string) => void;
   onRefreshWorkspace: () => Promise<void>;
   onError: (msg: string | null) => void;
@@ -244,11 +252,22 @@ export function CalendarTab({
   account,
   connections,
   eventTypes,
+  sidebarCollapsed = false,
+  onSetSidebarCollapsed,
   onSwitchTab,
   onRefreshWorkspace,
   onError,
 }: CalendarTabProps) {
-  const primaryTZ = account.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const homeTZ = account.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const [travelTZ, setTravelTZ] = useState<string | null>(null);
+  const [lastTravelTZ, setLastTravelTZ] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem("visical-last-travel-tz") || null;
+    } catch {
+      return null;
+    }
+  });
+  const primaryTZ = travelTZ || homeTZ;
   const hour12 = account.time_format !== "24h";
 
   const [view, setView] = useState<ViewMode>("week");
@@ -312,6 +331,19 @@ export function CalendarTab({
   });
   const [togglingMainId, setTogglingMainId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Time Travel ("Z") modal, Searchable Shortcuts Drawer ("?"), and 2-key chord buffer ("G"/"Y")
+  const [travelOpen, setTravelOpen] = useState(false);
+  const [travelQuery, setTravelQuery] = useState("");
+  const [travelIdx, setTravelIdx] = useState(0);
+  const travelInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shortcutsQuery, setShortcutsQuery] = useState("");
+  const shortcutsInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [pendingChord, setPendingChord] = useState<"g" | "y" | null>(null);
+  const chordTimerRef = useRef<number | null>(null);
 
   // Keep mini-month synced whenever the main grid moves to a new month.
   useEffect(() => {
@@ -393,6 +425,12 @@ export function CalendarTab({
     const base = new Date(Date.UTC(anchorDate.year, anchorDate.month, anchorDate.day, 12));
     if (view === "day") {
       return [{ year: anchorDate.year, month: anchorDate.month, day: anchorDate.day }];
+    }
+    if (view === "4day") {
+      return Array.from({ length: 4 }, (_, i) => {
+        const d = new Date(base.getTime() + i * 86400_000);
+        return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+      });
     }
     if (view === "week") {
       const dow = base.getUTCDay(); // 0=Sun..6=Sat
@@ -686,6 +724,10 @@ export function CalendarTab({
           const d = new Date(Date.UTC(cur.year, cur.month, cur.day + delta, 12));
           return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
         }
+        if (view === "4day") {
+          const d = new Date(Date.UTC(cur.year, cur.month, cur.day + delta * 4, 12));
+          return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+        }
         if (view === "week") {
           const d = new Date(Date.UTC(cur.year, cur.month, cur.day + delta * 7, 12));
           return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
@@ -769,47 +811,53 @@ export function CalendarTab({
     window.setTimeout(() => nlpInputRef.current?.focus(), 0);
   }
 
-  function openEditDraft(ev: CalendarEventItem) {
-    const sp = getZonedParts(ev.start_utc, primaryTZ);
-    const ep = getZonedParts(ev.end_utc, primaryTZ);
-    const baseYMD = formatDayYMD(sp.year, sp.month, sp.day);
-    const sMin = sp.hour * 60 + sp.minute;
-    const eMin = ep.hour * 60 + ep.minute;
-    let conf: DraftInspectorState["conferencing"] = "";
-    if (ev.meeting_url) {
-      if (ev.meeting_url.includes("meet.google.com")) conf = "google_meet";
-      else if (ev.meeting_url.includes("zoom.us")) conf = "zoom";
-      else if (ev.meeting_url.includes("teams.microsoft.com")) conf = "teams";
-      else conf = "custom";
-    }
-    setInspected(null);
-    setAttendeeInput("");
-    setDraft({
-      mode: "edit",
-      eventId: ev.event_id,
-      nlpText: "",
-      ignoredTokenIds: [],
-      tokens: [],
-      baseDateYMD: baseYMD,
-      baseStartMin: sMin,
-      baseEndMin: Math.max(sMin + 15, eMin),
-      locked: {},
-      title: ev.title,
-      calendarId: ev.calendar_id,
-      dateStr: baseYMD,
-      startTime: minToHHMM(sMin),
-      endTime: minToHHMM(Math.max(sMin + 15, eMin)),
-      allDay: ev.all_day,
-      timezone: ev.timezone || primaryTZ,
-      location: ev.location || "",
-      conferencing: conf,
-      meetingUrl: ev.meeting_url || "",
-      attendees: (ev.attendees || []).map((a) => ({ name: a.name || undefined, email: a.email })),
-      description: ev.description || "",
-      rrule: ev.rrule || "",
-      busy: ev.busy === "free" ? "free" : "busy",
-    });
-  }
+  const openEditDraft = useCallback(
+    (ev: CalendarEventItem, focusNLP = false) => {
+      const sp = getZonedParts(ev.start_utc, primaryTZ);
+      const ep = getZonedParts(ev.end_utc, primaryTZ);
+      const baseYMD = formatDayYMD(sp.year, sp.month, sp.day);
+      const sMin = sp.hour * 60 + sp.minute;
+      const eMin = ep.hour * 60 + ep.minute;
+      let conf: DraftInspectorState["conferencing"] = "";
+      if (ev.meeting_url) {
+        if (ev.meeting_url.includes("meet.google.com")) conf = "google_meet";
+        else if (ev.meeting_url.includes("zoom.us")) conf = "zoom";
+        else if (ev.meeting_url.includes("teams.microsoft.com")) conf = "teams";
+        else conf = "custom";
+      }
+      setInspected(null);
+      setAttendeeInput("");
+      setDraft({
+        mode: "edit",
+        eventId: ev.event_id,
+        nlpText: "",
+        ignoredTokenIds: [],
+        tokens: [],
+        baseDateYMD: baseYMD,
+        baseStartMin: sMin,
+        baseEndMin: Math.max(sMin + 15, eMin),
+        locked: focusNLP ? { title: true, location: true, attendees: true, conferencing: true } : {},
+        title: ev.title,
+        calendarId: ev.calendar_id,
+        dateStr: baseYMD,
+        startTime: minToHHMM(sMin),
+        endTime: minToHHMM(Math.max(sMin + 15, eMin)),
+        allDay: ev.all_day,
+        timezone: ev.timezone || primaryTZ,
+        location: ev.location || "",
+        conferencing: conf,
+        meetingUrl: ev.meeting_url || "",
+        attendees: (ev.attendees || []).map((a) => ({ name: a.name || undefined, email: a.email })),
+        description: ev.description || "",
+        rrule: ev.rrule || "",
+        busy: ev.busy === "free" ? "free" : "busy",
+      });
+      if (focusNLP) {
+        window.setTimeout(() => nlpInputRef.current?.focus(), 0);
+      }
+    },
+    [primaryTZ],
+  );
 
   // Apply Vimcal live NLP parsing to the open draft + auto-pan calendar grid to match ghost block!
   const applyNLPToDraft = useCallback(
@@ -984,12 +1032,184 @@ export function CalendarTab({
     return { startUTC, endUTC, startMin, endMin, conflicts };
   }, [draft, primaryTZ, visibleEvents, mainCalIds]);
 
-  // Vimcal keyboard shortcuts (C, V, /, T, J/K, D/W/M, S, Cmd+K, Escape)
+  // Time Travel ("Z") helpers & filtered IANA zone list
+  const allTravelZones = useMemo(() => getAllTravelZones(), []);
+  const filteredTravelZones = useMemo(() => {
+    const q = travelQuery.trim().toLowerCase();
+    if (!q) return allTravelZones.slice(0, 18);
+    return allTravelZones.filter((z) => z.searchText.includes(q)).slice(0, 24);
+  }, [allTravelZones, travelQuery]);
+
+  const openTimeTravel = useCallback(() => {
+    setCmdOpen(false);
+    setSearchOpen(false);
+    setShortcutsOpen(false);
+    setTravelQuery("");
+    setTravelIdx(0);
+    setTravelOpen(true);
+    window.setTimeout(() => travelInputRef.current?.focus(), 0);
+  }, []);
+
+  const selectTravelTZ = useCallback(
+    (tz: string | null) => {
+      setTravelOpen(false);
+      if (!tz || tz === homeTZ) {
+        setTravelTZ(null);
+        flashToast(`Returned to home timezone (${shortTZLabel(homeTZ)})`);
+        return;
+      }
+      setTravelTZ(tz);
+      setLastTravelTZ(tz);
+      try {
+        localStorage.setItem("visical-last-travel-tz", tz);
+      } catch {}
+      flashToast(`✈ Time Traveling in ${tz} (${shortTZLabel(tz)})`);
+    },
+    [homeTZ, flashToast],
+  );
+
+  const toggleTravelHome = useCallback(() => {
+    if (travelTZ) {
+      setTravelTZ(null);
+      flashToast(`Switched back to home (${shortTZLabel(homeTZ)})`);
+    } else if (lastTravelTZ && lastTravelTZ !== homeTZ) {
+      setTravelTZ(lastTravelTZ);
+      flashToast(`✈ Time Traveling in ${lastTravelTZ} (${shortTZLabel(lastTravelTZ)})`);
+    } else {
+      openTimeTravel();
+    }
+  }, [travelTZ, lastTravelTZ, homeTZ, flashToast, openTimeTravel]);
+
+  const toggleFocusMode = useCallback(() => {
+    const entering = !sidebarCollapsed || showRail;
+    if (entering) {
+      onSetSidebarCollapsed?.(true);
+      setShowRail(false);
+      flashToast("Focus Mode ON (press 0 to exit)");
+    } else {
+      onSetSidebarCollapsed?.(false);
+      setShowRail(true);
+      flashToast("Focus Mode OFF");
+    }
+  }, [sidebarCollapsed, showRail, onSetSidebarCollapsed, flashToast]);
+
+  const openShortcutsDrawer = useCallback(() => {
+    setCmdOpen(false);
+    setSearchOpen(false);
+    setTravelOpen(false);
+    setShortcutsQuery("");
+    setShortcutsOpen((v) => {
+      const next = !v;
+      if (next) window.setTimeout(() => shortcutsInputRef.current?.focus(), 0);
+      return next;
+    });
+  }, []);
+
+  const copyEventVideo = useCallback(
+    (target: CalendarEventItem | null) => {
+      const ev = target || upNextEvent;
+      if (!ev?.meeting_url) {
+        flashToast("No video conferencing link on this event.");
+        return;
+      }
+      navigator.clipboard?.writeText(ev.meeting_url).catch(() => {});
+      flashToast(`Copied video link for "${ev.title}"`);
+    },
+    [upNextEvent, flashToast],
+  );
+
+  const copyEventLocation = useCallback(
+    (target: CalendarEventItem | null) => {
+      const ev = target || upNextEvent;
+      if (!ev?.location) {
+        flashToast("No location set on this event.");
+        return;
+      }
+      navigator.clipboard?.writeText(ev.location).catch(() => {});
+      flashToast(`Copied location: ${ev.location}`);
+    },
+    [upNextEvent, flashToast],
+  );
+
+  const openEventLocation = useCallback(
+    (target: CalendarEventItem | null) => {
+      const ev = target || upNextEvent;
+      if (!ev?.location) {
+        flashToast("No location set on this event.");
+        return;
+      }
+      const loc = ev.location.trim();
+      const url = /^https?:\/\//i.test(loc)
+        ? loc
+        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc)}`;
+      window.open(url, "_blank", "noopener,noreferrer");
+      flashToast(`Opened location: ${loc}`);
+    },
+    [upNextEvent, flashToast],
+  );
+
+  const emailEventGuests = useCallback(
+    (target: CalendarEventItem | null) => {
+      const ev = target || upNextEvent;
+      const emails = (ev?.attendees || [])
+        .map((a) => a.email)
+        .filter((em) => em && em.toLowerCase() !== (account.email || "").toLowerCase());
+      if (!ev || emails.length === 0) {
+        flashToast("No other attendees to email on this event.");
+        return;
+      }
+      const subject = encodeURIComponent(ev.title);
+      window.location.href = `mailto:${emails.join(",")}?subject=${subject}`;
+    },
+    [upNextEvent, account.email, flashToast],
+  );
+
+  const stepNeighborEvent = useCallback(
+    (dir: -1 | 1) => {
+      if (!inspected) return;
+      const sorted = [...visibleEvents]
+        .filter((e) => e.status !== "cancelled")
+        .sort((a, b) => a.start_utc - b.start_utc || a.end_utc - b.end_utc);
+      const idx = sorted.findIndex((e) => e.id === inspected.id);
+      if (idx === -1) return;
+      const next = sorted[idx + dir];
+      if (!next) return;
+      setInspected(next);
+      const sp = getZonedParts(next.start_utc, primaryTZ);
+      const ymd = formatDayYMD(sp.year, sp.month, sp.day);
+      if (!activeVisibleYMDSet.has(ymd)) {
+        setAnchorDate({ year: sp.year, month: sp.month, day: sp.day });
+      }
+    },
+    [inspected, visibleEvents, primaryTZ, activeVisibleYMDSet],
+  );
+
+  const armChord = useCallback((chord: "g" | "y") => {
+    setPendingChord(chord);
+    if (chordTimerRef.current) window.clearTimeout(chordTimerRef.current);
+    chordTimerRef.current = window.setTimeout(() => {
+      setPendingChord(null);
+      chordTimerRef.current = null;
+    }, 900);
+  }, []);
+
+  const clearChord = useCallback(() => {
+    if (chordTimerRef.current) {
+      window.clearTimeout(chordTimerRef.current);
+      chordTimerRef.current = null;
+    }
+    setPendingChord(null);
+  }, []);
+
+  // Full Vimcal keyboard shortcut & 2-key chord handler
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        clearChord();
         setSearchOpen(false);
+        setTravelOpen(false);
+        setShortcutsOpen(false);
         setCmdOpen((o) => {
           const next = !o;
           if (next) {
@@ -1001,8 +1221,11 @@ export function CalendarTab({
         return;
       }
       if (e.key === "Escape") {
+        clearChord();
         setCmdOpen(false);
         setSearchOpen(false);
+        setTravelOpen(false);
+        setShortcutsOpen(false);
         setInspected(null);
         setDraft(null);
         setTzMenuOpen(false);
@@ -1011,7 +1234,49 @@ export function CalendarTab({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (cmdOpen || searchOpen) return;
+      if (cmdOpen || searchOpen || travelOpen || shortcutsOpen) return;
+
+      const lower = e.key.toLowerCase();
+
+      // Handle second key of a 2-key chord ("G" -> Y/M/N/E, "Y" -> V/L)
+      if (pendingChord) {
+        e.preventDefault();
+        const chord = pendingChord;
+        clearChord();
+        const target = inspected || upNextEvent;
+        if (chord === "g") {
+          if (lower === "y" && target) {
+            void handleRSVP(target, "accepted");
+            flashToast(`RSVP: Yes (${target.title})`);
+          } else if (lower === "m" && target) {
+            void handleRSVP(target, "tentative");
+            flashToast(`RSVP: Maybe (${target.title})`);
+          } else if (lower === "n" && target) {
+            void handleRSVP(target, "declined");
+            flashToast(`RSVP: Declined (${target.title})`);
+          } else if (lower === "e") {
+            emailEventGuests(target);
+          }
+        } else if (chord === "y") {
+          if (lower === "v") copyEventVideo(target);
+          else if (lower === "l") copyEventLocation(target);
+        }
+        return;
+      }
+
+      // Shift+Y -> Open Booking Links (Event Types)
+      if (e.shiftKey && lower === "y") {
+        e.preventDefault();
+        onSwitchTab("event-types");
+        return;
+      }
+
+      // "?" -> Searchable Keyboard Shortcuts Drawer
+      if (e.key === "?") {
+        e.preventDefault();
+        openShortcutsDrawer();
+        return;
+      }
 
       if (e.key === "/") {
         e.preventDefault();
@@ -1019,25 +1284,117 @@ export function CalendarTab({
         return;
       }
 
-      switch (e.key.toLowerCase()) {
+      if (e.key === "'") {
+        e.preventDefault();
+        toggleTravelHome();
+        return;
+      }
+
+      if (e.key === "]") {
+        e.preventDefault();
+        setShowRail((v) => !v);
+        return;
+      }
+
+      if (e.key === "0") {
+        e.preventDefault();
+        toggleFocusMode();
+        return;
+      }
+
+      if (e.key === "4") {
+        e.preventDefault();
+        setView("4day");
+        return;
+      }
+
+      if (e.key === "7") {
+        e.preventDefault();
+        setView("week");
+        return;
+      }
+
+      if ((e.key === "Delete" || e.key === "Backspace") && inspected) {
+        e.preventDefault();
+        void handleDelete(inspected, inspected.recurring && inspected.calendar_source === "native" ? true : false);
+        flashToast(`Deleted "${inspected.title}"`);
+        return;
+      }
+
+      // Neighboring event navigation when an event is inspected
+      if (inspected && (e.key === "ArrowUp" || e.key === "ArrowLeft")) {
+        e.preventDefault();
+        stepNeighborEvent(-1);
+        return;
+      }
+      if (inspected && (e.key === "ArrowDown" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        stepNeighborEvent(1);
+        return;
+      }
+
+      switch (lower) {
+        case "g":
+          e.preventDefault();
+          armChord("g");
+          break;
+        case "y":
+          e.preventDefault();
+          armChord("y");
+          break;
         case "c":
           e.preventDefault();
           openQuickCreate();
           break;
+        case "z":
+          e.preventDefault();
+          openTimeTravel();
+          break;
+        case "n":
+          e.preventDefault();
+          if (upNextEvent) {
+            jumpToEvent(upNextEvent);
+          } else {
+            flashToast("No upcoming events on your Main Calendars.");
+          }
+          break;
         case "v":
           e.preventDefault();
-          joinNextMeeting();
+          if (inspected?.meeting_url) {
+            window.open(inspected.meeting_url, "_blank", "noopener,noreferrer");
+            flashToast(`Joining "${inspected.title}"…`);
+          } else {
+            joinNextMeeting();
+          }
+          break;
+        case "l":
+          e.preventDefault();
+          openEventLocation(inspected);
+          break;
+        case "e":
+          if (inspected) {
+            e.preventDefault();
+            openEditDraft(inspected, false);
+          }
+          break;
+        case "r":
+          if (inspected) {
+            e.preventDefault();
+            openEditDraft(inspected, true);
+          }
           break;
         case "t":
           e.preventDefault();
           jumpToday();
           break;
         case "j":
+        case "i":
         case "arrowright":
           e.preventDefault();
           stepPeriod(1);
           break;
         case "k":
+        case "u":
         case "arrowleft":
           e.preventDefault();
           stepPeriod(-1);
@@ -1055,6 +1412,7 @@ export function CalendarTab({
           setView("month");
           break;
         case "s":
+        case "a":
           e.preventDefault();
           setSlotsMode((v) => !v);
           setShowRail(true);
@@ -1063,7 +1421,34 @@ export function CalendarTab({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cmdOpen, searchOpen, openQuickCreate, joinNextMeeting, openSearch, jumpToday, stepPeriod]);
+  }, [
+    cmdOpen,
+    searchOpen,
+    travelOpen,
+    shortcutsOpen,
+    pendingChord,
+    inspected,
+    upNextEvent,
+    armChord,
+    clearChord,
+    openQuickCreate,
+    openTimeTravel,
+    openShortcutsDrawer,
+    toggleTravelHome,
+    toggleFocusMode,
+    joinNextMeeting,
+    openSearch,
+    openEditDraft,
+    openEventLocation,
+    copyEventVideo,
+    copyEventLocation,
+    emailEventGuests,
+    stepNeighborEvent,
+    jumpToday,
+    stepPeriod,
+    onSwitchTab,
+    flashToast,
+  ]);
 
   // Global pointer tracking for drag-to-create, drag-to-move, drag-to-resize
   useEffect(() => {
@@ -1339,12 +1724,19 @@ export function CalendarTab({
   const cmdItems = useMemo(() => {
     const all = [
       { id: "new", label: "New event (natural language)", kbd: "C", run: () => openQuickCreate() },
+      { id: "travel", label: travelTZ ? `Time Travel (currently ${travelTZ})` : "Time Travel to another timezone", kbd: "Z", run: () => openTimeTravel() },
+      ...(travelTZ
+        ? [{ id: "travel-home", label: `Return to home timezone (${homeTZ})`, kbd: "'", run: () => selectTravelTZ(null) }]
+        : []),
       { id: "search", label: "Search events (Main Calendars first)", kbd: "/", run: () => openSearch() },
       { id: "join", label: "Join next Main Calendar video meeting", kbd: "V", run: () => joinNextMeeting() },
       { id: "slots", label: slotsMode ? "Exit Slots drag mode" : "Enter Slots drag mode (offer times)", kbd: "S", run: () => { setSlotsMode((v) => !v); setShowRail(true); } },
+      { id: "focus", label: "Toggle Focus Mode (hide sidebars)", kbd: "0", run: () => toggleFocusMode() },
+      { id: "shortcuts", label: "Keyboard Shortcuts cheat sheet", kbd: "?", run: () => openShortcutsDrawer() },
       { id: "today", label: "Jump to Today", kbd: "T", run: () => jumpToday() },
       { id: "day", label: "Switch to Day view", kbd: "D", run: () => setView("day") },
-      { id: "week", label: "Switch to Week view", kbd: "W", run: () => setView("week") },
+      { id: "4day", label: "Switch to 4-day view", kbd: "4", run: () => setView("4day") },
+      { id: "week", label: "Switch to Week (7-day) view", kbd: "W", run: () => setView("week") },
       { id: "month", label: "Switch to Month view", kbd: "M", run: () => setView("month") },
       {
         id: "sync",
@@ -1358,17 +1750,44 @@ export function CalendarTab({
           await onRefreshWorkspace();
         },
       },
-      { id: "nav-et", label: "Go to Event Types", kbd: "2", run: () => onSwitchTab("event-types") },
-      { id: "nav-bk", label: "Go to Bookings", kbd: "4", run: () => onSwitchTab("bookings") },
+      { id: "nav-et", label: "Go to Event Types / Booking Links", kbd: "⇧Y", run: () => onSwitchTab("event-types") },
+      { id: "nav-bk", label: "Go to Bookings", kbd: "", run: () => onSwitchTab("bookings") },
       { id: "nav-cal", label: "Go to Calendar Connections", kbd: "5", run: () => onSwitchTab("calendars") },
-      { id: "nav-set", label: "Go to Settings & Branding", kbd: "", run: () => onSwitchTab("settings") },
+      { id: "nav-set", label: "Go to Settings & Branding", kbd: "⌘,", run: () => onSwitchTab("settings") },
     ];
     const q = cmdQuery.trim().toLowerCase();
     if (!q) return all;
     return all.filter((item) => item.label.toLowerCase().includes(q));
-  }, [cmdQuery, slotsMode, connections, openQuickCreate, openSearch, joinNextMeeting, jumpToday, loadCalendarData, onRefreshWorkspace, onSwitchTab]);
+  }, [
+    cmdQuery,
+    slotsMode,
+    travelTZ,
+    homeTZ,
+    connections,
+    openQuickCreate,
+    openTimeTravel,
+    selectTravelTZ,
+    openSearch,
+    joinNextMeeting,
+    toggleFocusMode,
+    openShortcutsDrawer,
+    jumpToday,
+    loadCalendarData,
+    onRefreshWorkspace,
+    onSwitchTab,
+  ]);
 
-  const gutterZones = useMemo(() => [...pinnedTZs.filter((z) => z !== primaryTZ), primaryTZ], [pinnedTZs, primaryTZ]);
+  // When Time Traveling, automatically map homeTZ side-by-side next to travelTZ in the gutter!
+  const gutterZones = useMemo(() => {
+    const extras: string[] = [];
+    if (travelTZ && homeTZ !== travelTZ) {
+      extras.push(homeTZ);
+    }
+    for (const z of pinnedTZs) {
+      if (z !== primaryTZ && !extras.includes(z)) extras.push(z);
+    }
+    return [...extras, primaryTZ];
+  }, [pinnedTZs, primaryTZ, travelTZ, homeTZ]);
 
   // Reference UTC midnight for first visible day (used to compute relative hour labels across pinned timezones)
   const gutterRefDayUTC = useMemo(() => {
@@ -1400,9 +1819,15 @@ export function CalendarTab({
           {loading && <span className="muted mono" style={{ fontSize: 11 }}>syncing…</span>}
         </div>
 
-        {/* Live Up Next HUD (Main Calendars) or transient toast */}
+        {/* Live Up Next HUD (Main Calendars), Chord prompt, or transient toast */}
         <div className="vcal-tb-center">
-          {toastMsg ? (
+          {pendingChord ? (
+            <div className="vcal-toast-pill mono">
+              {pendingChord === "g"
+                ? "G → Y (Yes) · M (Maybe) · N (No) · E (Email)"
+                : "Y → V (Copy video) · L (Copy location)"}
+            </div>
+          ) : toastMsg ? (
             <div className="vcal-toast-pill">{toastMsg}</div>
           ) : upNextEvent ? (
             <div className="vcal-upnext">
@@ -1440,6 +1865,15 @@ export function CalendarTab({
         <div className="vcal-tb-right">
           <button
             type="button"
+            className={`btn btn-sm ${travelTZ ? "btn-primary" : ""}`}
+            onClick={openTimeTravel}
+            title="Time Travel to another timezone (Z) — also formats Slots in their time"
+          >
+            ✈ {travelTZ ? shortTZLabel(travelTZ) : "Travel"} <kbd className="kbd" style={{ marginLeft: 4 }}>Z</kbd>
+          </button>
+
+          <button
+            type="button"
             className="btn btn-sm"
             onClick={openSearch}
             title="Search events across Main & all calendars (/)"
@@ -1454,20 +1888,27 @@ export function CalendarTab({
               setSlotsMode((v) => !v);
               setShowRail(true);
             }}
-            title="Drag open times right on your calendar to copy booking links (S)"
+            title="Drag open times right on your calendar to copy booking links (S or A)"
           >
             {slotsMode ? "Slots ON" : "Slots"} <kbd className="kbd" style={{ marginLeft: 4 }}>S</kbd>
           </button>
 
           <div className="segmented">
-            {(["day", "week", "month"] as ViewMode[]).map((m) => (
+            {(
+              [
+                ["day", "Day"],
+                ["4day", "4d"],
+                ["week", "Week"],
+                ["month", "Month"],
+              ] as Array<[ViewMode, string]>
+            ).map(([m, label]) => (
               <button
                 key={m}
                 type="button"
                 className={`seg-btn ${view === m ? "active" : ""}`}
                 onClick={() => setView(m)}
               >
-                {m.charAt(0).toUpperCase() + m.slice(1)}
+                {label}
               </button>
             ))}
           </div>
@@ -1475,6 +1916,14 @@ export function CalendarTab({
           <Button className="btn btn-sm btn-primary" onClick={openQuickCreate} title="Quick create (C)">
             + New
           </Button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={openShortcutsDrawer}
+            title="Keyboard shortcuts (?)"
+          >
+            ?
+          </button>
           <button
             type="button"
             className="btn btn-sm"
@@ -1491,7 +1940,7 @@ export function CalendarTab({
             type="button"
             className="btn btn-sm"
             onClick={() => setShowRail((v) => !v)}
-            title="Toggle calendars sidebar"
+            title="Toggle right panel (])"
           >
             {showRail ? "Hide rail" : "Calendars"}
           </button>
@@ -1501,14 +1950,41 @@ export function CalendarTab({
       {/* Main split: Calendar Canvas + Collapsible Right Rail */}
       <div className="vcal-body">
         <div className="vcal-canvas">
+          {travelTZ && (
+            <div className="vcal-travel-banner">
+              <span>
+                <strong>✈ Time Travel:</strong> {travelTZ} ({shortTZLabel(travelTZ)},{" "}
+                {formatHourDelta(travelTZ, homeTZ, nowSec)}) — mapped alongside your home{" "}
+                <strong>{shortTZLabel(homeTZ)}</strong>
+                {slotsMode ? " · Slots are formatted in their timezone" : ""}
+              </span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button type="button" className="btn btn-sm" onClick={openTimeTravel}>
+                  Change (Z)
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => selectTravelTZ(null)}>
+                  Return home (&apos;)
+                </button>
+              </div>
+            </div>
+          )}
+
           {slotsMode && (
             <div className="vcal-slots-banner">
               <span>
-                <strong>Slots mode:</strong> Drag across any open times below to add one-click booking links to your email snippet.
+                <strong>Slots mode ({shortTZLabel(primaryTZ)}):</strong> Drag across open times below to offer one-click booking links
+                {travelTZ ? ` in ${travelTZ} time` : ""}.
               </span>
-              <button type="button" className="btn btn-sm" onClick={() => setSlotsMode(false)}>
-                Done (S)
-              </button>
+              <div style={{ display: "flex", gap: 6 }}>
+                {!travelTZ && (
+                  <button type="button" className="btn btn-sm" onClick={openTimeTravel}>
+                    ✈ Offer in their TZ (Z)
+                  </button>
+                )}
+                <button type="button" className="btn btn-sm" onClick={() => setSlotsMode(false)}>
+                  Done (S)
+                </button>
+              </div>
             </div>
           )}
 
@@ -2676,15 +3152,18 @@ export function CalendarTab({
             <div className="vcal-rail-section vcal-shortcuts-box">
               <div className="vcal-rail-head">
                 <strong>Shortcuts</strong>
+                <button type="button" className="vcal-rail-link" onClick={openShortcutsDrawer}>
+                  All (?)
+                </button>
               </div>
               <div className="vcal-kbd-list">
                 <div><span>New event (NLP)</span><kbd className="kbd">C</kbd></div>
+                <div><span>Time Travel</span><kbd className="kbd">Z</kbd></div>
                 <div><span>Join next meeting</span><kbd className="kbd">V</kbd></div>
                 <div><span>Search events</span><kbd className="kbd">/</kbd></div>
                 <div><span>Slots overlay</span><kbd className="kbd">S</kbd></div>
-                <div><span>Today</span><kbd className="kbd">T</kbd></div>
-                <div><span>Prev / Next</span><span><kbd className="kbd">K</kbd> <kbd className="kbd">J</kbd></span></div>
-                <div><span>Command palette</span><kbd className="kbd">⌘K</kbd></div>
+                <div><span>Focus Mode</span><kbd className="kbd">0</kbd></div>
+                <div><span>All shortcuts</span><kbd className="kbd">?</kbd></div>
               </div>
             </div>
           </aside>
@@ -2775,6 +3254,143 @@ export function CalendarTab({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Time Travel Picker Modal ("Z") */}
+      {travelOpen && (
+        <div className="vcal-modal-backdrop" onClick={() => setTravelOpen(false)}>
+          <div className="vcal-modal vcal-cmd-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="vcal-modal-head">
+              <strong>✈ Time Travel</strong>
+              <span className="muted" style={{ fontSize: 11.5 }}>
+                Map another timezone onto your grid &amp; Slots
+              </span>
+            </div>
+            <input
+              ref={travelInputRef}
+              className="input vcal-quick-input"
+              placeholder='Search city or timezone (e.g. "London", "Tokyo", "EST", "Berlin")…'
+              value={travelQuery}
+              onChange={(e) => {
+                setTravelQuery(e.target.value);
+                setTravelIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setTravelIdx((i) => Math.min(Math.max(0, filteredTravelZones.length - 1), i + 1));
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setTravelIdx((i) => Math.max(0, i - 1));
+                } else if (e.key === "Enter" && filteredTravelZones[travelIdx]) {
+                  e.preventDefault();
+                  selectTravelTZ(filteredTravelZones[travelIdx].tz);
+                }
+              }}
+            />
+            {travelTZ && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ alignSelf: "flex-start" }}
+                onClick={() => selectTravelTZ(null)}
+              >
+                ← Return to home ({homeTZ})
+              </button>
+            )}
+            <div className="vcal-cmd-list">
+              {filteredTravelZones.map((z, idx) => {
+                const isActive = (travelTZ || homeTZ) === z.tz;
+                const isHome = z.tz === homeTZ;
+                return (
+                  <button
+                    key={z.tz}
+                    type="button"
+                    className={`vcal-travel-item ${idx === travelIdx ? "active" : ""}`}
+                    onMouseEnter={() => setTravelIdx(idx)}
+                    onClick={() => selectTravelTZ(z.tz)}
+                  >
+                    <div className="vcal-travel-left">
+                      <strong>
+                        {z.city} {isHome ? "(Home)" : ""} {isActive ? "✓" : ""}
+                      </strong>
+                      <span className="muted mono" style={{ fontSize: 11 }}>
+                        {z.tz}
+                      </span>
+                    </div>
+                    <div className="vcal-travel-right mono">
+                      <span>{formatZoneLiveClock(z.tz, nowSec, hour12)}</span>
+                      <span className="muted" style={{ fontSize: 10.5 }}>
+                        {formatHourDelta(z.tz, homeTZ, nowSec)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Searchable Keyboard Shortcuts Drawer ("?") — Vimcal-style */}
+      {shortcutsOpen && (
+        <div className="vcal-shortcuts-backdrop" onClick={() => setShortcutsOpen(false)}>
+          <aside className="vcal-shortcuts-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="vcal-shortcuts-drawer-head">
+              <strong>Keyboard Shortcuts</strong>
+              <button
+                type="button"
+                className="vcal-inspector-close"
+                title="Close (Esc)"
+                onClick={() => setShortcutsOpen(false)}
+              >
+                &times;
+              </button>
+            </div>
+            <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--border)" }}>
+              <input
+                ref={shortcutsInputRef}
+                className="input"
+                placeholder="Filter shortcuts (e.g. RSVP, Time Travel, Copy)…"
+                value={shortcutsQuery}
+                onChange={(e) => setShortcutsQuery(e.target.value)}
+              />
+            </div>
+            <div className="vcal-shortcuts-drawer-body">
+              {(
+                ["Most frequently used", "Time Travel & Slots", "Navigation", "Events"] as const
+              ).map((section) => {
+                const q = shortcutsQuery.trim().toLowerCase();
+                const items = CALENDAR_SHORTCUTS.filter(
+                  (s) =>
+                    s.section === section &&
+                    (!q || s.label.toLowerCase().includes(q) || s.keys.join(" ").toLowerCase().includes(q)),
+                );
+                if (items.length === 0) return null;
+                return (
+                  <div key={section} className="vcal-sc-group">
+                    <div className="vcal-sc-group-title">{section}</div>
+                    {items.map((item) => (
+                      <div key={item.label} className="vcal-sc-row">
+                        <span>{item.label}</span>
+                        <span className="vcal-sc-keys">
+                          {item.keys.map((k, i) => (
+                            <React.Fragment key={`${item.label}-${k}-${i}`}>
+                              {i > 0 && item.joiner && (
+                                <span className="vcal-sc-joiner">{item.joiner}</span>
+                              )}
+                              <kbd className="kbd">{k}</kbd>
+                            </React.Fragment>
+                          ))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
         </div>
       )}
 
