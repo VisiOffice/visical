@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+**/node_modules
+web/dist
+site/dist
+site/.astro
+packages/booking/dist
+*.db
+*.db-wal
+*.db-shm
+deploy
