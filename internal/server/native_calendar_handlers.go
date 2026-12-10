@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/VisiOffice/visical/internal/auth"
+	"github.com/VisiOffice/visical/internal/calendar"
 	"github.com/VisiOffice/visical/internal/calrrule"
 	"github.com/VisiOffice/visical/internal/core"
 	"github.com/VisiOffice/visical/internal/notify"
@@ -293,9 +294,36 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request, p *aut
 		return
 	}
 
+	// Collect recurring-series occurrence exceptions ("<masterExternalID>@<origStartUTC>") so
+	// modified single instances don't duplicate the master series' original slot.
+	overridden := map[string]map[int64]bool{}
+	for _, ev := range rawEvents {
+		if ev.RecurrenceID == "" {
+			continue
+		}
+		if at := strings.LastIndexByte(ev.RecurrenceID, '@'); at > 0 {
+			masterExtID := ev.RecurrenceID[:at]
+			if origStart, parseErr := strconv.ParseInt(ev.RecurrenceID[at+1:], 10, 64); parseErr == nil && origStart > 0 {
+				if overridden[masterExtID] == nil {
+					overridden[masterExtID] = map[int64]bool{}
+				}
+				overridden[masterExtID][origStart] = true
+			}
+		}
+	}
+
 	expanded := make([]expandedEventResp, 0, len(rawEvents))
 	for _, ev := range rawEvents {
-		insts, err := calrrule.Expand(ev.StartUTC, ev.EndUTC, ev.Timezone, ev.RRule, ev.ExDates, rangeStart.Unix(), rangeEnd.Unix())
+		exdates := ev.ExDates
+		if ev.RRule != "" && ev.ExternalEventID != "" && len(overridden[ev.ExternalEventID]) > 0 {
+			merged := make([]int64, 0, len(ev.ExDates)+len(overridden[ev.ExternalEventID]))
+			merged = append(merged, ev.ExDates...)
+			for origStart := range overridden[ev.ExternalEventID] {
+				merged = append(merged, origStart)
+			}
+			exdates = merged
+		}
+		insts, err := calrrule.Expand(ev.StartUTC, ev.EndUTC, ev.Timezone, ev.RRule, exdates, rangeStart.Unix(), rangeEnd.Unix())
 		if err != nil {
 			continue
 		}
@@ -444,6 +472,7 @@ func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request, p *au
 	}
 
 	calID := strings.TrimSpace(in.CalendarID)
+	externalTarget := false
 	if calID == "" {
 		defCal, err := s.store.EnsureDefaultNativeCalendar(r.Context(), p.Account.ID, p.Account.Timezone)
 		if err != nil {
@@ -452,9 +481,17 @@ func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request, p *au
 		}
 		calID = defCal.ID
 	} else {
-		cal, err := s.store.GetNativeCalendarByID(r.Context(), calID)
-		if err != nil || cal.AccountID != p.Account.ID {
-			writeErr(w, http.StatusNotFound, "native calendar not found")
+		if cal, err := s.store.GetNativeCalendarByID(r.Context(), calID); err == nil && cal.AccountID == p.Account.ID {
+			calID = cal.ID
+		} else if extCal, extErr := s.store.GetCalendarByID(r.Context(), calID); extErr == nil {
+			conn, cErr := s.store.GetConnectionByID(r.Context(), extCal.ConnectionID)
+			if cErr != nil || conn.AccountID != p.Account.ID {
+				writeErr(w, http.StatusNotFound, "calendar not found")
+				return
+			}
+			externalTarget = true
+		} else {
+			writeErr(w, http.StatusNotFound, "calendar not found")
 			return
 		}
 	}
@@ -478,6 +515,18 @@ func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request, p *au
 		OrganizerEmail: p.Account.Email,
 		Attendees:      atts,
 		RSVPStatus:     "accepted",
+	}
+	if externalTarget {
+		if s.cal == nil {
+			writeErr(w, http.StatusServiceUnavailable, "calendar providers not configured")
+			return
+		}
+		if err := s.cal.CreateExternalEvent(r.Context(), p.Account.ID, calID, ev); err != nil {
+			writeErr(w, http.StatusBadGateway, "failed to create event on connected calendar: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, ev)
+		return
 	}
 	if err := s.store.CreateCalendarEvent(r.Context(), ev, p.Actor()); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -601,6 +650,36 @@ func (s *Server) handleUpdateEvent(w http.ResponseWriter, r *http.Request, p *au
 		}
 		ev.Attendees = atts
 	}
+	if ev.CalendarSource != "native" && s.cal != nil {
+		patch := calendar.FullEventPatch{
+			Title:       in.Title,
+			Description: in.Description,
+			Location:    in.Location,
+			AllDay:      &ev.AllDay,
+			Timezone:    &ev.Timezone,
+			RRule:       in.RRule,
+			Busy:        in.Busy,
+		}
+		if in.StartUTC != nil {
+			st := time.Unix(ev.StartUTC, 0).UTC()
+			patch.StartUTC = &st
+		}
+		if in.EndUTC != nil {
+			en := time.Unix(ev.EndUTC, 0).UTC()
+			patch.EndUTC = &en
+		}
+		if in.Attendees != nil {
+			calAtts := make([]calendar.EventAttendee, 0, len(ev.Attendees))
+			for _, a := range ev.Attendees {
+				calAtts = append(calAtts, calendar.EventAttendee{Name: a.Name, Email: a.Email})
+			}
+			patch.Attendees = &calAtts
+		}
+		if err := s.cal.UpdateExternalEvent(r.Context(), p.Account.ID, ev, patch); err != nil {
+			writeErr(w, http.StatusBadGateway, "failed to update event on connected calendar: "+err.Error())
+			return
+		}
+	}
 	if err := s.store.UpdateCalendarEvent(r.Context(), ev, p.Actor()); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -638,6 +717,12 @@ func (s *Server) handleDeleteEvent(w http.ResponseWriter, r *http.Request, p *au
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "excluded_occurrence": occStart})
 		return
 	}
+	if ev.CalendarSource != "native" && s.cal != nil {
+		if err := s.cal.DeleteExternalEvent(r.Context(), p.Account.ID, ev); err != nil {
+			writeErr(w, http.StatusBadGateway, "failed to delete event on connected calendar: "+err.Error())
+			return
+		}
+	}
 	if err := s.store.DeleteCalendarEvent(r.Context(), ev.ID, p.Account.ID, p.Actor()); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -662,6 +747,12 @@ func (s *Server) handleRSVPEvent(w http.ResponseWriter, r *http.Request, p *auth
 	if st != "accepted" && st != "tentative" && st != "declined" {
 		writeErr(w, http.StatusBadRequest, "status must be 'accepted', 'tentative', or 'declined'")
 		return
+	}
+	if ev.CalendarSource != "native" && s.cal != nil {
+		if err := s.cal.RSVPExternalEvent(r.Context(), p.Account.ID, ev, st); err != nil {
+			writeErr(w, http.StatusBadGateway, "failed to update RSVP on connected calendar: "+err.Error())
+			return
+		}
 	}
 	ev.RSVPStatus = st
 	for i := range ev.Attendees {

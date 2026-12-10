@@ -459,6 +459,9 @@ type Store interface {
 	DeleteNativeCalendar(ctx context.Context, id, accountID string, actor Actor) error
 
 	CreateCalendarEvent(ctx context.Context, ev *CalendarEvent, actor Actor) error
+	UpsertSyncedCalendarEvent(ctx context.Context, ev *CalendarEvent) error
+	DeleteSyncedCalendarEventByExternalID(ctx context.Context, accountID, calendarSource, calendarID, externalEventID string) error
+	DeleteSyncedEventsForCalendar(ctx context.Context, accountID, calendarSource, calendarID string) error
 	GetCalendarEventByID(ctx context.Context, id string) (*CalendarEvent, error)
 	ListCalendarEventsInRange(ctx context.Context, accountID, calendarID string, rangeStartUTC, rangeEndUTC int64) ([]CalendarEvent, error)
 	ListCalendarEventsByCalendar(ctx context.Context, calendarID string) ([]CalendarEvent, error)

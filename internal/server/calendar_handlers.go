@@ -93,7 +93,13 @@ func (s *Server) handleFinishCalendarConnect(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleDeleteConnection(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-	if err := s.store.DeleteConnection(r.Context(), r.PathValue("id"), p.Account.ID, p.Actor()); err != nil {
+	connID := r.PathValue("id")
+	if conn, err := s.store.GetConnectionByID(r.Context(), connID); err == nil && conn.AccountID == p.Account.ID {
+		for _, cal := range conn.Calendars {
+			_ = s.store.DeleteSyncedEventsForCalendar(r.Context(), p.Account.ID, conn.Provider, cal.ID)
+		}
+	}
+	if err := s.store.DeleteConnection(r.Context(), connID, p.Account.ID, p.Actor()); err != nil {
 		writeErr(w, http.StatusNotFound, "connection not found")
 		return
 	}

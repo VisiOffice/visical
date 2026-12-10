@@ -260,13 +260,29 @@ func (g *GoogleProvider) CreateEvent(ctx context.Context, accessToken, calendarI
 			"displayName": a.Name,
 		})
 	}
+	startObj := map[string]string{"dateTime": ev.StartUTC.UTC().Format(time.RFC3339)}
+	endObj := map[string]string{"dateTime": ev.EndUTC.UTC().Format(time.RFC3339)}
+	if ev.AllDay {
+		startObj = map[string]string{"date": ev.StartUTC.UTC().Format("2006-01-02")}
+		endObj = map[string]string{"date": ev.EndUTC.UTC().Format("2006-01-02")}
+	} else if ev.Timezone != "" {
+		startObj["timeZone"] = ev.Timezone
+		endObj["timeZone"] = ev.Timezone
+	}
 	payload := map[string]any{
 		"summary":     ev.Summary,
 		"description": ev.Description,
 		"location":    ev.Location,
-		"start":       map[string]string{"dateTime": ev.StartUTC.UTC().Format(time.RFC3339)},
-		"end":         map[string]string{"dateTime": ev.EndUTC.UTC().Format(time.RFC3339)},
+		"start":       startObj,
+		"end":         endObj,
 		"attendees":   attendees,
+	}
+	if ev.Busy == "free" {
+		payload["transparency"] = "transparent"
+	}
+	if strings.TrimSpace(ev.RRule) != "" {
+		rule := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(ev.RRule), "RRULE:"), "rrule:")
+		payload["recurrence"] = []string{"RRULE:" + rule}
 	}
 	if ev.ExternalRef != "" {
 		payload["extendedProperties"] = map[string]any{
@@ -322,6 +338,374 @@ func (g *GoogleProvider) UpdateEvent(ctx context.Context, accessToken, calendarI
 	}
 	u := fmt.Sprintf("%s/calendar/v3/calendars/%s/events/%s?sendUpdates=all", g.cfg.APIBaseURL, url.PathEscape(calendarID), url.PathEscape(eventID))
 	return g.doJSON(ctx, http.MethodPatch, u, accessToken, payload, nil)
+}
+
+func (g *GoogleProvider) PatchEvent(ctx context.Context, accessToken, calendarID, eventID string, patch FullEventPatch) error {
+	payload := map[string]any{}
+	if patch.Title != nil {
+		payload["summary"] = *patch.Title
+	}
+	if patch.Description != nil {
+		payload["description"] = *patch.Description
+	}
+	if patch.Location != nil {
+		payload["location"] = *patch.Location
+	}
+	allDay := patch.AllDay != nil && *patch.AllDay
+	tz := ""
+	if patch.Timezone != nil {
+		tz = *patch.Timezone
+	}
+	if patch.StartUTC != nil {
+		if allDay {
+			payload["start"] = map[string]string{"date": patch.StartUTC.UTC().Format("2006-01-02")}
+		} else {
+			m := map[string]string{"dateTime": patch.StartUTC.UTC().Format(time.RFC3339)}
+			if tz != "" {
+				m["timeZone"] = tz
+			}
+			payload["start"] = m
+		}
+	}
+	if patch.EndUTC != nil {
+		if allDay {
+			payload["end"] = map[string]string{"date": patch.EndUTC.UTC().Format("2006-01-02")}
+		} else {
+			m := map[string]string{"dateTime": patch.EndUTC.UTC().Format(time.RFC3339)}
+			if tz != "" {
+				m["timeZone"] = tz
+			}
+			payload["end"] = m
+		}
+	}
+	if patch.Busy != nil {
+		if *patch.Busy == "free" {
+			payload["transparency"] = "transparent"
+		} else {
+			payload["transparency"] = "opaque"
+		}
+	}
+	if patch.RRule != nil {
+		r := strings.TrimSpace(*patch.RRule)
+		if r == "" {
+			payload["recurrence"] = []string{}
+		} else {
+			r = strings.TrimPrefix(strings.TrimPrefix(r, "RRULE:"), "rrule:")
+			payload["recurrence"] = []string{"RRULE:" + r}
+		}
+	}
+	if patch.Attendees != nil {
+		atts := make([]map[string]string, 0, len(*patch.Attendees))
+		for _, a := range *patch.Attendees {
+			atts = append(atts, map[string]string{"email": a.Email, "displayName": a.Name})
+		}
+		payload["attendees"] = atts
+	}
+	if len(payload) == 0 {
+		return nil
+	}
+	u := fmt.Sprintf("%s/calendar/v3/calendars/%s/events/%s?sendUpdates=all", g.cfg.APIBaseURL, url.PathEscape(calendarID), url.PathEscape(eventID))
+	return g.doJSON(ctx, http.MethodPatch, u, accessToken, payload, nil)
+}
+
+func (g *GoogleProvider) RespondToEvent(ctx context.Context, accessToken, calendarID, eventID, selfEmail, rsvpStatus string) error {
+	// Fetch current attendees so we preserve everyone else while updating self responseStatus.
+	uGet := fmt.Sprintf("%s/calendar/v3/calendars/%s/events/%s", g.cfg.APIBaseURL, url.PathEscape(calendarID), url.PathEscape(eventID))
+	var current struct {
+		Attendees []map[string]any `json:"attendees"`
+	}
+	_ = g.doJSON(ctx, http.MethodGet, uGet, accessToken, nil, &current)
+
+	foundSelf := false
+	for i := range current.Attendees {
+		isSelf, _ := current.Attendees[i]["self"].(bool)
+		email, _ := current.Attendees[i]["email"].(string)
+		if isSelf || (selfEmail != "" && strings.EqualFold(email, selfEmail)) {
+			current.Attendees[i]["responseStatus"] = rsvpStatus
+			foundSelf = true
+		}
+	}
+	if !foundSelf && selfEmail != "" {
+		current.Attendees = append(current.Attendees, map[string]any{
+			"email":          selfEmail,
+			"responseStatus": rsvpStatus,
+		})
+	}
+	uPatch := fmt.Sprintf("%s/calendar/v3/calendars/%s/events/%s?sendUpdates=all", g.cfg.APIBaseURL, url.PathEscape(calendarID), url.PathEscape(eventID))
+	return g.doJSON(ctx, http.MethodPatch, uPatch, accessToken, map[string]any{"attendees": current.Attendees}, nil)
+}
+
+func mapGoogleRSVP(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "accepted":
+		return "accepted"
+	case "tentative":
+		return "tentative"
+	case "declined":
+		return "declined"
+	default:
+		return "needs_action"
+	}
+}
+
+func parseGoogleDateOrTime(dateTime, dateStr string) (int64, bool, error) {
+	if strings.TrimSpace(dateTime) != "" {
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(dateTime))
+		if err != nil {
+			return 0, false, err
+		}
+		return t.UTC().Unix(), false, nil
+	}
+	if strings.TrimSpace(dateStr) != "" {
+		t, err := time.Parse("2006-01-02", strings.TrimSpace(dateStr))
+		if err != nil {
+			return 0, false, err
+		}
+		return t.UTC().Unix(), true, nil
+	}
+	return 0, false, errors.New("missing start/end")
+}
+
+// SyncEvents performs incremental sync via Google Calendar syncToken (or initial window sync when empty).
+// Returns ResetRequired=true on HTTP 410 Gone so callers can clear stale state and resync cleanly.
+func (g *GoogleProvider) SyncEvents(ctx context.Context, accessToken, calendarID, syncToken, selfEmail string, windowStart, windowEnd time.Time) (SyncEventsResult, error) {
+	var result SyncEventsResult
+	pageToken := ""
+
+	for {
+		q := url.Values{
+			"singleEvents": {"false"},
+			"showDeleted":  {"true"},
+			"maxResults":   {"250"},
+		}
+		if syncToken != "" {
+			q.Set("syncToken", syncToken)
+		} else {
+			if !windowStart.IsZero() {
+				q.Set("timeMin", windowStart.UTC().Format(time.RFC3339))
+			}
+			if !windowEnd.IsZero() {
+				q.Set("timeMax", windowEnd.UTC().Format(time.RFC3339))
+			}
+		}
+		if pageToken != "" {
+			q.Set("pageToken", pageToken)
+		}
+
+		u := fmt.Sprintf("%s/calendar/v3/calendars/%s/events?%s", g.cfg.APIBaseURL, url.PathEscape(calendarID), q.Encode())
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return SyncEventsResult{}, err
+		}
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+		resp, err := g.cfg.HTTPClient.Do(req)
+		if err != nil {
+			return SyncEventsResult{}, err
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		resp.Body.Close()
+
+		if resp.StatusCode == http.StatusGone {
+			return SyncEventsResult{ResetRequired: true}, nil
+		}
+		if resp.StatusCode >= 300 {
+			return SyncEventsResult{}, fmt.Errorf("google sync events HTTP %d", resp.StatusCode)
+		}
+
+		var out struct {
+			TimeZone      string `json:"timeZone"`
+			NextPageToken string `json:"nextPageToken"`
+			NextSyncToken string `json:"nextSyncToken"`
+			Items         []struct {
+				ID               string `json:"id"`
+				ETag             string `json:"etag"`
+				Status           string `json:"status"`
+				Summary          string `json:"summary"`
+				Description      string `json:"description"`
+				Location         string `json:"location"`
+				Transparency     string `json:"transparency"`
+				HangoutLink      string `json:"hangoutLink"`
+				RecurringEventID string `json:"recurringEventId"`
+				Recurrence       []string `json:"recurrence"`
+				OriginalStartTime *struct {
+					DateTime string `json:"dateTime"`
+					Date     string `json:"date"`
+				} `json:"originalStartTime"`
+				Start struct {
+					DateTime string `json:"dateTime"`
+					Date     string `json:"date"`
+					TimeZone string `json:"timeZone"`
+				} `json:"start"`
+				End struct {
+					DateTime string `json:"dateTime"`
+					Date     string `json:"date"`
+					TimeZone string `json:"timeZone"`
+				} `json:"end"`
+				Organizer *struct {
+					DisplayName string `json:"displayName"`
+					Email       string `json:"email"`
+				} `json:"organizer"`
+				ConferenceData *struct {
+					EntryPoints []struct {
+						EntryPointType string `json:"entryPointType"`
+						URI            string `json:"uri"`
+					} `json:"entryPoints"`
+				} `json:"conferenceData"`
+				Attendees []struct {
+					DisplayName    string `json:"displayName"`
+					Email          string `json:"email"`
+					ResponseStatus string `json:"responseStatus"`
+					Self           bool   `json:"self"`
+				} `json:"attendees"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return SyncEventsResult{}, err
+		}
+
+		for _, item := range out.Items {
+			if item.ID == "" {
+				continue
+			}
+			if item.Status == "cancelled" {
+				ev := SyncedEvent{
+					ExternalID: item.ID,
+					Status:     "cancelled",
+					Deleted:    true,
+				}
+				// Cancelled single occurrence of a recurring master carries recurringEventId + originalStartTime.
+				if item.RecurringEventID != "" && item.OriginalStartTime != nil {
+					if origStart, _, err := parseGoogleDateOrTime(item.OriginalStartTime.DateTime, item.OriginalStartTime.Date); err == nil {
+						ev.RecurrenceID = fmt.Sprintf("%s@%d", item.RecurringEventID, origStart)
+					}
+				}
+				result.Events = append(result.Events, ev)
+				continue
+			}
+
+			stUTC, allDay, err1 := parseGoogleDateOrTime(item.Start.DateTime, item.Start.Date)
+			enUTC, _, err2 := parseGoogleDateOrTime(item.End.DateTime, item.End.Date)
+			if err1 != nil || err2 != nil {
+				continue
+			}
+			if enUTC <= stUTC {
+				if allDay {
+					enUTC = stUTC + 86400
+				} else {
+					enUTC = stUTC + 1800
+				}
+			}
+
+			tz := item.Start.TimeZone
+			if tz == "" {
+				tz = out.TimeZone
+			}
+			if tz == "" {
+				tz = "UTC"
+			}
+
+			rruleStr := ""
+			var exdates []int64
+			for _, rec := range item.Recurrence {
+				upper := strings.ToUpper(strings.TrimSpace(rec))
+				if strings.HasPrefix(upper, "RRULE:") {
+					rruleStr = strings.TrimSpace(rec[6:])
+				} else if strings.HasPrefix(upper, "EXDATE") {
+					if idx := strings.IndexByte(rec, ':'); idx > 0 {
+						for _, tok := range strings.Split(rec[idx+1:], ",") {
+							tok = strings.TrimSpace(tok)
+							if t, err := time.Parse("20060102T150405Z", tok); err == nil {
+								exdates = append(exdates, t.UTC().Unix())
+							}
+						}
+					}
+				}
+			}
+
+			recID := ""
+			if item.RecurringEventID != "" {
+				if item.OriginalStartTime != nil {
+					if origStart, _, err := parseGoogleDateOrTime(item.OriginalStartTime.DateTime, item.OriginalStartTime.Date); err == nil {
+						recID = fmt.Sprintf("%s@%d", item.RecurringEventID, origStart)
+					}
+				}
+				if recID == "" {
+					recID = item.RecurringEventID
+				}
+			}
+
+			meetingURL := strings.TrimSpace(item.HangoutLink)
+			if meetingURL == "" && item.ConferenceData != nil {
+				for _, ep := range item.ConferenceData.EntryPoints {
+					if ep.EntryPointType == "video" && strings.TrimSpace(ep.URI) != "" {
+						meetingURL = strings.TrimSpace(ep.URI)
+						break
+					}
+				}
+			}
+
+			busy := "busy"
+			if strings.EqualFold(item.Transparency, "transparent") {
+				busy = "free"
+			}
+			status := "confirmed"
+			if strings.EqualFold(item.Status, "tentative") {
+				status = "tentative"
+			}
+
+			rsvp := "accepted"
+			atts := make([]store.EventAttendee, 0, len(item.Attendees))
+			for _, a := range item.Attendees {
+				mapped := mapGoogleRSVP(a.ResponseStatus)
+				atts = append(atts, store.EventAttendee{
+					Name:  a.DisplayName,
+					Email: a.Email,
+					RSVP:  mapped,
+				})
+				if a.Self || (selfEmail != "" && strings.EqualFold(a.Email, selfEmail)) {
+					rsvp = mapped
+				}
+			}
+
+			orgName, orgEmail := "", ""
+			if item.Organizer != nil {
+				orgName = item.Organizer.DisplayName
+				orgEmail = item.Organizer.Email
+			}
+
+			result.Events = append(result.Events, SyncedEvent{
+				ExternalID:     item.ID,
+				ETag:           item.ETag,
+				Title:          item.Summary,
+				Description:    item.Description,
+				Location:       item.Location,
+				MeetingURL:     meetingURL,
+				StartUTC:       stUTC,
+				EndUTC:         enUTC,
+				AllDay:         allDay,
+				Timezone:       tz,
+				RRule:          rruleStr,
+				ExDates:        exdates,
+				RecurrenceID:   recID,
+				Status:         status,
+				Busy:           busy,
+				OrganizerName:  orgName,
+				OrganizerEmail: orgEmail,
+				Attendees:      atts,
+				RSVPStatus:     rsvp,
+			})
+		}
+
+		if out.NextSyncToken != "" {
+			result.NextSyncToken = out.NextSyncToken
+		}
+		if out.NextPageToken == "" {
+			break
+		}
+		pageToken = out.NextPageToken
+	}
+
+	return result, nil
 }
 
 func (g *GoogleProvider) DeleteEvent(ctx context.Context, accessToken, calendarID, eventID string) error {

@@ -256,6 +256,9 @@ func (s *Service) SyncCalendars(ctx context.Context, conn *store.Connection) err
 		if write && strings.HasPrefix(s.cfg.PublicURL, "https://") {
 			_ = s.EnsureWatch(ctx, conn, cal)
 		}
+		if cal.CheckConflicts || cal.WriteBookings {
+			_, _ = s.SyncCalendarEvents(ctx, conn, cal)
+		}
 	}
 	return nil
 }
@@ -452,15 +455,238 @@ func (s *Service) DeleteBookingEvent(ctx context.Context, b *store.Booking) erro
 }
 
 type ReconcileResult struct {
-	Checked   int `json:"checked"`
-	Moved     int `json:"moved"`
-	Cancelled int `json:"cancelled"`
+	Checked      int `json:"checked"`
+	Moved        int `json:"moved"`
+	Cancelled    int `json:"cancelled"`
+	EventsSynced int `json:"events_synced"`
 }
 
-// ReconcileCalendar inspects ONLY active future VisiCal bookings on `cal` so that
-// if the host moves or deletes the event in Google Calendar or Outlook, the booking follows.
+// SyncCalendarEvents runs incremental two-way event sync (syncToken / deltaLink) for `cal`,
+// caching all events in calendar_events. Automatically resets and re-syncs if the provider returns 410 Gone.
+func (s *Service) SyncCalendarEvents(ctx context.Context, conn *store.Connection, cal *store.Calendar) (int, error) {
+	p, err := s.Provider(conn.Provider)
+	if err != nil {
+		return 0, err
+	}
+	accessToken, err := s.accessTokenFor(ctx, conn, p)
+	if err != nil {
+		return 0, err
+	}
+
+	now := s.cfg.Now().UTC()
+	winStart := now.Add(-30 * 24 * time.Hour)
+	winEnd := now.Add(180 * 24 * time.Hour)
+
+	res, err := p.SyncEvents(ctx, accessToken, cal.ExternalID, cal.SyncToken, conn.ProviderEmail, winStart, winEnd)
+	if err != nil {
+		return 0, err
+	}
+	if res.ResetRequired {
+		_ = s.store.DeleteSyncedEventsForCalendar(ctx, conn.AccountID, conn.Provider, cal.ID)
+		cal.SyncToken = ""
+		_ = s.store.UpdateCalendarSyncState(ctx, cal.ID, "", cal.WebhookChannelID, cal.WebhookExpiresAt)
+		res, err = p.SyncEvents(ctx, accessToken, cal.ExternalID, "", conn.ProviderEmail, winStart, winEnd)
+		if err != nil {
+			return 0, err
+		}
+	}
+
+	applied := 0
+	for _, sev := range res.Events {
+		if sev.Deleted {
+			// If a single recurring occurrence was cancelled in Google, append its original start
+			// timestamp to the master series' ExDates so the cancelled instance is never shown again.
+			if sev.RecurrenceID != "" {
+				if at := strings.LastIndexByte(sev.RecurrenceID, '@'); at > 0 {
+					masterExtID := sev.RecurrenceID[:at]
+					var origStart int64
+					if _, scanErr := fmt.Sscanf(sev.RecurrenceID[at+1:], "%d", &origStart); scanErr == nil && origStart > 0 {
+						if calEvents, lErr := s.store.ListCalendarEventsByCalendar(ctx, cal.ID); lErr == nil {
+							for i := range calEvents {
+								if calEvents[i].ExternalEventID == masterExtID {
+									dup := false
+									for _, ex := range calEvents[i].ExDates {
+										if ex == origStart {
+											dup = true
+											break
+										}
+									}
+									if !dup {
+										calEvents[i].ExDates = append(calEvents[i].ExDates, origStart)
+										_ = s.store.UpsertSyncedCalendarEvent(ctx, &calEvents[i])
+									}
+									break
+								}
+							}
+						}
+					}
+				}
+			}
+			_ = s.store.DeleteSyncedCalendarEventByExternalID(ctx, conn.AccountID, conn.Provider, cal.ID, sev.ExternalID)
+			applied++
+			continue
+		}
+		ce := &store.CalendarEvent{
+			AccountID:       conn.AccountID,
+			CalendarSource:  conn.Provider,
+			CalendarID:      cal.ID,
+			ExternalEventID: sev.ExternalID,
+			ETag:            sev.ETag,
+			Title:           sev.Title,
+			Description:     sev.Description,
+			Location:        sev.Location,
+			MeetingURL:      sev.MeetingURL,
+			StartUTC:        sev.StartUTC,
+			EndUTC:          sev.EndUTC,
+			AllDay:          sev.AllDay,
+			Timezone:        sev.Timezone,
+			RRule:           sev.RRule,
+			ExDates:         sev.ExDates,
+			RecurrenceID:    sev.RecurrenceID,
+			Status:          sev.Status,
+			Busy:            sev.Busy,
+			OrganizerName:   sev.OrganizerName,
+			OrganizerEmail:  sev.OrganizerEmail,
+			Attendees:       sev.Attendees,
+			RSVPStatus:      sev.RSVPStatus,
+		}
+		if err := s.store.UpsertSyncedCalendarEvent(ctx, ce); err == nil {
+			applied++
+		}
+	}
+
+	if res.NextSyncToken != "" && res.NextSyncToken != cal.SyncToken {
+		cal.SyncToken = res.NextSyncToken
+		_ = s.store.UpdateCalendarSyncState(ctx, cal.ID, cal.SyncToken, cal.WebhookChannelID, cal.WebhookExpiresAt)
+	}
+	return applied, nil
+}
+
+// CreateExternalEvent writes a new event to a connected Google/Microsoft calendar and caches it locally.
+func (s *Service) CreateExternalEvent(ctx context.Context, accountID, calendarRowID string, ev *store.CalendarEvent) error {
+	cal, err := s.store.GetCalendarByID(ctx, calendarRowID)
+	if err != nil {
+		return err
+	}
+	conn, err := s.store.GetConnectionByID(ctx, cal.ConnectionID)
+	if err != nil || conn.AccountID != accountID {
+		return store.ErrNotFound
+	}
+	p, err := s.Provider(conn.Provider)
+	if err != nil {
+		return err
+	}
+	accessToken, err := s.accessTokenFor(ctx, conn, p)
+	if err != nil {
+		return err
+	}
+	atts := make([]EventAttendee, 0, len(ev.Attendees))
+	for _, a := range ev.Attendees {
+		atts = append(atts, EventAttendee{Name: a.Name, Email: a.Email})
+	}
+	created, err := p.CreateEvent(ctx, accessToken, cal.ExternalID, EventInput{
+		Summary:     ev.Title,
+		Description: ev.Description,
+		Location:    ev.Location,
+		StartUTC:    time.Unix(ev.StartUTC, 0).UTC(),
+		EndUTC:      time.Unix(ev.EndUTC, 0).UTC(),
+		AllDay:      ev.AllDay,
+		Timezone:    ev.Timezone,
+		RRule:       ev.RRule,
+		Busy:        ev.Busy,
+		Attendees:   atts,
+	})
+	if err != nil {
+		return err
+	}
+	ev.CalendarSource = conn.Provider
+	ev.CalendarID = cal.ID
+	ev.ExternalEventID = created.ExternalID
+	if created.MeetingURL != "" {
+		ev.MeetingURL = created.MeetingURL
+	}
+	return s.store.UpsertSyncedCalendarEvent(ctx, ev)
+}
+
+// UpdateExternalEvent writes edits (title, time, drag-move, resize, location, attendees) back to Google/Microsoft.
+func (s *Service) UpdateExternalEvent(ctx context.Context, accountID string, ev *store.CalendarEvent, patch FullEventPatch) error {
+	if ev.CalendarSource == "native" || ev.ExternalEventID == "" {
+		return nil
+	}
+	cal, err := s.store.GetCalendarByID(ctx, ev.CalendarID)
+	if err != nil {
+		return err
+	}
+	conn, err := s.store.GetConnectionByID(ctx, cal.ConnectionID)
+	if err != nil || conn.AccountID != accountID {
+		return store.ErrNotFound
+	}
+	p, err := s.Provider(conn.Provider)
+	if err != nil {
+		return err
+	}
+	accessToken, err := s.accessTokenFor(ctx, conn, p)
+	if err != nil {
+		return err
+	}
+	return p.PatchEvent(ctx, accessToken, cal.ExternalID, ev.ExternalEventID, patch)
+}
+
+// DeleteExternalEvent deletes a synced event on Google/Microsoft.
+func (s *Service) DeleteExternalEvent(ctx context.Context, accountID string, ev *store.CalendarEvent) error {
+	if ev.CalendarSource == "native" || ev.ExternalEventID == "" {
+		return nil
+	}
+	cal, err := s.store.GetCalendarByID(ctx, ev.CalendarID)
+	if err != nil {
+		return err
+	}
+	conn, err := s.store.GetConnectionByID(ctx, cal.ConnectionID)
+	if err != nil || conn.AccountID != accountID {
+		return store.ErrNotFound
+	}
+	p, err := s.Provider(conn.Provider)
+	if err != nil {
+		return err
+	}
+	accessToken, err := s.accessTokenFor(ctx, conn, p)
+	if err != nil {
+		return err
+	}
+	return p.DeleteEvent(ctx, accessToken, cal.ExternalID, ev.ExternalEventID)
+}
+
+// RSVPExternalEvent sends an RSVP (accepted/tentative/declined) back to Google/Microsoft.
+func (s *Service) RSVPExternalEvent(ctx context.Context, accountID string, ev *store.CalendarEvent, rsvpStatus string) error {
+	if ev.CalendarSource == "native" || ev.ExternalEventID == "" {
+		return nil
+	}
+	cal, err := s.store.GetCalendarByID(ctx, ev.CalendarID)
+	if err != nil {
+		return err
+	}
+	conn, err := s.store.GetConnectionByID(ctx, cal.ConnectionID)
+	if err != nil || conn.AccountID != accountID {
+		return store.ErrNotFound
+	}
+	p, err := s.Provider(conn.Provider)
+	if err != nil {
+		return err
+	}
+	accessToken, err := s.accessTokenFor(ctx, conn, p)
+	if err != nil {
+		return err
+	}
+	return p.RespondToEvent(ctx, accessToken, cal.ExternalID, ev.ExternalEventID, conn.ProviderEmail, rsvpStatus)
+}
+
+// ReconcileCalendar inspects active future VisiCal bookings on `cal` AND runs incremental event sync
+// so both booking-follows-event and the unified calendar cache stay live.
 func (s *Service) ReconcileCalendar(ctx context.Context, conn *store.Connection, cal *store.Calendar) (ReconcileResult, error) {
 	var res ReconcileResult
+	if synced, err := s.SyncCalendarEvents(ctx, conn, cal); err == nil {
+		res.EventsSynced = synced
+	}
 	p, err := s.Provider(conn.Provider)
 	if err != nil {
 		return res, err
@@ -529,6 +755,7 @@ func (s *Service) ReconcileConnection(ctx context.Context, connectionID string) 
 		total.Checked += r.Checked
 		total.Moved += r.Moved
 		total.Cancelled += r.Cancelled
+		total.EventsSynced += r.EventsSynced
 	}
 	return total, nil
 }
@@ -571,6 +798,7 @@ func (s *Service) ReconcileAll(ctx context.Context) (ReconcileResult, error) {
 			total.Checked += r.Checked
 			total.Moved += r.Moved
 			total.Cancelled += r.Cancelled
+			total.EventsSynced += r.EventsSynced
 		}
 	}
 	return total, nil

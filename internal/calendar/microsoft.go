@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/VisiOffice/visical/internal/core"
+	"github.com/VisiOffice/visical/internal/store"
 )
 
 type MicrosoftConfig struct {
@@ -295,6 +296,12 @@ func (m *MicrosoftProvider) CreateEvent(ctx context.Context, accessToken, calend
 		},
 		"attendees": attendees,
 	}
+	if ev.AllDay {
+		payload["isAllDay"] = true
+	}
+	if ev.Busy == "free" {
+		payload["showAs"] = "free"
+	}
 	if ev.ExternalRef != "" {
 		payload["transactionId"] = ev.ExternalRef
 	}
@@ -338,6 +345,260 @@ func (m *MicrosoftProvider) UpdateEvent(ctx context.Context, accessToken, calend
 	}
 	u := fmt.Sprintf("%s/me/calendars/%s/events/%s", m.cfg.GraphBaseURL, url.PathEscape(calendarID), url.PathEscape(eventID))
 	return m.doJSON(ctx, http.MethodPatch, u, accessToken, nil, payload, nil)
+}
+
+func (m *MicrosoftProvider) PatchEvent(ctx context.Context, accessToken, calendarID, eventID string, patch FullEventPatch) error {
+	payload := map[string]any{}
+	if patch.Title != nil {
+		payload["subject"] = *patch.Title
+	}
+	if patch.Description != nil {
+		payload["body"] = map[string]string{"contentType": "text", "content": *patch.Description}
+	}
+	if patch.Location != nil {
+		payload["location"] = map[string]string{"displayName": *patch.Location}
+	}
+	if patch.StartUTC != nil {
+		payload["start"] = map[string]string{
+			"dateTime": patch.StartUTC.UTC().Format("2006-01-02T15:04:05"),
+			"timeZone": "UTC",
+		}
+	}
+	if patch.EndUTC != nil {
+		payload["end"] = map[string]string{
+			"dateTime": patch.EndUTC.UTC().Format("2006-01-02T15:04:05"),
+			"timeZone": "UTC",
+		}
+	}
+	if patch.AllDay != nil {
+		payload["isAllDay"] = *patch.AllDay
+	}
+	if patch.Busy != nil {
+		if *patch.Busy == "free" {
+			payload["showAs"] = "free"
+		} else {
+			payload["showAs"] = "busy"
+		}
+	}
+	if patch.Attendees != nil {
+		atts := make([]map[string]any, 0, len(*patch.Attendees))
+		for _, a := range *patch.Attendees {
+			atts = append(atts, map[string]any{
+				"emailAddress": map[string]string{"address": a.Email, "name": a.Name},
+				"type":         "required",
+			})
+		}
+		payload["attendees"] = atts
+	}
+	if len(payload) == 0 {
+		return nil
+	}
+	u := fmt.Sprintf("%s/me/calendars/%s/events/%s", m.cfg.GraphBaseURL, url.PathEscape(calendarID), url.PathEscape(eventID))
+	return m.doJSON(ctx, http.MethodPatch, u, accessToken, nil, payload, nil)
+}
+
+func (m *MicrosoftProvider) RespondToEvent(ctx context.Context, accessToken, calendarID, eventID, selfEmail, rsvpStatus string) error {
+	action := "accept"
+	switch strings.ToLower(strings.TrimSpace(rsvpStatus)) {
+	case "tentative":
+		action = "tentativelyAccept"
+	case "declined":
+		action = "decline"
+	}
+	u := fmt.Sprintf("%s/me/calendars/%s/events/%s/%s", m.cfg.GraphBaseURL, url.PathEscape(calendarID), url.PathEscape(eventID), action)
+	return m.doJSON(ctx, http.MethodPost, u, accessToken, nil, map[string]any{"sendResponse": true}, nil)
+}
+
+func mapMicrosoftRSVP(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "accepted", "organizer":
+		return "accepted"
+	case "tentativelyaccepted":
+		return "tentative"
+	case "declined":
+		return "declined"
+	default:
+		return "needs_action"
+	}
+}
+
+// SyncEvents performs incremental sync via Microsoft Graph calendarView/delta + @odata.deltaLink.
+// Returns ResetRequired=true on HTTP 410 Gone (or expired delta token) so callers can cleanly reset and resync.
+func (m *MicrosoftProvider) SyncEvents(ctx context.Context, accessToken, calendarID, syncToken, selfEmail string, windowStart, windowEnd time.Time) (SyncEventsResult, error) {
+	var result SyncEventsResult
+	nextURL := strings.TrimSpace(syncToken)
+	if nextURL == "" {
+		q := url.Values{
+			"startDateTime": {windowStart.UTC().Format(time.RFC3339)},
+			"endDateTime":   {windowEnd.UTC().Format(time.RFC3339)},
+		}.Encode()
+		nextURL = fmt.Sprintf("%s/me/calendars/%s/calendarView/delta?%s", m.cfg.GraphBaseURL, url.PathEscape(calendarID), q)
+	}
+
+	for nextURL != "" {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, nextURL, nil)
+		if err != nil {
+			return SyncEventsResult{}, err
+		}
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+		req.Header.Set("Prefer", `outlook.timezone="UTC"`)
+		resp, err := m.cfg.HTTPClient.Do(req)
+		if err != nil {
+			return SyncEventsResult{}, err
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		resp.Body.Close()
+
+		if resp.StatusCode == http.StatusGone || (resp.StatusCode == http.StatusBadRequest && strings.Contains(string(raw), "syncStateNotFound")) {
+			return SyncEventsResult{ResetRequired: true}, nil
+		}
+		if resp.StatusCode >= 300 {
+			return SyncEventsResult{}, fmt.Errorf("microsoft delta sync HTTP %d", resp.StatusCode)
+		}
+
+		var out struct {
+			Value []struct {
+				ID               string         `json:"id"`
+				ChangeKey        string         `json:"changeKey"`
+				Subject          string         `json:"subject"`
+				BodyPreview      string         `json:"bodyPreview"`
+				IsAllDay         bool           `json:"isAllDay"`
+				IsCancelled      bool           `json:"isCancelled"`
+				ShowAs           string         `json:"showAs"`
+				SeriesMasterID   string         `json:"seriesMasterId"`
+				OnlineMeetingURL string         `json:"onlineMeetingUrl"`
+				Removed          map[string]any `json:"@removed"`
+				Location         *struct {
+					DisplayName string `json:"displayName"`
+				} `json:"location"`
+				OnlineMeeting *struct {
+					JoinURL string `json:"joinUrl"`
+				} `json:"onlineMeeting"`
+				Start struct {
+					DateTime string `json:"dateTime"`
+					TimeZone string `json:"timeZone"`
+				} `json:"start"`
+				End struct {
+					DateTime string `json:"dateTime"`
+					TimeZone string `json:"timeZone"`
+				} `json:"end"`
+				Organizer *struct {
+					EmailAddress struct {
+						Name    string `json:"name"`
+						Address string `json:"address"`
+					} `json:"emailAddress"`
+				} `json:"organizer"`
+				ResponseStatus *struct {
+					Response string `json:"response"`
+				} `json:"responseStatus"`
+				Attendees []struct {
+					EmailAddress struct {
+						Name    string `json:"name"`
+						Address string `json:"address"`
+					} `json:"emailAddress"`
+					Status *struct {
+						Response string `json:"response"`
+					} `json:"status"`
+				} `json:"attendees"`
+			} `json:"value"`
+			NextLink  string `json:"@odata.nextLink"`
+			DeltaLink string `json:"@odata.deltaLink"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return SyncEventsResult{}, err
+		}
+
+		for _, item := range out.Value {
+			if item.ID == "" {
+				continue
+			}
+			if item.Removed != nil || item.IsCancelled {
+				result.Events = append(result.Events, SyncedEvent{
+					ExternalID: item.ID,
+					Status:     "cancelled",
+					Deleted:    true,
+				})
+				continue
+			}
+			st, err1 := parseGraphUTC(item.Start.DateTime)
+			en, err2 := parseGraphUTC(item.End.DateTime)
+			if err1 != nil || err2 != nil {
+				continue
+			}
+			if !en.After(st) {
+				if item.IsAllDay {
+					en = st.Add(24 * time.Hour)
+				} else {
+					en = st.Add(30 * time.Minute)
+				}
+			}
+			loc := ""
+			if item.Location != nil {
+				loc = item.Location.DisplayName
+			}
+			meetingURL := ""
+			if item.OnlineMeeting != nil && strings.TrimSpace(item.OnlineMeeting.JoinURL) != "" {
+				meetingURL = strings.TrimSpace(item.OnlineMeeting.JoinURL)
+			} else if strings.TrimSpace(item.OnlineMeetingURL) != "" {
+				meetingURL = strings.TrimSpace(item.OnlineMeetingURL)
+			}
+			busy := "busy"
+			if strings.EqualFold(item.ShowAs, "free") {
+				busy = "free"
+			}
+			status := "confirmed"
+			if strings.EqualFold(item.ShowAs, "tentative") {
+				status = "tentative"
+			}
+			rsvp := "accepted"
+			if item.ResponseStatus != nil && item.ResponseStatus.Response != "" {
+				rsvp = mapMicrosoftRSVP(item.ResponseStatus.Response)
+			}
+			atts := make([]store.EventAttendee, 0, len(item.Attendees))
+			for _, a := range item.Attendees {
+				aRSVP := "needs_action"
+				if a.Status != nil {
+					aRSVP = mapMicrosoftRSVP(a.Status.Response)
+				}
+				atts = append(atts, store.EventAttendee{
+					Name:  a.EmailAddress.Name,
+					Email: a.EmailAddress.Address,
+					RSVP:  aRSVP,
+				})
+			}
+			orgName, orgEmail := "", ""
+			if item.Organizer != nil {
+				orgName = item.Organizer.EmailAddress.Name
+				orgEmail = item.Organizer.EmailAddress.Address
+			}
+			result.Events = append(result.Events, SyncedEvent{
+				ExternalID:     item.ID,
+				ETag:           item.ChangeKey,
+				Title:          item.Subject,
+				Description:    item.BodyPreview,
+				Location:       loc,
+				MeetingURL:     meetingURL,
+				StartUTC:       st.Unix(),
+				EndUTC:         en.Unix(),
+				AllDay:         item.IsAllDay,
+				Timezone:       "UTC",
+				RecurrenceID:   item.SeriesMasterID,
+				Status:         status,
+				Busy:           busy,
+				OrganizerName:  orgName,
+				OrganizerEmail: orgEmail,
+				Attendees:      atts,
+				RSVPStatus:     rsvp,
+			})
+		}
+
+		if out.DeltaLink != "" {
+			result.NextSyncToken = out.DeltaLink
+		}
+		nextURL = out.NextLink
+	}
+
+	return result, nil
 }
 
 func (m *MicrosoftProvider) DeleteEvent(ctx context.Context, accessToken, calendarID, eventID string) error {

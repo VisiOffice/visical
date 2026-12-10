@@ -384,3 +384,106 @@ func (s *SQLiteStore) DeleteCalendarEvent(ctx context.Context, id, accountID str
 	}
 	return s.commitImmediate(tx)
 }
+
+// UpsertSyncedCalendarEvent inserts or updates a provider-synced event keyed by
+// (account_id, calendar_source, calendar_id, external_event_id).
+func (s *SQLiteStore) UpsertSyncedCalendarEvent(ctx context.Context, ev *CalendarEvent) error {
+	if ev.ExternalEventID == "" || ev.CalendarSource == "" || ev.CalendarID == "" {
+		return errors.New("external_event_id, calendar_source, and calendar_id required")
+	}
+	if ev.Timezone == "" {
+		ev.Timezone = "UTC"
+	}
+	if ev.Status == "" {
+		ev.Status = "confirmed"
+	}
+	if ev.Busy == "" {
+		ev.Busy = "busy"
+	}
+	if ev.RSVPStatus == "" {
+		ev.RSVPStatus = "accepted"
+	}
+	if ev.ExDates == nil {
+		ev.ExDates = []int64{}
+	}
+	if ev.Attendees == nil {
+		ev.Attendees = []EventAttendee{}
+	}
+	now := NowUnix()
+	exj, _ := json.Marshal(ev.ExDates)
+	attj, _ := json.Marshal(ev.Attendees)
+
+	tx, err := s.beginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+
+	var existingID string
+	err = tx.QueryRowContext(ctx, s.rebind(`
+		SELECT id FROM calendar_events
+		WHERE account_id = ? AND calendar_source = ? AND calendar_id = ? AND external_event_id = ?`),
+		ev.AccountID, ev.CalendarSource, ev.CalendarID, ev.ExternalEventID).Scan(&existingID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		s.rollbackImmediate(tx)
+		return err
+	}
+
+	if existingID != "" {
+		ev.ID = existingID
+		ev.UpdatedAt = now
+		_, err = s.txExec(ctx, tx, `
+			UPDATE calendar_events
+			SET etag = ?, title = ?, description = ?, location = ?, meeting_url = ?,
+			    start_utc = ?, end_utc = ?, all_day = ?, timezone = ?, rrule = ?, exdates_json = ?,
+			    recurrence_id = ?, status = ?, busy = ?, organizer_name = ?, organizer_email = ?,
+			    attendees_json = ?, rsvp_status = ?, updated_at = ?
+			WHERE id = ?`,
+			ev.ETag, ev.Title, ev.Description, ev.Location, ev.MeetingURL,
+			ev.StartUTC, ev.EndUTC, boolInt(ev.AllDay), ev.Timezone, ev.RRule, string(exj),
+			ev.RecurrenceID, ev.Status, ev.Busy, ev.OrganizerName, ev.OrganizerEmail,
+			string(attj), ev.RSVPStatus, ev.UpdatedAt, existingID)
+	} else {
+		if ev.ID == "" {
+			ev.ID = NewID("cev")
+		}
+		ev.CreatedAt = now
+		ev.UpdatedAt = now
+		_, err = s.txExec(ctx, tx, `
+			INSERT INTO calendar_events(id, account_id, calendar_source, calendar_id, external_event_id, etag, title, description, location, meeting_url, start_utc, end_utc, all_day, timezone, rrule, exdates_json, recurrence_id, status, busy, organizer_name, organizer_email, attendees_json, rsvp_status, booking_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			ev.ID, ev.AccountID, ev.CalendarSource, ev.CalendarID, ev.ExternalEventID, ev.ETag,
+			ev.Title, ev.Description, ev.Location, ev.MeetingURL, ev.StartUTC, ev.EndUTC,
+			boolInt(ev.AllDay), ev.Timezone, ev.RRule, string(exj), ev.RecurrenceID, ev.Status, ev.Busy,
+			ev.OrganizerName, ev.OrganizerEmail, string(attj), ev.RSVPStatus, ev.BookingID,
+			ev.CreatedAt, ev.UpdatedAt)
+	}
+	if err != nil {
+		s.rollbackImmediate(tx)
+		return err
+	}
+	return s.commitImmediate(tx)
+}
+
+func (s *SQLiteStore) DeleteSyncedCalendarEventByExternalID(ctx context.Context, accountID, calendarSource, calendarID, externalEventID string) error {
+	if s.dialect == dialectSQLite {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+	}
+	_, err := s.exec(ctx, `
+		DELETE FROM calendar_events
+		WHERE account_id = ? AND calendar_source = ? AND calendar_id = ? AND external_event_id = ?`,
+		accountID, calendarSource, calendarID, externalEventID)
+	return err
+}
+
+func (s *SQLiteStore) DeleteSyncedEventsForCalendar(ctx context.Context, accountID, calendarSource, calendarID string) error {
+	if s.dialect == dialectSQLite {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+	}
+	_, err := s.exec(ctx, `
+		DELETE FROM calendar_events
+		WHERE account_id = ? AND calendar_source = ? AND calendar_id = ?`,
+		accountID, calendarSource, calendarID)
+	return err
+}

@@ -119,12 +119,12 @@ export function CalendarsTab({ connections, onRefresh, onError }: CalendarsTabPr
     onError(null);
     setStatusMsg(null);
     try {
-      const res = await apiFetch<{ checked: number; moved: number; cancelled: number }>(
+      const res = await apiFetch<{ checked: number; moved: number; cancelled: number; events_synced?: number }>(
         `/api/v1/connections/${connId}/sync`,
         { method: "POST" },
       );
       setStatusMsg(
-        `Synced: checked ${res.checked} bookings (${res.moved} moved, ${res.cancelled} cancelled).`,
+        `Synced ${res.events_synced ?? 0} calendar events and checked ${res.checked} bookings (${res.moved} moved, ${res.cancelled} cancelled).`,
       );
       await onRefresh();
     } catch (err) {
