@@ -16,11 +16,21 @@ import {
   type NLPToken,
 } from "../lib/nlpEvent";
 import {
-  CALENDAR_SHORTCUTS,
+  calendarShortcutSections,
   formatHourDelta,
   formatZoneLiveClock,
   getAllTravelZones,
+  keyLabel,
 } from "../lib/calendarShortcuts";
+
+const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "color", "file", "image"]);
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  return el.tagName === "INPUT" && !NON_TEXT_INPUTS.has((el as HTMLInputElement).type);
+}
 
 type ViewMode = "day" | "4day" | "week" | "month";
 
@@ -1231,8 +1241,7 @@ export function CalendarTab({
         setTzMenuOpen(false);
         return;
       }
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (isTypingTarget(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (cmdOpen || searchOpen || travelOpen || shortcutsOpen) return;
 
@@ -3333,64 +3342,74 @@ export function CalendarTab({
         </div>
       )}
 
-      {/* Searchable Keyboard Shortcuts Drawer ("?") — Vimcal-style */}
+      {/* Searchable Keyboard Shortcuts Dialog ("?") — matches Visi Mail's multi-column Help modal */}
       {shortcutsOpen && (
-        <div className="vcal-shortcuts-backdrop" onClick={() => setShortcutsOpen(false)}>
-          <aside className="vcal-shortcuts-drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="vcal-shortcuts-drawer-head">
-              <strong>Keyboard Shortcuts</strong>
-              <button
-                type="button"
-                className="vcal-inspector-close"
-                title="Close (Esc)"
-                onClick={() => setShortcutsOpen(false)}
-              >
-                &times;
-              </button>
-            </div>
-            <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--border)" }}>
-              <input
-                ref={shortcutsInputRef}
-                className="input"
-                placeholder="Filter shortcuts (e.g. RSVP, Local Time, Copy)…"
-                value={shortcutsQuery}
-                onChange={(e) => setShortcutsQuery(e.target.value)}
-              />
-            </div>
-            <div className="vcal-shortcuts-drawer-body">
-              {(
-                ["Most frequently used", "Local Time & Slots", "Navigation", "Events"] as const
-              ).map((section) => {
+        <div className="vcal-modal-backdrop vcal-help-backdrop" onClick={() => setShortcutsOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Keyboard shortcuts"
+            className="vcal-help"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="vcal-help-head">
+              <h2>Keyboard shortcuts</h2>
+              <div className="vcal-help-actions">
+                <input
+                  ref={shortcutsInputRef}
+                  className="input vcal-help-search"
+                  placeholder="Filter shortcuts…"
+                  value={shortcutsQuery}
+                  onChange={(e) => setShortcutsQuery(e.target.value)}
+                />
+                <button type="button" className="btn btn-sm" onClick={() => setShortcutsOpen(false)}>
+                  Close <kbd className="kbd" style={{ marginLeft: 4 }}>Esc</kbd>
+                </button>
+              </div>
+            </header>
+            <p className="muted vcal-help-intro">
+              Shared with Visi Mail’s shortcut system. Dimmed entries marked “soon” are planned for upcoming releases.
+            </p>
+            <div className="vcal-help-grid">
+              {calendarShortcutSections.map((section) => {
                 const q = shortcutsQuery.trim().toLowerCase();
-                const items = CALENDAR_SHORTCUTS.filter(
-                  (s) =>
-                    s.section === section &&
-                    (!q || s.label.toLowerCase().includes(q) || s.keys.join(" ").toLowerCase().includes(q)),
+                const items = section.items.filter(
+                  (item) =>
+                    !q ||
+                    item.name.toLowerCase().includes(q) ||
+                    section.title.toLowerCase().includes(q) ||
+                    item.keys.flat().map(keyLabel).join(" ").toLowerCase().includes(q),
                 );
                 if (items.length === 0) return null;
                 return (
-                  <div key={section} className="vcal-sc-group">
-                    <div className="vcal-sc-group-title">{section}</div>
-                    {items.map((item) => (
-                      <div key={item.label} className="vcal-sc-row">
-                        <span>{item.label}</span>
-                        <span className="vcal-sc-keys">
-                          {item.keys.map((k, i) => (
-                            <React.Fragment key={`${item.label}-${k}-${i}`}>
-                              {i > 0 && item.joiner && (
-                                <span className="vcal-sc-joiner">{item.joiner}</span>
-                              )}
-                              <kbd className="kbd">{k}</kbd>
-                            </React.Fragment>
-                          ))}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                  <section key={section.title}>
+                    <h3>{section.title}</h3>
+                    <ul>
+                      {items.map((item) => (
+                        <li key={item.name} data-state={item.state}>
+                          <span>
+                            {item.name}
+                            {item.state !== "on" && <span className="vcal-help-tag">{item.state}</span>}
+                          </span>
+                          <span className="vcal-help-alts">
+                            {item.keys.map((seq, i) => (
+                              <span key={i} className="vcal-help-keys">
+                                {seq.map((k, j) => (
+                                  <kbd key={j} className="kbd">
+                                    {keyLabel(k)}
+                                  </kbd>
+                                ))}
+                              </span>
+                            ))}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
                 );
               })}
             </div>
-          </aside>
+          </div>
         </div>
       )}
 

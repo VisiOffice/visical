@@ -1,52 +1,84 @@
-export interface ShortcutEntry {
-  section: "Most frequently used" | "Navigation" | "Events" | "Local Time & Slots";
-  label: string;
-  keys: string[];
-  /** Optional separator between keys, e.g. "then" for chords like G then Y, or "or" for alternatives like U or K */
-  joiner?: "then" | "or";
+// Calendar keyboard map — mirrors Visi Mail's shortcuts.ts schema (on / soon / browser,
+// Mod -> ⌘ on Mac / Ctrl elsewhere) so VisiCal and Visi Mail share one unified sheet.
+
+export type ShortcutState = "on" | "soon" | "browser";
+
+export interface Shortcut {
+  name: string;
+  /** Alternatives, each a sequence of keys. "Mod" is ⌘ on a Mac and Ctrl elsewhere. */
+  keys: string[][];
+  state: ShortcutState;
 }
 
-export const CALENDAR_SHORTCUTS: ShortcutEntry[] = [
-  // Most frequently used
-  { section: "Most frequently used", label: "Command Center", keys: ["⌘", "K"] },
-  { section: "Most frequently used", label: "Create event (live NLP)", keys: ["C"] },
-  { section: "Most frequently used", label: "Open next Main Calendar event", keys: ["N"] },
-  { section: "Most frequently used", label: "Join video conferencing", keys: ["V"] },
-  { section: "Most frequently used", label: "Copy video conferencing link", keys: ["Y", "V"], joiner: "then" },
-  { section: "Most frequently used", label: "Open event location", keys: ["L"] },
-  { section: "Most frequently used", label: "Copy event location", keys: ["Y", "L"], joiner: "then" },
-  { section: "Most frequently used", label: "Reschedule event (NLP bar)", keys: ["R"] },
-  { section: "Most frequently used", label: "Search events (Main first)", keys: ["/"] },
-  { section: "Most frequently used", label: "Focus Mode (hide panels)", keys: ["0"] },
-  { section: "Most frequently used", label: "Open Booking Links", keys: ["Shift", "Y"] },
-  { section: "Most frequently used", label: "Open Settings", keys: ["⌘", ","] },
-  { section: "Most frequently used", label: "Keyboard Shortcuts", keys: ["?"] },
+const on = (name: string, ...keys: string[][]): Shortcut => ({ name, keys, state: "on" });
+const soon = (name: string, ...keys: string[][]): Shortcut => ({ name, keys, state: "soon" });
 
-  // Local Time & Slots
-  { section: "Local Time & Slots", label: "View in another Local Time", keys: ["Z"] },
-  { section: "Local Time & Slots", label: "Toggle Home / Local Time", keys: ["'"] },
-  { section: "Local Time & Slots", label: "Slots / Availability drag mode", keys: ["S", "A"], joiner: "or" },
-
-  // Navigation
-  { section: "Navigation", label: "Jump to today", keys: ["T"] },
-  { section: "Navigation", label: "Previous period", keys: ["K", "U"], joiner: "or" },
-  { section: "Navigation", label: "Next period", keys: ["J", "I"], joiner: "or" },
-  { section: "Navigation", label: "Step between neighboring events", keys: ["←", "↑", "→", "↓"] },
-  { section: "Navigation", label: "Day view", keys: ["D"] },
-  { section: "Navigation", label: "4-day view", keys: ["4"] },
-  { section: "Navigation", label: "Week (7-day) view", keys: ["W", "7"], joiner: "or" },
-  { section: "Navigation", label: "Month view", keys: ["M"] },
-  { section: "Navigation", label: "Toggle left sidebar", keys: ["["] },
-  { section: "Navigation", label: "Toggle right panel", keys: ["]"] },
-
-  // Events
-  { section: "Events", label: "Edit selected event", keys: ["E"] },
-  { section: "Events", label: "Delete selected event", keys: ["Del"] },
-  { section: "Events", label: 'RSVP "Yes" (Attending)', keys: ["G", "Y"], joiner: "then" },
-  { section: "Events", label: 'RSVP "Maybe"', keys: ["G", "M"], joiner: "then" },
-  { section: "Events", label: 'RSVP "No" (Decline)', keys: ["G", "N"], joiner: "then" },
-  { section: "Events", label: "Email attendees", keys: ["G", "E"], joiner: "then" },
+export const calendarShortcutSections: { title: string; items: Shortcut[] }[] = [
+  {
+    title: "Actions",
+    items: [
+      on("Command palette", ["Mod", "K"]),
+      on("Search events (Main first)", ["/"]),
+      on("Keyboard shortcuts", ["?"]),
+      on("Create event (live NLP)", ["C"]),
+      on("Open next Main Calendar event", ["N"]),
+      on("Join video conferencing", ["V"]),
+      on("Copy video conferencing link", ["Y", "V"]),
+      on("Open event location", ["L"]),
+      on("Copy event location", ["Y", "L"]),
+      on("Focus Mode (hide panels)", ["0"]),
+      on("Open Booking Links", ["Shift", "Y"]),
+      on("Open Settings", ["Mod", ","]),
+      soon("Meet With (team overlay)", ["Mod", "J"]),
+      soon("Event templates", ["Mod", ";"]),
+      soon("Flash shortcuts", ["F"]),
+    ],
+  },
+  {
+    title: "Local Time & Slots",
+    items: [
+      on("View in another Local Time", ["Z"]),
+      on("Toggle Home / Local Time", ["'"]),
+      on("Slots / Availability drag mode", ["S"], ["A"]),
+    ],
+  },
+  {
+    title: "Navigation",
+    items: [
+      on("Jump to today", ["T"]),
+      on("Next / previous period", ["J"], ["K"]),
+      on("Next / previous period (alt)", ["I"], ["U"]),
+      on("Step between neighboring events", ["←"], ["↑"], ["→"], ["↓"]),
+      on("Day view", ["D"]),
+      on("4-day view", ["4"]),
+      on("Week (7-day) view", ["W"], ["7"]),
+      on("Month view", ["M"]),
+      on("Toggle left sidebar", ["["]),
+      on("Toggle right panel", ["]"]),
+      on("Close panel / modal", ["Esc"]),
+    ],
+  },
+  {
+    title: "Events",
+    items: [
+      on("Edit selected event", ["E"]),
+      on("Reschedule event (NLP bar)", ["R"]),
+      on("Delete selected event", ["Delete"]),
+      on('RSVP "Yes" (Attending)', ["G", "Y"]),
+      on('RSVP "Maybe"', ["G", "M"]),
+      on('RSVP "No" (Decline)', ["G", "N"]),
+      on("Email attendees", ["G", "E"]),
+    ],
+  },
 ];
+
+const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** How a key is shown on this computer (matches vmail/web/src/shortcuts.ts). */
+export function keyLabel(key: string): string {
+  if (key === "Mod") return mac ? "⌘" : "Ctrl";
+  return key;
+}
 
 export interface TravelZoneOption {
   tz: string;
