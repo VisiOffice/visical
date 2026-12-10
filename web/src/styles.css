@@ -1438,7 +1438,7 @@ html[data-theme="light"] .slot-cell {
 
 .public-booking-wrap {
   width: 100%;
-  max-width: 820px;
+  max-width: 960px;
   display: flex;
   flex-direction: column;
   gap: 14px;

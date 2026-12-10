@@ -114,6 +114,115 @@ function isRootBookingPath(pathname) {
   return false;
 }
 
+async function fetchBookingMeta(pathname) {
+  const parts = pathname.split("/").filter(Boolean);
+  let apiPath = null;
+  let kind = null;
+  if (parts.length === 1 && !parts[0].includes(".") && !RESERVED_FIRST_SEGMENTS.has(parts[0].toLowerCase())) {
+    apiPath = `/api/v1/public/hosts/${encodeURIComponent(parts[0])}`;
+    kind = "host";
+  } else if (
+    parts.length === 2 &&
+    !parts[0].includes(".") &&
+    !RESERVED_FIRST_SEGMENTS.has(parts[0].toLowerCase())
+  ) {
+    apiPath = `/api/v1/public/events/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`;
+    kind = "event";
+  } else {
+    return null;
+  }
+
+  try {
+    const res = await fetch(`${apiOrigin}${apiPath}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const ownerName = (data.owner_name || parts[0]).trim();
+    const branding = data.branding || {};
+    const hide = Boolean(branding.hide_branding);
+    const suffix = hide ? "" : " | VisiCal";
+
+    if (kind === "host") {
+      const welcome = (branding.welcome_message || "").trim();
+      const count = Array.isArray(data.event_types) ? data.event_types.length : 0;
+      const fallbackDesc =
+        count > 0
+          ? `Choose a meeting type and pick an open time with ${ownerName}.`
+          : `Book a time with ${ownerName}.`;
+      return {
+        title: `${ownerName} — Book a time${suffix}`,
+        description: welcome || fallbackDesc,
+        siteName: hide ? ownerName : "VisiCal",
+        canonicalUrl: `https://visical.app/${encodeURIComponent(data.owner_slug || parts[0])}`,
+      };
+    }
+
+    const et = data.event_type || {};
+    const eventName = (et.name || parts[1]).trim();
+    const dur = et.duration_min ? ` (${et.duration_min} min)` : "";
+    const desc =
+      (et.description || "").trim() ||
+      (branding.welcome_message || "").trim() ||
+      `Book a ${et.duration_min ? `${et.duration_min}-minute ` : ""}${eventName} with ${ownerName}.`;
+    return {
+      title: `${eventName}${dur} — ${ownerName}${suffix}`,
+      description: desc,
+      siteName: hide ? ownerName : "VisiCal",
+      canonicalUrl: `https://visical.app/${encodeURIComponent(parts[0])}/${encodeURIComponent(et.slug || parts[1])}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function applyMetaToResponse(response, meta) {
+  if (!meta || typeof HTMLRewriter === "undefined") return response;
+  return new HTMLRewriter()
+    .on("title", {
+      element(el) {
+        el.setInnerContent(meta.title);
+      },
+    })
+    .on('meta[name="description"]', {
+      element(el) {
+        el.setAttribute("content", meta.description);
+      },
+    })
+    .on('meta[property="og:site_name"]', {
+      element(el) {
+        el.setAttribute("content", meta.siteName);
+      },
+    })
+    .on('meta[property="og:url"]', {
+      element(el) {
+        el.setAttribute("content", meta.canonicalUrl);
+      },
+    })
+    .on('meta[property="og:title"]', {
+      element(el) {
+        el.setAttribute("content", meta.title);
+      },
+    })
+    .on('meta[property="og:description"]', {
+      element(el) {
+        el.setAttribute("content", meta.description);
+      },
+    })
+    .on('meta[name="twitter:title"]', {
+      element(el) {
+        el.setAttribute("content", meta.title);
+      },
+    })
+    .on('meta[name="twitter:description"]', {
+      element(el) {
+        el.setAttribute("content", meta.description);
+      },
+    })
+    .transform(response);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -133,17 +242,25 @@ export default {
     // 3. Serve root host profile pages, event booking pages, embeds, and cancel/reschedule pages
     // from the app SPA while keeping clean visical.app/<host> and visical.app/<host>/<event> URLs.
     if (isRootBookingPath(pathname)) {
-      const resp = await proxyTo(appOrigin, request, pathname, url.search);
-      const out = new Response(resp.body, resp);
-      out.headers.set("Referrer-Policy", "no-referrer");
-      out.headers.set("X-Content-Type-Options", "nosniff");
-      out.headers.set("Cache-Control", "no-store");
+      const shouldRewriteMeta = request.method === "GET";
+      const [resp, meta] = await Promise.all([
+        proxyTo(appOrigin, request, pathname, url.search),
+        shouldRewriteMeta ? fetchBookingMeta(pathname) : Promise.resolve(null),
+      ]);
+      const baseResp = new Response(resp.body, resp);
+      baseResp.headers.set("Referrer-Policy", "no-referrer");
+      baseResp.headers.set("X-Content-Type-Options", "nosniff");
+      baseResp.headers.set("Cache-Control", "no-store");
       const frameAncestors = pathname.startsWith("/embed/") ? "*" : "'none'";
-      out.headers.set(
+      baseResp.headers.set(
         "Content-Security-Policy",
         `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; object-src 'none'; base-uri 'none'; frame-ancestors ${frameAncestors}; form-action 'self'`,
       );
-      return out;
+      const ct = (baseResp.headers.get("Content-Type") || "").toLowerCase();
+      if (meta && ct.includes("text/html")) {
+        return applyMetaToResponse(baseResp, meta);
+      }
+      return baseResp;
     }
 
     // 4. Everything else is served from Astro static marketing assets.

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import "./styles.css";
 
@@ -13,6 +13,7 @@ export interface EventTypePublic {
   name: string;
   description: string;
   duration_min: number;
+  max_advance_days?: number;
   location_type: string;
   location_value: string;
   requires_approval: boolean;
@@ -64,6 +65,65 @@ export interface BookingProps {
   onMetaLoaded?: (meta: { owner_name: string; branding: BookingBranding }) => void;
 }
 
+const FALLBACK_TIMEZONES = [
+  "UTC",
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Phoenix",
+  "America/Los_Angeles",
+  "America/Anchorage",
+  "Pacific/Honolulu",
+  "America/Toronto",
+  "America/Vancouver",
+  "America/Mexico_City",
+  "America/Sao_Paulo",
+  "America/Argentina/Buenos_Aires",
+  "Europe/London",
+  "Europe/Dublin",
+  "Europe/Paris",
+  "Europe/Berlin",
+  "Europe/Amsterdam",
+  "Europe/Madrid",
+  "Europe/Rome",
+  "Europe/Zurich",
+  "Europe/Stockholm",
+  "Europe/Warsaw",
+  "Europe/Athens",
+  "Europe/Istanbul",
+  "Africa/Johannesburg",
+  "Asia/Dubai",
+  "Asia/Kolkata",
+  "Asia/Bangkok",
+  "Asia/Singapore",
+  "Asia/Hong_Kong",
+  "Asia/Shanghai",
+  "Asia/Tokyo",
+  "Asia/Seoul",
+  "Australia/Sydney",
+  "Australia/Melbourne",
+  "Australia/Perth",
+  "Pacific/Auckland",
+];
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function getAllTimezones(): string[] {
+  try {
+    const fn = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] })
+      .supportedValuesOf;
+    if (typeof fn === "function") {
+      const list = fn("timeZone");
+      if (Array.isArray(list) && list.length > 0) {
+        return list.includes("UTC") ? list : ["UTC", ...list];
+      }
+    }
+  } catch {
+    // fall through
+  }
+  return FALLBACK_TIMEZONES;
+}
+
 function contrastInk(hex: string): string {
   const m = /^#([0-9a-f]{6})$/i.exec(hex || "");
   if (!m) return "#ffffff";
@@ -84,13 +144,57 @@ function detectTimezone(): string {
 }
 
 function formatDayKey(utcSec: number, tz: string): string {
-  const d = new Date(utcSec * 1000);
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: tz,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(d);
+  }).format(new Date(utcSec * 1000));
+}
+
+function formatTodayKey(tz: string): string {
+  return formatDayKey(Math.floor(Date.now() / 1000), tz);
+}
+
+function parseYMD(dayKey: string): { year: number; month: number; day: number } {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  return { year: y, month: m - 1, day: d };
+}
+
+function formatYMD(year: number, month: number, day: number): string {
+  return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function monthKeyOf(year: number, month: number): string {
+  return `${year}-${String(month + 1).padStart(2, "0")}`;
+}
+
+function formatMonthTitle(year: number, month: number): string {
+  return new Intl.DateTimeFormat(undefined, {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month, 15)));
+}
+
+function formatDayHeading(dayKey: string): string {
+  const { year, month, day } = parseYMD(dayKey);
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month, day, 12)));
+}
+
+function formatDayAriaLabel(year: number, month: number, day: number): string {
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month, day, 12)));
 }
 
 function formatDayLabel(utcSec: number, tz: string): string {
@@ -111,6 +215,53 @@ function formatTime(utcSec: number, tz: string, hour12?: boolean): string {
   }).format(new Date(utcSec * 1000));
 }
 
+function formatNowInTZ(tz: string, hour12?: boolean): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: tz,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12,
+    }).format(new Date());
+  } catch {
+    return "";
+  }
+}
+
+function formatGoogleCalURL(
+  title: string,
+  startSec: number,
+  endSec: number,
+  details: string,
+  location: string,
+): string {
+  const fmt = (sec: number) =>
+    new Date(sec * 1000)
+      .toISOString()
+      .replace(/[-:]/g, "")
+      .replace(/\.\d{3}Z$/, "Z");
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: title,
+    dates: `${fmt(startSec)}/${fmt(endSec)}`,
+    details,
+    location,
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+function buildMonthGrid(year: number, month: number): Array<{ day: number; key: string } | null> {
+  const firstDow = new Date(Date.UTC(year, month, 1)).getUTCDay();
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const cells: Array<{ day: number; key: string } | null> = [];
+  for (let i = 0; i < firstDow; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) {
+    cells.push({ day: d, key: formatYMD(year, month, d) });
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
+
 export function Booking({
   apiBaseUrl = "",
   ownerSlug,
@@ -124,11 +275,25 @@ export function Booking({
   onMetaLoaded,
 }: BookingProps) {
   const base = apiBaseUrl.replace(/\/$/, "");
+  const allTimezones = useMemo(() => getAllTimezones(), []);
+
   const [ownerName, setOwnerName] = useState("");
   const [branding, setBranding] = useState<BookingBranding>({});
   const [eventType, setEventType] = useState<EventTypePublic | null>(null);
-  const [slots, setSlots] = useState<SlotInterval[]>([]);
   const [timezone, setTimezone] = useState<string>(detectTimezone);
+  const [tzOpen, setTzOpen] = useState(false);
+  const [tzQuery, setTzQuery] = useState("");
+  const tzRef = useRef<HTMLDivElement | null>(null);
+  const tzInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [timeFormatOverride, setTimeFormatOverride] = useState<"12h" | "24h" | null>(null);
+
+  const todayInitial = useMemo(() => parseYMD(formatTodayKey(detectTimezone())), []);
+  const [viewYear, setViewYear] = useState<number>(todayInitial.year);
+  const [viewMonth, setViewMonth] = useState<number>(todayInitial.month);
+  const [monthSlots, setMonthSlots] = useState<Record<string, SlotInterval[]>>({});
+  const [monthLoading, setMonthLoading] = useState<boolean>(false);
+
   const [selectedDay, setSelectedDay] = useState<string>("");
   const [selectedSlot, setSelectedSlot] = useState<SlotInterval | null>(null);
   const [name, setName] = useState("");
@@ -140,31 +305,50 @@ export function Booking({
   const [error, setError] = useState<string | null>(null);
   const [booked, setBooked] = useState<BookingResult | null>(null);
 
+  const fetchedMonthsRef = useRef<Set<string>>(new Set());
+
+  async function fetchSlotsForMonth(year: number, month: number, signal?: AbortSignal): Promise<SlotInterval[]> {
+    const now = new Date();
+    const rawStart = new Date(Date.UTC(year, month, 1) - 86400 * 1000);
+    const start = rawStart.getTime() < now.getTime() ? now : rawStart;
+    const end = new Date(Date.UTC(year, month + 1, 1) + 86400 * 1000);
+    if (end.getTime() <= start.getTime()) return [];
+
+    const res = await fetch(
+      `${base}/api/v1/public/events/${encodeURIComponent(ownerSlug)}/${encodeURIComponent(eventSlug)}/slots?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`,
+      { signal },
+    );
+    if (!res.ok) {
+      throw new Error("Failed to load available times.");
+    }
+    const data = await res.json();
+    return (data.slots || []) as SlotInterval[];
+  }
+
+  // Initial load: fetch event metadata + initial month (and auto-advance if current month has no remaining slots)
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
+    fetchedMonthsRef.current = new Set();
+
     async function load() {
       setLoading(true);
       setError(null);
       setSelectedSlot(null);
       setBooked(null);
+      setMonthSlots({});
+
       try {
         const metaRes = await fetch(
           `${base}/api/v1/public/events/${encodeURIComponent(ownerSlug)}/${encodeURIComponent(eventSlug)}`,
+          { signal: controller.signal },
         );
         if (!metaRes.ok) {
           throw new Error("Booking page not found.");
         }
         const meta = await metaRes.json();
-        const now = new Date();
-        const end = new Date(now.getTime() + 14 * 86400 * 1000);
-        const slotsRes = await fetch(
-          `${base}/api/v1/public/events/${encodeURIComponent(ownerSlug)}/${encodeURIComponent(eventSlug)}/slots?start=${encodeURIComponent(now.toISOString())}&end=${encodeURIComponent(end.toISOString())}`,
-        );
-        if (!slotsRes.ok) {
-          throw new Error("Failed to load available times.");
-        }
-        const slotsData = await slotsRes.json();
         if (cancelled) return;
+
         setOwnerName(meta.owner_name || ownerSlug);
         setBranding(meta.branding || {});
         setEventType(meta.event_type);
@@ -178,52 +362,184 @@ export function Booking({
             ? `${meta.event_type.name} — ${meta.owner_name || ownerSlug}`
             : `${meta.event_type.name} — ${meta.owner_name || ownerSlug} | VisiCal`;
         }
-        const list: SlotInterval[] = slotsData.slots || [];
-        setSlots(list);
+
+        const tz = detectTimezone();
+        const initialDate = initialSlotUTC
+          ? parseYMD(formatDayKey(initialSlotUTC, tz))
+          : parseYMD(formatTodayKey(tz));
+        let targetYear = initialDate.year;
+        let targetMonth = initialDate.month;
+        const firstKey = monthKeyOf(targetYear, targetMonth);
+
+        const firstSlots = await fetchSlotsForMonth(targetYear, targetMonth, controller.signal);
+        if (cancelled) return;
+        fetchedMonthsRef.current.add(firstKey);
+        const nextMap: Record<string, SlotInterval[]> = { [firstKey]: firstSlots };
+
+        // If the remainder of the current month has no slots (e.g. month-end weekend), peek at next month.
+        let chosenSlots = firstSlots;
+        if (firstSlots.length === 0 && !initialSlotUTC) {
+          const nextDate = new Date(Date.UTC(targetYear, targetMonth + 1, 1));
+          const ny = nextDate.getUTCFullYear();
+          const nm = nextDate.getUTCMonth();
+          const nk = monthKeyOf(ny, nm);
+          const nextMonthSlots = await fetchSlotsForMonth(ny, nm, controller.signal);
+          if (cancelled) return;
+          fetchedMonthsRef.current.add(nk);
+          nextMap[nk] = nextMonthSlots;
+          if (nextMonthSlots.length > 0) {
+            targetYear = ny;
+            targetMonth = nm;
+            chosenSlots = nextMonthSlots;
+          }
+        }
+
+        setMonthSlots(nextMap);
+        setViewYear(targetYear);
+        setViewMonth(targetMonth);
 
         if (initialSlotUTC) {
-          const match = list.find((s) => s.start_utc === initialSlotUTC);
+          const match = chosenSlots.find((s) => s.start_utc === initialSlotUTC);
           if (match) {
-            setSelectedDay(formatDayKey(match.start_utc, timezone));
+            setSelectedDay(formatDayKey(match.start_utc, tz));
             setSelectedSlot(match);
             return;
           }
         }
-        if (list.length > 0) {
-          setSelectedDay(formatDayKey(list[0].start_utc, timezone));
+        if (chosenSlots.length > 0) {
+          setSelectedDay(formatDayKey(chosenSlots[0].start_utc, tz));
+        } else {
+          setSelectedDay("");
         }
       } catch (e) {
-        if (!cancelled) {
+        if (!cancelled && (e as { name?: string })?.name !== "AbortError") {
           setError(e instanceof Error ? e.message : "Failed to load availability.");
         }
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
+
     load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [base, ownerSlug, eventSlug, initialSlotUTC]);
 
-  const groupedByDay = useMemo(() => {
-    const map = new Map<string, { label: string; slots: SlotInterval[] }>();
-    for (const s of slots) {
-      const key = formatDayKey(s.start_utc, timezone);
-      let entry = map.get(key);
-      if (!entry) {
-        entry = { label: formatDayLabel(s.start_utc, timezone), slots: [] };
-        map.set(key, entry);
-      }
-      entry.slots.push(s);
-    }
-    return Array.from(map.entries());
-  }, [slots, timezone]);
+  // Fetch additional months lazily when user navigates with < / >
+  useEffect(() => {
+    if (loading || !eventType) return;
+    const mk = monthKeyOf(viewYear, viewMonth);
+    if (fetchedMonthsRef.current.has(mk)) return;
 
-  const activeSlots = useMemo(() => {
-    const found = groupedByDay.find(([k]) => k === selectedDay);
-    return found ? found[1].slots : groupedByDay[0]?.[1].slots ?? [];
-  }, [groupedByDay, selectedDay]);
+    const controller = new AbortController();
+    let cancelled = false;
+    setMonthLoading(true);
+    fetchSlotsForMonth(viewYear, viewMonth, controller.signal)
+      .then((list) => {
+        if (cancelled) return;
+        fetchedMonthsRef.current.add(mk);
+        setMonthSlots((prev) => ({ ...prev, [mk]: list }));
+      })
+      .catch((e) => {
+        if (!cancelled && (e as { name?: string })?.name !== "AbortError") {
+          setError(e instanceof Error ? e.message : "Failed to load availability.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMonthLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [viewYear, viewMonth, loading, eventType, base, ownerSlug, eventSlug]);
+
+  // Close timezone dropdown on outside click or Escape
+  useEffect(() => {
+    if (!tzOpen) return;
+    const onDocClick = (ev: MouseEvent) => {
+      if (tzRef.current && !tzRef.current.contains(ev.target as Node)) {
+        setTzOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setTzOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKey);
+    const id = window.setTimeout(() => tzInputRef.current?.focus(), 0);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKey);
+      window.clearTimeout(id);
+    };
+  }, [tzOpen]);
+
+  const currentMonthKey = monthKeyOf(viewYear, viewMonth);
+  const currentMonthRawSlots = monthSlots[currentMonthKey] || [];
+
+  // Group slots for the viewed month by invitee-timezone YYYY-MM-DD, deduplicated
+  const slotsByDay = useMemo(() => {
+    const map = new Map<string, SlotInterval[]>();
+    const seen = new Set<number>();
+    const monthPrefix = `${currentMonthKey}-`;
+    for (const s of currentMonthRawSlots) {
+      if (seen.has(s.start_utc)) continue;
+      seen.add(s.start_utc);
+      const dayKey = formatDayKey(s.start_utc, timezone);
+      if (!dayKey.startsWith(monthPrefix)) continue;
+      const arr = map.get(dayKey);
+      if (arr) {
+        arr.push(s);
+      } else {
+        map.set(dayKey, [s]);
+      }
+    }
+    return map;
+  }, [currentMonthRawSlots, currentMonthKey, timezone]);
+
+  // Ensure selectedDay points to an available day in the viewed month when possible
+  useEffect(() => {
+    if (selectedDay && slotsByDay.has(selectedDay)) return;
+    const firstAvailable = Array.from(slotsByDay.keys()).sort()[0] || "";
+    setSelectedDay(firstAvailable);
+  }, [slotsByDay, selectedDay]);
+
+  const activeSlots = selectedDay ? slotsByDay.get(selectedDay) || [] : [];
+  const todayKey = useMemo(() => formatTodayKey(timezone), [timezone]);
+  const todayParts = useMemo(() => parseYMD(todayKey), [todayKey]);
+
+  const maxAdvanceDays = Math.max(14, Math.min(365, eventType?.max_advance_days || 60));
+  const maxDate = useMemo(() => {
+    const d = new Date(Date.now() + maxAdvanceDays * 86400 * 1000);
+    return { year: d.getUTCFullYear(), month: d.getUTCMonth() };
+  }, [maxAdvanceDays]);
+
+  const canGoPrev =
+    viewYear > todayParts.year ||
+    (viewYear === todayParts.year && viewMonth > todayParts.month);
+  const canGoNext =
+    viewYear < maxDate.year ||
+    (viewYear === maxDate.year && viewMonth < maxDate.month);
+
+  function stepMonth(delta: number) {
+    const d = new Date(Date.UTC(viewYear, viewMonth + delta, 1));
+    setViewYear(d.getUTCFullYear());
+    setViewMonth(d.getUTCMonth());
+  }
+
+  const calendarCells = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);
+
+  const filteredTimezones = useMemo(() => {
+    const q = tzQuery.trim().toLowerCase();
+    if (!q) return allTimezones.slice(0, 80);
+    return allTimezones
+      .filter((tz) => tz.toLowerCase().includes(q) || tz.replace(/_/g, " ").toLowerCase().includes(q))
+      .slice(0, 60);
+  }, [allTimezones, tzQuery]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -265,15 +581,17 @@ export function Booking({
 
   if (loading) {
     return (
-      <div className="vc-booking" role="status" aria-live="polite">
-        <div className="vc-booking-main">Loading availability…</div>
+      <div className="vc-booking vc-booking-compact" role="status" aria-live="polite">
+        <div className="vc-booking-main">
+          <div className="vc-muted">Loading availability…</div>
+        </div>
       </div>
     );
   }
 
   if (!eventType) {
     return (
-      <div className="vc-booking" role="alert">
+      <div className="vc-booking vc-booking-compact" role="alert">
         <div className="vc-booking-main">
           <div className="vc-error">{error || "Booking page unavailable."}</div>
         </div>
@@ -288,15 +606,18 @@ export function Booking({
   const accentColor = effectiveBranding.brand_color || "#14b8a6";
   const bookingTheme = effectiveBranding.booking_theme || "auto";
   const shouldHideBranding = hideBranding || Boolean(effectiveBranding.hide_branding);
-  const hour12 = effectiveBranding.time_format === "24h" ? false : effectiveBranding.time_format === "12h" ? true : undefined;
+  const activeTimeFmt = timeFormatOverride || effectiveBranding.time_format || "12h";
+  const hour12 = activeTimeFmt === "24h" ? false : true;
   const themeStyle = {
     "--visical-accent": accentColor,
     "--visical-accent-text": contrastInk(accentColor),
   } as React.CSSProperties;
 
+  const isPickingTime = !booked && !selectedSlot;
+
   return (
     <section
-      className="vc-booking"
+      className={`vc-booking ${isPickingTime ? "vc-booking-picker" : "vc-booking-compact"}`}
       data-vc-theme={bookingTheme}
       style={themeStyle}
       aria-label={`${eventType.name} with ${ownerName}`}
@@ -309,37 +630,106 @@ export function Booking({
             className="vc-booking-logo"
           />
         )}
-        <div className="vc-muted">{ownerName}</div>
-        <h2 style={{ margin: 0, fontSize: "1.25rem" }}>{eventType.name}</h2>
-        <div className="vc-muted">{eventType.duration_min} min</div>
-        {eventType.location_value && (
-          <div className="vc-muted">{eventType.location_value}</div>
-        )}
+        <div className="vc-host-name">{ownerName}</div>
+        <h2 className="vc-event-title">{eventType.name}</h2>
+
+        <div className="vc-meta-list">
+          <div className="vc-meta-item">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.5" />
+              <path d="M8 5v3.2l2.1 1.2" />
+            </svg>
+            <span>{eventType.duration_min} min</span>
+          </div>
+          {eventType.location_value && (
+            <div className="vc-meta-item">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="2" y="4" width="8.5" height="8" rx="1.6" />
+                <path d="M10.5 6.8l3.5-2v6.4l-3.5-2" />
+              </svg>
+              <span>{eventType.location_value}</span>
+            </div>
+          )}
+          {eventType.requires_approval && (
+            <div className="vc-meta-item">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 2.5l4.5 2v3.8c0 2.8-1.9 4.7-4.5 5.7-2.6-1-4.5-2.9-4.5-5.7V4.5l4.5-2z" />
+              </svg>
+              <span>Requires confirmation</span>
+            </div>
+          )}
+        </div>
+
         {effectiveBranding.welcome_message && (
-          <p style={{ margin: "6px 0 0", fontSize: "0.875rem", lineHeight: 1.5, color: "var(--visical-muted)" }}>
-            {effectiveBranding.welcome_message}
-          </p>
+          <p className="vc-sidebar-copy vc-muted">{effectiveBranding.welcome_message}</p>
         )}
         {eventType.description && (
-          <p style={{ margin: "6px 0 0", fontSize: "0.875rem", lineHeight: 1.5 }}>
-            {eventType.description}
-          </p>
+          <p className="vc-sidebar-copy">{eventType.description}</p>
         )}
-        <div style={{ marginTop: "auto", paddingTop: 16 }}>
-          <label className="vc-muted" htmlFor="vc-tz-input">
-            Your timezone
-          </label>
-          <input
-            id="vc-tz-input"
-            className="vc-input"
-            style={{ width: "100%", marginTop: 4, boxSizing: "border-box" }}
-            value={timezone}
-            onChange={(e) => setTimezone(e.target.value)}
-            aria-label="Invitee timezone"
-          />
+
+        <div className="vc-sidebar-foot">
+          <div className="vc-tz-wrap" ref={tzRef}>
+            <span className="vc-tz-label">Timezone</span>
+            <button
+              type="button"
+              className="vc-tz-trigger"
+              aria-haspopup="listbox"
+              aria-expanded={tzOpen}
+              onClick={() => {
+                setTzOpen((o) => !o);
+                setTzQuery("");
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+                <circle cx="8" cy="8" r="5.5" />
+                <path d="M2.5 8h11M8 2.5a8.5 8.5 0 010 11M8 2.5a8.5 8.5 0 000 11" />
+              </svg>
+              <span className="vc-tz-name">{timezone.replace(/_/g, " ")}</span>
+              <span className="vc-tz-now">{formatNowInTZ(timezone, hour12)}</span>
+            </button>
+
+            {tzOpen && (
+              <div className="vc-tz-popover" role="dialog" aria-label="Choose timezone">
+                <input
+                  ref={tzInputRef}
+                  type="search"
+                  className="vc-input vc-tz-search"
+                  placeholder="Search city or timezone…"
+                  value={tzQuery}
+                  onChange={(e) => setTzQuery(e.target.value)}
+                />
+                <div className="vc-tz-list" role="listbox">
+                  {filteredTimezones.length === 0 ? (
+                    <div className="vc-tz-empty">No matching timezones</div>
+                  ) : (
+                    filteredTimezones.map((tz) => (
+                      <button
+                        key={tz}
+                        type="button"
+                        role="option"
+                        aria-selected={tz === timezone}
+                        className={`vc-tz-option ${tz === timezone ? "selected" : ""}`}
+                        onClick={() => {
+                          setTimezone(tz);
+                          setTzOpen(false);
+                        }}
+                      >
+                        <span>{tz.replace(/_/g, " ")}</span>
+                        <span className="vc-tz-opt-time">{formatNowInTZ(tz, hour12)}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           {!shouldHideBranding && (
-            <div className="vc-muted" style={{ marginTop: 12, fontSize: "0.75rem" }}>
-              Powered by VisiCal
+            <div className="vc-powered">
+              Powered by{" "}
+              <a href="https://visical.app" target="_blank" rel="noopener noreferrer">
+                VisiCal
+              </a>
             </div>
           )}
         </div>
@@ -354,49 +744,149 @@ export function Booking({
 
         {booked ? (
           <div className="vc-confirm" role="status">
-            <h3 style={{ margin: 0 }}>
+            <div className="vc-confirm-badge" aria-hidden="true">
+              ✓
+            </div>
+            <h3 style={{ margin: 0, fontSize: "1.12rem" }}>
               {booked.status === "pending_approval"
-                ? "Request submitted"
+                ? "Booking request submitted"
                 : "You're booked"}
             </h3>
-            <div>
+            <div className="vc-confirm-time">
               {formatDayLabel(booked.start_utc, timezone)} ·{" "}
               {formatTime(booked.start_utc, timezone, hour12)} –{" "}
-              {formatTime(booked.end_utc, timezone, hour12)} ({timezone})
+              {formatTime(booked.end_utc, timezone, hour12)}
+              <span className="vc-muted"> ({timezone.replace(/_/g, " ")})</span>
             </div>
             <div className="vc-muted">
               {booked.status === "pending_approval"
-                ? `${ownerName} will confirm shortly. Your slot is held.`
-                : "A calendar invite and confirmation details are ready."}
+                ? `${ownerName} will review and confirm shortly. Your slot is held.`
+                : "A confirmation email and calendar invite are on the way."}
+            </div>
+            <div className="vc-confirm-actions">
+              <a
+                className="vc-day-btn"
+                style={{ textDecoration: "none" }}
+                target="_blank"
+                rel="noopener noreferrer"
+                href={formatGoogleCalURL(
+                  `${eventType.name} with ${ownerName}`,
+                  booked.start_utc,
+                  booked.end_utc,
+                  eventType.description || `Booked via VisiCal`,
+                  eventType.location_value || "",
+                )}
+              >
+                Add to Google Calendar
+              </a>
             </div>
           </div>
         ) : !selectedSlot ? (
-          <>
-            <div>
-              <h3 style={{ margin: "0 0 8px", fontSize: "1rem" }}>Select a day</h3>
-              {groupedByDay.length === 0 ? (
-                <p className="vc-muted">No open times in the next 14 days.</p>
-              ) : (
-                <div className="vc-days" role="group" aria-label="Available dates">
-                  {groupedByDay.map(([key, info]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      className="vc-day-btn"
-                      aria-pressed={(selectedDay || groupedByDay[0][0]) === key}
-                      onClick={() => setSelectedDay(key)}
-                    >
-                      {info.label}
-                    </button>
-                  ))}
+          <div className="vc-picker-layout">
+            <div className="vc-calendar-pane">
+              <div className="vc-cal-head">
+                <h3 className="vc-cal-month">{formatMonthTitle(viewYear, viewMonth)}</h3>
+                <div className="vc-cal-nav">
+                  <button
+                    type="button"
+                    className="vc-cal-nav-btn"
+                    aria-label="Previous month"
+                    disabled={!canGoPrev}
+                    onClick={() => stepMonth(-1)}
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    className="vc-cal-nav-btn"
+                    aria-label="Next month"
+                    disabled={!canGoNext}
+                    onClick={() => stepMonth(1)}
+                  >
+                    ›
+                  </button>
                 </div>
-              )}
+              </div>
+
+              <div className="vc-cal-weekdays" aria-hidden="true">
+                {WEEKDAYS.map((wd) => (
+                  <div key={wd} className="vc-cal-wd">
+                    {wd}
+                  </div>
+                ))}
+              </div>
+
+              <div className="vc-cal-grid" role="grid" aria-label={formatMonthTitle(viewYear, viewMonth)}>
+                {calendarCells.map((cell, idx) => {
+                  if (!cell) {
+                    return <div key={`empty-${idx}`} className="vc-cal-empty" />;
+                  }
+                  const hasSlots = slotsByDay.has(cell.key);
+                  const isSelected = selectedDay === cell.key;
+                  const isToday = cell.key === todayKey;
+                  const parsed = parseYMD(cell.key);
+                  return (
+                    <button
+                      key={cell.key}
+                      type="button"
+                      disabled={!hasSlots}
+                      aria-pressed={isSelected}
+                      aria-label={formatDayAriaLabel(parsed.year, parsed.month, parsed.day)}
+                      className={`vc-cal-day ${hasSlots ? "available" : "unavailable"} ${isSelected ? "selected" : ""} ${isToday ? "today" : ""}`}
+                      onClick={() => setSelectedDay(cell.key)}
+                    >
+                      <span>{cell.day}</span>
+                      {isToday && <span className="vc-cal-today-dot" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {activeSlots.length > 0 && (
-              <div>
-                <h3 style={{ margin: "0 0 8px", fontSize: "1rem" }}>Select a time</h3>
-                <div className="vc-slots-grid" role="group" aria-label="Available times">
+            <div className="vc-slots-pane">
+              <div className="vc-slots-head">
+                <span className="vc-slots-day-title">
+                  {selectedDay ? formatDayHeading(selectedDay) : "Available times"}
+                </span>
+                <div className="vc-fmt-toggle" role="group" aria-label="Time format">
+                  <button
+                    type="button"
+                    className={`vc-fmt-btn ${hour12 ? "active" : ""}`}
+                    onClick={() => setTimeFormatOverride("12h")}
+                  >
+                    12h
+                  </button>
+                  <button
+                    type="button"
+                    className={`vc-fmt-btn ${!hour12 ? "active" : ""}`}
+                    onClick={() => setTimeFormatOverride("24h")}
+                  >
+                    24h
+                  </button>
+                </div>
+              </div>
+
+              {monthLoading ? (
+                <div className="vc-muted" style={{ padding: "12px 0" }}>
+                  Loading times…
+                </div>
+              ) : activeSlots.length === 0 ? (
+                <div className="vc-slots-empty">
+                  <p className="vc-muted" style={{ margin: 0 }}>
+                    No open times in {formatMonthTitle(viewYear, viewMonth)}.
+                  </p>
+                  {canGoNext && (
+                    <button
+                      type="button"
+                      className="vc-day-btn"
+                      onClick={() => stepMonth(1)}
+                    >
+                      Check next month &rarr;
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="vc-slots-list" role="group" aria-label="Available times">
                   {activeSlots.map((slot) => (
                     <button
                       key={slot.start_utc}
@@ -409,16 +899,21 @@ export function Booking({
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
-          </>
+              )}
+            </div>
+          </div>
         ) : (
           <form className="vc-form" onSubmit={handleSubmit}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong>
-                {formatDayLabel(selectedSlot.start_utc, timezone)} ·{" "}
-                {formatTime(selectedSlot.start_utc, timezone, hour12)}
-              </strong>
+            <div className="vc-selected-bar">
+              <div>
+                <div className="vc-selected-date">
+                  {formatDayLabel(selectedSlot.start_utc, timezone)} ·{" "}
+                  {formatTime(selectedSlot.start_utc, timezone, hour12)}
+                </div>
+                <div className="vc-muted" style={{ fontSize: "0.78rem" }}>
+                  {timezone.replace(/_/g, " ")}
+                </div>
+              </div>
               <button
                 type="button"
                 className="vc-day-btn"
