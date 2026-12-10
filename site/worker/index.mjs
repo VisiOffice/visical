@@ -41,6 +41,7 @@ const RESERVED_FIRST_SEGMENTS = new Set([
   "public",
   "roadmap",
   "robots.txt",
+  "route",
   "security",
   "self-host",
   "settings",
@@ -93,7 +94,7 @@ function proxyTo(origin, request, path, search = "") {
 
 function isRootBookingPath(pathname) {
   const parts = pathname.split("/").filter(Boolean);
-  if (parts.length === 3 && parts[0] === "embed") return true;
+  if (parts.length === 3 && (parts[0] === "embed" || parts[0] === "route")) return true;
   if (parts.length === 3 && parts[0] === "bookings" && (parts[1] === "cancel" || parts[1] === "reschedule")) {
     return true;
   }
@@ -118,7 +119,10 @@ async function fetchBookingMeta(pathname) {
   const parts = pathname.split("/").filter(Boolean);
   let apiPath = null;
   let kind = null;
-  if (parts.length === 1 && !parts[0].includes(".") && !RESERVED_FIRST_SEGMENTS.has(parts[0].toLowerCase())) {
+  if (parts.length === 3 && parts[0] === "route") {
+    apiPath = `/api/v1/public/routing/${encodeURIComponent(parts[1])}/${encodeURIComponent(parts[2])}`;
+    kind = "routing";
+  } else if (parts.length === 1 && !parts[0].includes(".") && !RESERVED_FIRST_SEGMENTS.has(parts[0].toLowerCase())) {
     apiPath = `/api/v1/public/hosts/${encodeURIComponent(parts[0])}`;
     kind = "host";
   } else if (
@@ -143,6 +147,18 @@ async function fetchBookingMeta(pathname) {
     const branding = data.branding || {};
     const hide = Boolean(branding.hide_branding);
     const suffix = hide ? "" : " | VisiCal";
+
+    if (kind === "routing") {
+      const form = data.form || {};
+      const formName = (form.name || parts[2]).trim();
+      const desc = (form.description || "").trim() || `Submit ${formName} with ${ownerName}.`;
+      return {
+        title: `${formName} — ${ownerName}${suffix}`,
+        description: desc,
+        siteName: hide ? ownerName : "VisiCal",
+        canonicalUrl: `https://visical.app/route/${encodeURIComponent(parts[1])}/${encodeURIComponent(form.slug || parts[2])}`,
+      };
+    }
 
     if (kind === "host") {
       const welcome = (branding.welcome_message || "").trim();

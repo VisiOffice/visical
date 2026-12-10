@@ -53,6 +53,10 @@ export interface BookingProps {
   eventSlug: string;
   /** Optional pre-selected slot start unix timestamp (e.g. from a Slots one-click link) */
   initialSlotUTC?: number;
+  /** Optional pre-filled invitee name (defaults to ?name= query parameter if present) */
+  initialName?: string;
+  /** Optional pre-filled invitee email (defaults to ?email= query parameter if present) */
+  initialEmail?: string;
   /** Optional external reference attached by an embedding product (e.g. lease_id) */
   externalRef?: string;
   /** Invoked after a booking is confirmed or submitted for approval */
@@ -311,6 +315,8 @@ export function Booking({
   ownerSlug,
   eventSlug,
   initialSlotUTC,
+  initialName,
+  initialEmail,
   externalRef,
   onBooked,
   hideBranding = false,
@@ -342,8 +348,20 @@ export function Booking({
 
   const [selectedDay, setSelectedDay] = useState<string>("");
   const [selectedSlot, setSelectedSlot] = useState<SlotInterval | null>(null);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [name, setName] = useState(() => {
+    if (initialName !== undefined) return initialName;
+    if (typeof window !== "undefined") {
+      return new URLSearchParams(window.location.search).get("name") || "";
+    }
+    return "";
+  });
+  const [email, setEmail] = useState(() => {
+    if (initialEmail !== undefined) return initialEmail;
+    if (typeof window !== "undefined") {
+      return new URLSearchParams(window.location.search).get("email") || "";
+    }
+    return "";
+  });
   const [showGuests, setShowGuests] = useState(false);
   const [guestDraft, setGuestDraft] = useState("");
   const [guests, setGuests] = useState<string[]>([]);

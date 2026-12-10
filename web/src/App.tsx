@@ -20,17 +20,20 @@ import { CalendarTab } from "./components/CalendarTab";
 import { EventTypeEditor } from "./components/EventTypeEditor";
 import { PublicBookingStandalone, PublicHostPage } from "./components/PublicHostPage";
 import { PublicManageBooking } from "./components/PublicManageBooking";
+import { PublicRoutingPage } from "./components/PublicRoutingPage";
 import { SchedulesTab } from "./components/SchedulesTab";
 import { SettingsTab } from "./components/SettingsTab";
 import { SlotsTab } from "./components/SlotsTab";
+import { WorkflowsTab } from "./components/WorkflowsTab";
 
-type TabKey = "calendar" | "event-types" | "slots" | "bookings" | "calendars" | "schedules" | "resources" | "agents" | "settings";
+type TabKey = "calendar" | "event-types" | "slots" | "bookings" | "workflows" | "calendars" | "schedules" | "resources" | "agents" | "settings";
 
 const TAB_ORDER: TabKey[] = [
   "calendar",
   "event-types",
   "slots",
   "bookings",
+  "workflows",
   "calendars",
   "schedules",
   "resources",
@@ -49,6 +52,7 @@ const RESERVED_PUBLIC_FIRST_SEGMENTS = new Set([
   "embed",
   "login",
   "logout",
+  "route",
   "settings",
   "setup",
   "signin",
@@ -58,6 +62,9 @@ const RESERVED_PUBLIC_FIRST_SEGMENTS = new Set([
 
 function parsePublicRoute(pathname: string) {
   const parts = pathname.split("/").filter(Boolean);
+  if (parts.length === 3 && parts[0] === "route") {
+    return { kind: "routing" as const, ownerSlug: parts[1], formSlug: parts[2] };
+  }
   if (parts.length === 3 && parts[0] === "bookings" && (parts[1] === "cancel" || parts[1] === "reschedule")) {
     return { kind: "manage" as const, mode: parts[1] as "cancel" | "reschedule", token: parts[2] };
   }
@@ -113,6 +120,12 @@ function NavIcon({ name }: { name: TabKey }) {
         <svg {...props}>
           <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
           <path d="M5.5 8l1.7 1.7L10.8 6" />
+        </svg>
+      );
+    case "workflows":
+      return (
+        <svg {...props}>
+          <path d="M8.8 2L3.5 9h4.2l-.7 5L12.5 7H8.3l.5-5z" />
         </svg>
       );
     case "calendars":
@@ -172,6 +185,10 @@ export function App() {
   const urlSlot = searchParams.get("slot");
   const initialSlotUTC = urlSlot ? Number(urlSlot) : undefined;
   const singleUseToken = searchParams.get("token") || undefined;
+
+  if (route?.kind === "routing") {
+    return <PublicRoutingPage ownerSlug={route.ownerSlug} formSlug={route.formSlug} />;
+  }
 
   if (route?.kind === "manage") {
     return <PublicManageBooking mode={route.mode} token={route.token} />;
@@ -352,6 +369,7 @@ function HostApp() {
       "event-types": "Event Types",
       slots: "Slots",
       bookings: "Bookings",
+      workflows: "Workflows",
       calendars: "Calendars",
       schedules: "Schedules",
       resources: "Resources",
@@ -508,6 +526,7 @@ function HostApp() {
       title: "Bookings",
       sub: pendingCount > 0 ? `${pendingCount} pending approval · ${bookings.length} total` : `${bookings.length} total`,
     },
+    workflows: { title: "Workflows", sub: "Automations, routing intake forms & Twilio SMS reminders" },
     calendars: { title: "Calendars", sub: `${connections.length} connected account${connections.length === 1 ? "" : "s"}` },
     schedules: { title: "Schedules", sub: `${schedules.length} availability rule set${schedules.length === 1 ? "" : "s"}` },
     resources: { title: "Resources", sub: "Calendar-free bookable units, rooms, and windows" },
@@ -544,6 +563,7 @@ function HostApp() {
                   ["event-types", "Event Types", eventTypes.length, false, "2"],
                   ["slots", "Slots", null, false, "3"],
                   ["bookings", "Bookings", pendingCount > 0 ? pendingCount : bookings.length, pendingCount > 0, "4"],
+                  ["workflows", "Workflows", null, false, "5"],
                 ] as Array<[TabKey, string, number | null, boolean, string]>
               ).map(([key, label, count, warn, shortcut]) => (
                 <button
@@ -570,10 +590,10 @@ function HostApp() {
             <div className="nav-list">
               {(
                 [
-                  ["calendars", "Calendars", connections.length, "5"],
-                  ["schedules", "Schedules", null, "6"],
-                  ["resources", "Resources", resources.length || null, "7"],
-                  ["agents", "Developers", null, "8"],
+                  ["calendars", "Calendars", connections.length, "6"],
+                  ["schedules", "Schedules", null, "7"],
+                  ["resources", "Resources", resources.length || null, "8"],
+                  ["agents", "Developers", null, "9"],
                 ] as Array<[TabKey, string, number | null, string]>
               ).map(([key, label, count, shortcut]) => (
                 <button
@@ -1028,6 +1048,15 @@ function HostApp() {
                     ))
                   )}
                 </div>
+              )}
+
+              {tab === "workflows" && (
+                <WorkflowsTab
+                  account={acc}
+                  bookingOrigin={bookingOrigin}
+                  eventTypes={eventTypes}
+                  onError={setError}
+                />
               )}
 
               {tab === "calendars" && (

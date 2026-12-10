@@ -24,6 +24,20 @@ func SignWebhookPayload(secret string, timestamp int64, payload []byte) string {
 }
 
 func (s *Server) dispatchWebhookEvent(ctx context.Context, ownerType, ownerID, eventType string, payload any) {
+	// Trigger matching user workflows on booking lifecycle changes regardless of whether webhooks are configured.
+	if b, ok := payload.(*store.Booking); ok && b != nil {
+		switch eventType {
+		case "booking.created":
+			if b.Status == store.BookingConfirmed {
+				s.onBookingLifecycleForWorkflows(ctx, "booking.confirmed", b)
+			}
+		case "booking.approved":
+			s.onBookingLifecycleForWorkflows(ctx, "booking.confirmed", b)
+		case "booking.rescheduled", "booking.cancelled", "booking.no_show":
+			s.onBookingLifecycleForWorkflows(ctx, eventType, b)
+		}
+	}
+
 	hooks, err := s.store.ListWebhooks(ctx, ownerType, ownerID)
 	if err != nil || len(hooks) == 0 {
 		return

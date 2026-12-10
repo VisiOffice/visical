@@ -19,16 +19,19 @@ import (
 	"github.com/VisiOffice/visical/internal/auth"
 	"github.com/VisiOffice/visical/internal/calendar"
 	"github.com/VisiOffice/visical/internal/core"
+	"github.com/VisiOffice/visical/internal/crypto"
 	"github.com/VisiOffice/visical/internal/notify"
 	"github.com/VisiOffice/visical/internal/store"
 )
 
 type Config struct {
-	PublicURL string // runtime site address for booking links, e.g. https://visical.app
-	AppURL    string // host app origin for OAuth redirects, e.g. https://app.visical.app (defaults to PublicURL)
-	WebDir    string // optional built SPA directory
-	Calendar  *calendar.Service
-	Notify    *notify.Service
+	PublicURL     string // runtime site address for booking links, e.g. https://visical.app
+	AppURL        string // host app origin for OAuth redirects, e.g. https://app.visical.app (defaults to PublicURL)
+	WebDir        string // optional built SPA directory
+	Calendar      *calendar.Service
+	Notify        *notify.Service
+	EncryptionBox *crypto.Box
+	DefaultTwilio notify.TwilioConfig
 }
 
 type RegisteredRoute struct {
@@ -42,6 +45,7 @@ type Server struct {
 	auth              *auth.Manager
 	cal               *calendar.Service
 	notify            *notify.Service
+	box               *crypto.Box
 	cfg               Config
 	mux               *http.ServeMux
 	routes            []RegisteredRoute
@@ -50,12 +54,17 @@ type Server struct {
 }
 
 func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *Server {
+	box := cfg.EncryptionBox
+	if box == nil {
+		box, _ = crypto.NewRandomBox()
+	}
 	s := &Server{
 		store:   st,
 		engine:  eng,
 		auth:    authMgr,
 		cal:     cfg.Calendar,
 		notify:  cfg.Notify,
+		box:     box,
 		cfg:     cfg,
 		mux:     http.NewServeMux(),
 		nowFunc: func() time.Time { return time.Now().UTC() },
@@ -272,6 +281,26 @@ func (s *Server) registerAPIRoutes() {
 	s.handleAuthed("PATCH", "/api/v1/calendars/{id}", store.ScopeAct, s.handleUpdateCalendar)
 	s.handlePublic("POST", "/api/v1/calendar-webhooks/google", s.handleGoogleWebhook)
 	s.handlePublic("POST", "/api/v1/calendar-webhooks/microsoft", s.handleMicrosoftWebhook)
+
+	// Routing forms, workflow automations & Twilio SMS settings
+	s.handleAuthed("GET", "/api/v1/routing-forms", store.ScopeRead, s.handleListRoutingForms)
+	s.handleAuthed("POST", "/api/v1/routing-forms", store.ScopeAct, s.handleCreateRoutingForm)
+	s.handleAuthed("GET", "/api/v1/routing-forms/{id}", store.ScopeRead, s.handleGetRoutingForm)
+	s.handleAuthed("PATCH", "/api/v1/routing-forms/{id}", store.ScopeAct, s.handleUpdateRoutingForm)
+	s.handleAuthed("DELETE", "/api/v1/routing-forms/{id}", store.ScopeAct, s.handleDeleteRoutingForm)
+	s.handleAuthed("GET", "/api/v1/routing-forms/{id}/submissions", store.ScopeRead, s.handleListRoutingSubmissions)
+	s.handlePublic("GET", "/api/v1/public/routing/{owner_slug}/{form_slug}", s.handleGetPublicRoutingForm)
+	s.handlePublic("POST", "/api/v1/public/routing/{owner_slug}/{form_slug}/submit", s.handleSubmitPublicRoutingForm)
+
+	s.handleAuthed("GET", "/api/v1/workflows", store.ScopeRead, s.handleListWorkflows)
+	s.handleAuthed("POST", "/api/v1/workflows", store.ScopeAct, s.handleCreateWorkflow)
+	s.handleAuthed("PATCH", "/api/v1/workflows/{id}", store.ScopeAct, s.handleUpdateWorkflow)
+	s.handleAuthed("DELETE", "/api/v1/workflows/{id}", store.ScopeAct, s.handleDeleteWorkflow)
+	s.handleAuthed("GET", "/api/v1/workflow-runs", store.ScopeRead, s.handleListWorkflowRuns)
+
+	s.handleAuthed("GET", "/api/v1/sms-settings", store.ScopeRead, s.handleGetSMSSettings)
+	s.handleAuthed("PUT", "/api/v1/sms-settings", store.ScopeAct, s.handleUpdateSMSSettings)
+	s.handleAuthed("POST", "/api/v1/sms-settings/test", store.ScopeAct, s.handleTestSMS)
 
 	// Audit & export
 	s.handleAuthed("GET", "/api/v1/audit", store.ScopeRead, s.handleListAudit)

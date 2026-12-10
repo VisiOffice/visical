@@ -185,6 +185,91 @@ export interface AuditItem {
   created_at: number;
 }
 
+export interface RoutingField {
+  id: string;
+  label: string;
+  type: "text" | "email" | "phone" | "select" | "textarea";
+  required: boolean;
+  options?: string[];
+}
+
+export interface RoutingRule {
+  id: string;
+  field_id: string;
+  operator: "equals" | "not_equals" | "contains" | "starts_with" | "not_empty";
+  value: string;
+  action_type: "event_type" | "url" | "message";
+  action_target: string;
+}
+
+export interface RoutingFormItem {
+  id: string;
+  account_id: string;
+  slug: string;
+  name: string;
+  description: string;
+  fields: RoutingField[];
+  rules: RoutingRule[];
+  fallback_action_type: "event_type" | "url" | "message";
+  fallback_action_target: string;
+  active: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface RoutingSubmissionItem {
+  id: string;
+  form_id: string;
+  answers: Record<string, string>;
+  matched_rule_id: string;
+  action_type: string;
+  action_target: string;
+  created_at: number;
+}
+
+export interface WorkflowItem {
+  id: string;
+  account_id: string;
+  name: string;
+  active: boolean;
+  trigger_type: "booking_created" | "before_start" | "after_end" | "booking_cancelled" | "booking_no_show";
+  offset_min: number;
+  event_type_ids: string[];
+  action_type: "email_invitee" | "email_host" | "sms_invitee" | "sms_host" | "webhook";
+  subject: string;
+  body: string;
+  webhook_url: string;
+  webhook_secret?: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WorkflowRunItem {
+  id: string;
+  workflow_id: string;
+  booking_id: string;
+  trigger_type: string;
+  action_type: string;
+  scheduled_for: number;
+  status: "pending" | "sent" | "failed" | "cancelled";
+  attempts: number;
+  last_error: string;
+  executed_at: number;
+  created_at: number;
+}
+
+export interface SMSSettingsItem {
+  twilio_account_sid: string;
+  has_twilio_auth_token: boolean;
+  twilio_from_number: string;
+  host_phone: string;
+  sms_month_ym: string;
+  sms_sent_this_month: number;
+  sms_monthly_limit: number;
+  using_byo_twilio: boolean;
+  hosted_sms_available: boolean;
+}
+
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: "include",

@@ -324,6 +324,94 @@ type Session struct {
 	CreatedAt int64
 }
 
+type RoutingField struct {
+	ID       string   `json:"id"`
+	Label    string   `json:"label"`
+	Type     string   `json:"type"` // text | email | phone | select | textarea
+	Required bool     `json:"required"`
+	Options  []string `json:"options,omitempty"`
+}
+
+type RoutingRule struct {
+	ID           string `json:"id"`
+	FieldID      string `json:"field_id"`
+	Operator     string `json:"operator"` // equals | not_equals | contains | starts_with | not_empty
+	Value        string `json:"value"`
+	ActionType   string `json:"action_type"`   // event_type | url | message
+	ActionTarget string `json:"action_target"` // event_type_id, https://..., or message text
+}
+
+type RoutingForm struct {
+	ID                   string         `json:"id"`
+	AccountID            string         `json:"account_id"`
+	Slug                 string         `json:"slug"`
+	Name                 string         `json:"name"`
+	Description          string         `json:"description,omitempty"`
+	Fields               []RoutingField `json:"fields"`
+	Rules                []RoutingRule  `json:"rules"`
+	FallbackActionType   string         `json:"fallback_action_type"`
+	FallbackActionTarget string         `json:"fallback_action_target"`
+	Active               bool           `json:"active"`
+	CreatedAt            int64          `json:"created_at"`
+	UpdatedAt            int64          `json:"updated_at"`
+}
+
+type RoutingSubmission struct {
+	ID            string            `json:"id"`
+	FormID        string            `json:"form_id"`
+	AccountID     string            `json:"account_id"`
+	Answers       map[string]string `json:"answers"`
+	MatchedRuleID string            `json:"matched_rule_id,omitempty"`
+	ActionType    string            `json:"action_type"`
+	ActionTarget  string            `json:"action_target"`
+	CreatedAt     int64             `json:"created_at"`
+}
+
+type Workflow struct {
+	ID            string   `json:"id"`
+	AccountID     string   `json:"account_id"`
+	Name          string   `json:"name"`
+	Active        bool     `json:"active"`
+	TriggerType   string   `json:"trigger_type"` // booking_created | before_start | after_end | booking_cancelled | booking_no_show
+	OffsetMin     int32    `json:"offset_min"`
+	EventTypeIDs  []string `json:"event_type_ids"`
+	ActionType    string   `json:"action_type"` // email_invitee | email_host | sms_invitee | sms_host | webhook
+	Subject       string   `json:"subject,omitempty"`
+	Body          string   `json:"body,omitempty"`
+	WebhookURL    string   `json:"webhook_url,omitempty"`
+	WebhookSecret string   `json:"webhook_secret,omitempty"`
+	CreatedAt     int64    `json:"created_at"`
+	UpdatedAt     int64    `json:"updated_at"`
+}
+
+type WorkflowRun struct {
+	ID           string `json:"id"`
+	WorkflowID   string `json:"workflow_id"`
+	AccountID    string `json:"account_id"`
+	BookingID    string `json:"booking_id"`
+	TriggerType  string `json:"trigger_type"`
+	ActionType   string `json:"action_type"`
+	ScheduledFor int64  `json:"scheduled_for"`
+	Status       string `json:"status"` // pending | sent | failed | cancelled
+	Attempts     int    `json:"attempts"`
+	LastError    string `json:"last_error,omitempty"`
+	ExecutedAt   int64  `json:"executed_at,omitempty"`
+	CreatedAt    int64  `json:"created_at"`
+}
+
+type SMSSettings struct {
+	AccountID          string `json:"account_id"`
+	TwilioAccountSID   string `json:"twilio_account_sid,omitempty"`
+	TwilioAuthTokenEnc string `json:"-"`
+	HasTwilioAuthToken bool   `json:"has_twilio_auth_token"`
+	TwilioFromNumber   string `json:"twilio_from_number,omitempty"`
+	HostPhone          string `json:"host_phone,omitempty"`
+	SMSMonthYM         string `json:"sms_month_ym,omitempty"`
+	SMSSentThisMonth   int    `json:"sms_sent_this_month"`
+	SMSMonthlyLimit    int    `json:"sms_monthly_limit"`
+	UpdatedAt          int64  `json:"updated_at"`
+}
+
 // Store is the persistence contract implemented by SQLite (self-host default)
 // and Postgres (hosted). Both must satisfy identical transactional semantics.
 type Store interface {
@@ -467,6 +555,33 @@ type Store interface {
 	ListCalendarEventsByCalendar(ctx context.Context, calendarID string) ([]CalendarEvent, error)
 	UpdateCalendarEvent(ctx context.Context, ev *CalendarEvent, actor Actor) error
 	DeleteCalendarEvent(ctx context.Context, id, accountID string, actor Actor) error
+
+	// Routing forms & submissions
+	CreateRoutingForm(ctx context.Context, form *RoutingForm, actor Actor) error
+	ListRoutingForms(ctx context.Context, accountID string) ([]RoutingForm, error)
+	GetRoutingFormByID(ctx context.Context, id string) (*RoutingForm, error)
+	GetRoutingFormByAccountSlug(ctx context.Context, accountID, slug string) (*RoutingForm, error)
+	UpdateRoutingForm(ctx context.Context, form *RoutingForm, actor Actor) error
+	DeleteRoutingForm(ctx context.Context, id, accountID string, actor Actor) error
+	CreateRoutingSubmission(ctx context.Context, sub *RoutingSubmission) error
+	ListRoutingSubmissions(ctx context.Context, formID, accountID string, limit int) ([]RoutingSubmission, error)
+
+	// Workflows, runs & Twilio SMS settings
+	CreateWorkflow(ctx context.Context, wf *Workflow, actor Actor) error
+	ListWorkflows(ctx context.Context, accountID string) ([]Workflow, error)
+	GetWorkflowByID(ctx context.Context, id string) (*Workflow, error)
+	UpdateWorkflow(ctx context.Context, wf *Workflow, actor Actor) error
+	DeleteWorkflow(ctx context.Context, id, accountID string, actor Actor) error
+
+	CreateWorkflowRun(ctx context.Context, run *WorkflowRun) error
+	ListDueWorkflowRuns(ctx context.Context, nowUTC int64, limit int) ([]WorkflowRun, error)
+	ListWorkflowRunsByAccount(ctx context.Context, accountID string, limit int) ([]WorkflowRun, error)
+	UpdateWorkflowRunStatus(ctx context.Context, id, status, lastError string, executedAt int64) error
+	CancelPendingWorkflowRunsForBooking(ctx context.Context, bookingID string, triggerTypes []string) error
+
+	GetSMSSettings(ctx context.Context, accountID string) (*SMSSettings, error)
+	UpsertSMSSettings(ctx context.Context, cfg *SMSSettings, actor Actor) error
+	IncrementMonthlySMSCount(ctx context.Context, accountID, monthYM string) (int, error)
 
 	// Audit & undo
 	ListAudit(ctx context.Context, accountID string, limit int) ([]AuditEntry, error)

@@ -177,14 +177,20 @@ func runServe(args []string) {
 	})
 
 	srv := server.New(st, eng, authMgr, server.Config{
-		PublicURL: *publicURL,
-		AppURL:    authOrigin,
-		WebDir:    *webDir,
-		Calendar:  calSvc,
-		Notify:    notifySvc,
+		PublicURL:     *publicURL,
+		AppURL:        authOrigin,
+		WebDir:        *webDir,
+		Calendar:      calSvc,
+		Notify:        notifySvc,
+		EncryptionBox: box,
+		DefaultTwilio: notify.TwilioConfig{
+			AccountSID: os.Getenv("VISICAL_TWILIO_ACCOUNT_SID"),
+			AuthToken:  os.Getenv("VISICAL_TWILIO_AUTH_TOKEN"),
+			FromNumber: os.Getenv("VISICAL_TWILIO_FROM_NUMBER"),
+		},
 	})
 
-	// Background workers: pre-meeting email reminders (1m) and calendar fallback reconciliation (5m).
+	// Background workers: pre-meeting reminders & workflow runs (1m), calendar fallback reconciliation (5m).
 	go func() {
 		remTick := time.NewTicker(time.Minute)
 		calTick := time.NewTicker(5 * time.Minute)
@@ -196,6 +202,7 @@ func runServe(args []string) {
 				return
 			case <-remTick.C:
 				_, _ = notifySvc.SendDueReminders(ctx)
+				_, _ = srv.ProcessDueWorkflowRuns(ctx)
 			case <-calTick.C:
 				_, _ = calSvc.ReconcileAll(ctx)
 			}

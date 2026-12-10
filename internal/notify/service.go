@@ -45,6 +45,27 @@ func (s *Service) SenderName() string {
 	return s.sender.Name()
 }
 
+// SendCustomEmail delivers a workflow-generated email using the configured sender (SES, Resend, or Log).
+func (s *Service) SendCustomEmail(ctx context.Context, to, replyTo, subject, bodyText string) error {
+	to = strings.TrimSpace(to)
+	if to == "" {
+		return fmt.Errorf("recipient email is empty")
+	}
+	subj := strings.TrimSpace(subject)
+	if subj == "" {
+		subj = "VisiCal notification"
+	}
+	escapedHTML := strings.ReplaceAll(html.EscapeString(bodyText), "\n", "<br/>")
+	return s.sender.Send(ctx, Message{
+		From:    s.cfg.From,
+		To:      to,
+		ReplyTo: strings.TrimSpace(replyTo),
+		Subject: subj,
+		Text:    bodyText,
+		HTML:    "<div style=\"font-family:system-ui,-apple-system,sans-serif;line-height:1.5\">" + escapedHTML + "</div>",
+	})
+}
+
 func formatRangeInTZ(startUTC, endUTC int64, tz string) string {
 	loc, err := time.LoadLocation(tz)
 	if err != nil || loc == nil {

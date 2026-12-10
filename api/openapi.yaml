@@ -403,3 +403,77 @@ paths:
       operationId: export_data
       summary: Export all schedules, resources, event types, bookings, and webhooks as JSON
       x-scope: read
+  /api/v1/routing-forms:
+    get:
+      operationId: list_routing_forms
+      summary: List conditional intake routing forms
+      x-scope: read
+    post:
+      operationId: create_routing_form
+      summary: Create a conditional intake routing form with fields and rules
+      x-scope: act
+  /api/v1/routing-forms/{id}:
+    get:
+      operationId: get_routing_form
+      summary: Get a routing form by ID
+      x-scope: read
+    patch:
+      operationId: update_routing_form
+      summary: Update a routing form's fields, rules, or fallback destination
+      x-scope: act
+    delete:
+      operationId: delete_routing_form
+      summary: Delete a routing form
+      x-scope: act
+  /api/v1/routing-forms/{id}/submissions:
+    get:
+      operationId: list_routing_submissions
+      summary: List recent intake submissions and matched destinations for a routing form
+      x-scope: read
+  /api/v1/public/routing/{owner_slug}/{form_slug}:
+    get:
+      operationId: get_public_routing_form
+      summary: Fetch a public routing form's questions and host branding
+      x-auth: public
+  /api/v1/public/routing/{owner_slug}/{form_slug}/submit:
+    post:
+      operationId: submit_public_routing_form
+      summary: Submit intake answers and resolve the conditional routing destination
+      x-auth: public
+  /api/v1/workflows:
+    get:
+      operationId: list_workflows
+      summary: List booking lifecycle workflow automations
+      x-scope: read
+    post:
+      operationId: create_workflow
+      summary: Create a workflow automation (email, SMS, or webhook on booking triggers)
+      x-scope: act
+  /api/v1/workflows/{id}:
+    patch:
+      operationId: update_workflow
+      summary: Update or toggle a workflow automation
+      x-scope: act
+    delete:
+      operationId: delete_workflow
+      summary: Delete a workflow automation
+      x-scope: act
+  /api/v1/workflow-runs:
+    get:
+      operationId: list_workflow_runs
+      summary: List recent and scheduled workflow execution runs
+      x-scope: read
+  /api/v1/sms-settings:
+    get:
+      operationId: get_sms_settings
+      summary: View Twilio BYO SMS configuration and hosted monthly SMS allowance usage
+      x-scope: read
+    put:
+      operationId: update_sms_settings
+      summary: Save encrypted BYO Twilio credentials and host SMS phone number
+      x-scope: act
+  /api/v1/sms-settings/test:
+    post:
+      operationId: send_test_sms
+      summary: Send a test SMS using configured BYO Twilio or hosted allowance
+      x-scope: act

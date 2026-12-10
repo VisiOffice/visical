@@ -42,6 +42,7 @@ var reservedSlugs = map[string]struct{}{
 	"public":      {},
 	"roadmap":     {},
 	"robots.txt":  {},
+	"route":       {},
 	"security":    {},
 	"self-host":   {},
 	"settings":    {},
@@ -76,4 +77,21 @@ func ValidateSlug(slug string) bool {
 func IsReservedSlug(slug string) bool {
 	_, ok := reservedSlugs[strings.ToLower(strings.TrimSpace(slug))]
 	return ok
+}
+
+var nonSlugChars = regexp.MustCompile(`[^a-z0-9]+`)
+
+// normalizeSlug converts an arbitrary label or slug into a clean lowercase
+// hyphenated URL slug suitable for resource paths (like routing form slugs).
+func normalizeSlug(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = nonSlugChars.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	if len(s) > 64 {
+		s = strings.TrimRight(s[:64], "-")
+	}
+	if len(s) < 2 {
+		return ""
+	}
+	return s
 }
