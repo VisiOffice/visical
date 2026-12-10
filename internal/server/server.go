@@ -259,6 +259,8 @@ func (s *Server) registerAPIRoutes() {
 	s.handleAuthed("PATCH", "/api/v1/events/{id}", store.ScopeAct, s.handleUpdateEvent)
 	s.handleAuthed("DELETE", "/api/v1/events/{id}", store.ScopeAct, s.handleDeleteEvent)
 	s.handleAuthed("POST", "/api/v1/events/{id}/rsvp", store.ScopeAct, s.handleRSVPEvent)
+	s.handleAuthed("POST", "/api/v1/invites/ingest", store.ScopeRead, s.handleIngestICSInvite)
+	s.handleAuthed("POST", "/api/v1/invites/rsvp", store.ScopeAct, s.handleRSVPICSInvite)
 	s.handlePublic("GET", "/api/v1/public/feeds/{token}", s.handleGetPublicCalendarFeed)
 
 	// Calendar connections & push webhooks

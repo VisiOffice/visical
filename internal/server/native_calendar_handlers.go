@@ -790,3 +790,185 @@ func (s *Server) handleGetPublicCalendarFeed(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(ics))
 }
+
+type inviteConflictItem struct {
+	Title    string `json:"title"`
+	StartUTC int64  `json:"start_utc"`
+	EndUTC   int64  `json:"end_utc"`
+	Source   string `json:"source"`
+}
+
+func (s *Server) handleIngestICSInvite(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		ICS string `json:"ics"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	parsed, err := notify.ParseICSInvite(in.ICS)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid ics invite: "+err.Error())
+		return
+	}
+
+	// Check existing event by UID & find conflicting calendar events in the invite's time window.
+	events, _ := s.store.ListCalendarEventsInRange(r.Context(), p.Account.ID, "", parsed.StartUTC-86400, parsed.EndUTC+86400)
+	existingEventID := ""
+	currentRSVP := "needs_action"
+	conflicts := make([]inviteConflictItem, 0)
+
+	for _, ev := range events {
+		if ev.ExternalEventID != "" && ev.ExternalEventID == parsed.UID {
+			existingEventID = ev.ID
+			currentRSVP = ev.RSVPStatus
+			continue
+		}
+		if ev.Status == "cancelled" || ev.Busy == "free" || ev.RSVPStatus == "declined" {
+			continue
+		}
+		insts, err := calrrule.Expand(ev.StartUTC, ev.EndUTC, ev.Timezone, ev.RRule, ev.ExDates, parsed.StartUTC, parsed.EndUTC)
+		if err != nil {
+			continue
+		}
+		for _, inst := range insts {
+			if inst.StartUTC < parsed.EndUTC && inst.EndUTC > parsed.StartUTC {
+				conflicts = append(conflicts, inviteConflictItem{
+					Title:    ev.Title,
+					StartUTC: inst.StartUTC,
+					EndUTC:   inst.EndUTC,
+					Source:   ev.CalendarSource,
+				})
+			}
+		}
+	}
+
+	// Also include active VisiCal bookings overlapping this invite.
+	if bks, bErr := s.store.ListActiveBookingsInRange(r.Context(), store.OwnerAccount, p.Account.ID, parsed.StartUTC, parsed.EndUTC, s.nowFunc().Unix()); bErr == nil {
+		for _, b := range bks {
+			if b.StartUTC < parsed.EndUTC && b.EndUTC > parsed.StartUTC {
+				title := "VisiCal booking"
+				if len(b.Attendees) > 0 && b.Attendees[0].Name != "" {
+					title = "Booking with " + b.Attendees[0].Name
+				}
+				conflicts = append(conflicts, inviteConflictItem{
+					Title:    title,
+					StartUTC: b.StartUTC,
+					EndUTC:   b.EndUTC,
+					Source:   "booking",
+				})
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"invite":            parsed,
+		"existing_event_id": existingEventID,
+		"current_rsvp":      currentRSVP,
+		"has_conflict":      len(conflicts) > 0,
+		"conflicts":         conflicts,
+	})
+}
+
+func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		ICS        string `json:"ics"`
+		Status     string `json:"status"` // accepted | tentative | declined
+		CalendarID string `json:"calendar_id"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	st := strings.ToLower(strings.TrimSpace(in.Status))
+	if st != "accepted" && st != "tentative" && st != "declined" {
+		writeErr(w, http.StatusBadRequest, "status must be 'accepted', 'tentative', or 'declined'")
+		return
+	}
+	parsed, err := notify.ParseICSInvite(in.ICS)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid ics invite: "+err.Error())
+		return
+	}
+
+	// Update owner's attendee entry inside the event's attendee list.
+	atts := make([]store.EventAttendee, 0, len(parsed.Attendees)+1)
+	foundSelf := false
+	for _, a := range parsed.Attendees {
+		if strings.EqualFold(a.Email, p.Account.Email) {
+			a.RSVP = st
+			foundSelf = true
+		}
+		atts = append(atts, a)
+	}
+	if !foundSelf && p.Account.Email != "" {
+		atts = append(atts, store.EventAttendee{
+			Name:  p.Account.Name,
+			Email: p.Account.Email,
+			RSVP:  st,
+		})
+	}
+
+	// Determine target calendar (defaults to account's default native calendar).
+	calID := strings.TrimSpace(in.CalendarID)
+	if calID == "" {
+		defCal, err := s.store.EnsureDefaultNativeCalendar(r.Context(), p.Account.ID, p.Account.Timezone)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		calID = defCal.ID
+	} else {
+		if cal, err := s.store.GetNativeCalendarByID(r.Context(), calID); err != nil || cal.AccountID != p.Account.ID {
+			writeErr(w, http.StatusNotFound, "native calendar not found")
+			return
+		}
+	}
+
+	ev := &store.CalendarEvent{
+		AccountID:       p.Account.ID,
+		CalendarSource:  "native",
+		CalendarID:      calID,
+		ExternalEventID: parsed.UID,
+		Title:           parsed.Title,
+		Description:     parsed.Description,
+		Location:        parsed.Location,
+		MeetingURL:      parsed.MeetingURL,
+		StartUTC:        parsed.StartUTC,
+		EndUTC:          parsed.EndUTC,
+		AllDay:          parsed.AllDay,
+		Timezone:        parsed.Timezone,
+		RRule:           parsed.RRule,
+		Status:          "confirmed",
+		Busy:            "busy",
+		OrganizerName:   parsed.OrganizerName,
+		OrganizerEmail:  parsed.OrganizerEmail,
+		Attendees:       atts,
+		RSVPStatus:      st,
+	}
+	if st == "declined" {
+		ev.Busy = "free"
+	} else if st == "tentative" {
+		ev.Status = "tentative"
+	}
+	if err := s.store.UpsertSyncedCalendarEvent(r.Context(), ev); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	replyPrefix := "Accepted"
+	if st == "tentative" {
+		replyPrefix = "Tentative"
+	} else if st == "declined" {
+		replyPrefix = "Declined"
+	}
+	replyICS := notify.BuildInviteReplyICS(parsed, p.Account.Name, p.Account.Email, st, s.nowFunc())
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"event":           ev,
+		"rsvp_status":     st,
+		"organizer_email": parsed.OrganizerEmail,
+		"reply_subject":   fmt.Sprintf("%s: %s", replyPrefix, parsed.Title),
+		"reply_ics":       replyICS,
+	})
+}

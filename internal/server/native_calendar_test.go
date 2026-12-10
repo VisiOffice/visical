@@ -167,3 +167,101 @@ func TestNativeCalendarsEventsRRuleConflictBlockingAndICSFeed(t *testing.T) {
 		t.Fatalf("rsvp failed: code=%d body=%+v", resp.StatusCode, rsvpOut)
 	}
 }
+
+func TestICSInviteIngestConflictAndRSVPReply(t *testing.T) {
+	ts, client := setupTestServer(t)
+
+	// 1. Setup local owner.
+	resp, _ := doJSON(t, client, "POST", ts.URL+"/api/v1/auth/setup", map[string]any{
+		"email": "robert@example.com", "name": "Robert", "slug": "robert",
+		"password": "supersecretpassword", "timezone": "America/Chicago",
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("setup failed: %d", resp.StatusCode)
+	}
+
+	// 2. Create an existing busy native event from 2026-06-15 15:00Z to 16:00Z.
+	start := time.Date(2026, 6, 15, 15, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	resp, evOut := doJSON(t, client, "POST", ts.URL+"/api/v1/events", map[string]any{
+		"title":     "Daily Standup",
+		"start_utc": start.Unix(),
+		"end_utc":   end.Unix(),
+		"timezone":  "UTC",
+		"busy":      "busy",
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create event failed: %d %+v", resp.StatusCode, evOut)
+	}
+
+	// 3. Ingest an overlapping RFC 5545 .ics invite -> detects live conflict with Daily Standup.
+	icsPayload := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"PRODID:-//Test//Mail//EN",
+		"METHOD:REQUEST",
+		"BEGIN:VEVENT",
+		"UID:vmail-invite-42@example.com",
+		"SEQUENCE:1",
+		"DTSTART:20260615T153000Z",
+		"DTEND:20260615T163000Z",
+		"SUMMARY:Partner Roadmap Sync",
+		"LOCATION:https://meet.google.com/abc-defg-hij",
+		"ORGANIZER;CN=Sarah Chen:mailto:sarah@partner.io",
+		"ATTENDEE;CN=Robert;PARTSTAT=NEEDS-ACTION:mailto:robert@example.com",
+		"END:VEVENT",
+		"END:VCALENDAR",
+	}, "\r\n")
+
+	resp, ingestOut := doJSON(t, client, "POST", ts.URL+"/api/v1/invites/ingest", map[string]any{
+		"ics": icsPayload,
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ingest failed: %d %+v", resp.StatusCode, ingestOut)
+	}
+	if ingestOut["has_conflict"] != true {
+		t.Fatalf("expected has_conflict=true, got %+v", ingestOut)
+	}
+	conflicts := ingestOut["conflicts"].([]any)
+	if len(conflicts) != 1 || conflicts[0].(map[string]any)["title"] != "Daily Standup" {
+		t.Fatalf("expected conflict with Daily Standup, got %+v", conflicts)
+	}
+	invite := ingestOut["invite"].(map[string]any)
+	if invite["meeting_url"] != "https://meet.google.com/abc-defg-hij" {
+		t.Fatalf("expected extracted meeting_url, got %+v", invite["meeting_url"])
+	}
+
+	// 4. RSVP accepted -> persists into native calendar & returns RFC 5545 METHOD:REPLY .ics.
+	resp, rsvpOut := doJSON(t, client, "POST", ts.URL+"/api/v1/invites/rsvp", map[string]any{
+		"ics":    icsPayload,
+		"status": "accepted",
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("invite rsvp failed: %d %+v", resp.StatusCode, rsvpOut)
+	}
+	if rsvpOut["rsvp_status"] != "accepted" || rsvpOut["organizer_email"] != "sarah@partner.io" {
+		t.Fatalf("unexpected rsvp response: %+v", rsvpOut)
+	}
+	if rsvpOut["reply_subject"] != "Accepted: Partner Roadmap Sync" {
+		t.Fatalf("unexpected reply_subject: %+v", rsvpOut["reply_subject"])
+	}
+	replyICS := rsvpOut["reply_ics"].(string)
+	if !strings.Contains(replyICS, "METHOD:REPLY") || !strings.Contains(replyICS, "PARTSTAT=ACCEPTED") || !strings.Contains(replyICS, "UID:vmail-invite-42@example.com") {
+		t.Fatalf("reply_ics missing expected RFC 5545 fields:\n%s", replyICS)
+	}
+	savedEv := rsvpOut["event"].(map[string]any)
+	if savedEv["external_event_id"] != "vmail-invite-42@example.com" {
+		t.Fatalf("expected saved external_event_id=uid, got %+v", savedEv)
+	}
+
+	// 5. Re-ingesting the same invite now reflects existing_event_id and current_rsvp="accepted".
+	resp, reIngest := doJSON(t, client, "POST", ts.URL+"/api/v1/invites/ingest", map[string]any{
+		"ics": icsPayload,
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("re-ingest failed: %d %+v", resp.StatusCode, reIngest)
+	}
+	if reIngest["existing_event_id"] == "" || reIngest["current_rsvp"] != "accepted" {
+		t.Fatalf("expected existing_event_id and current_rsvp=accepted, got %+v", reIngest)
+	}
+}

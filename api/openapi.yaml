@@ -333,6 +333,16 @@ paths:
       operationId: rsvp_event
       summary: Update RSVP status (accepted, tentative, or declined) on a calendar event
       x-scope: act
+  /api/v1/invites/ingest:
+    post:
+      operationId: ingest_ics_invite
+      summary: Parse an incoming RFC 5545 .ics invite and check live conflicts against all user calendars
+      x-scope: read
+  /api/v1/invites/rsvp:
+    post:
+      operationId: rsvp_ics_invite
+      summary: RSVP to an incoming .ics invite, save it to the calendar, and return an RFC 5545 METHOD:REPLY payload
+      x-scope: act
   /api/v1/public/feeds/{token}:
     get:
       operationId: get_public_calendar_feed

@@ -6,10 +6,12 @@ WORKDIR /src
 RUN corepack enable && corepack prepare pnpm@10 --activate
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/booking/package.json packages/booking/
+COPY packages/calendar/package.json packages/calendar/
 COPY web/package.json web/
 COPY site/package.json site/
-RUN pnpm install --frozen-lockfile --filter @visical/web...
+RUN pnpm install --frozen-lockfile --filter @visical/web... --filter @visical/calendar...
 COPY packages/booking packages/booking
+COPY packages/calendar packages/calendar
 COPY web web
 RUN pnpm build
 
