@@ -11,10 +11,10 @@ importers:
   packages/booking:
     dependencies:
       '@ui-sdk/core':
-        specifier: latest
+        specifier: 0.1.0-beta.24
         version: 0.1.0-beta.24
       '@ui-sdk/react':
-        specifier: latest
+        specifier: 0.1.0-beta.24
         version: 0.1.0-beta.24(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
       '@types/react':
@@ -83,9 +83,12 @@ importers:
       '@ui-sdk/react':
         specifier: latest
         version: 0.1.0-beta.24(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@visical/booking':
+      '@visioffice/booking':
         specifier: workspace:*
         version: link:../packages/booking
+      '@visioffice/calendar':
+        specifier: workspace:*
+        version: link:../packages/calendar
       react:
         specifier: ^19.2.0
         version: 19.3.1

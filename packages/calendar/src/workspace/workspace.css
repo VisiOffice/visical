@@ -1,0 +1,1893 @@
+/* Apache-2.0 — @visioffice/calendar/workspace styles
+   Inherits host CSS variables when available, with self-contained dark/light fallbacks. */
+.vcal-shell {
+  --bg-app: #0d0e11;
+  --bg-sidebar: #111317;
+  --bg-surface: #15181e;
+  --bg-elevated: #1c2028;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-code: #0b0d10;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f7f8f8;
+  --text-secondary: #a1a8b5;
+  --text-tertiary: #6e7685;
+  --accent: #14b8a6;
+  --accent-solid: #14b8a6;
+  --accent-ink: #041311;
+  --accent-soft: rgba(20, 184, 166, 0.14);
+  --accent-border: rgba(20, 184, 166, 0.35);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.4);
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .vcal-shell,
+.vcal-shell[data-vc-theme="light"] {
+  --bg-app: #ffffff;
+  --bg-sidebar: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --bg-hover: rgba(15, 23, 42, 0.05);
+  --bg-code: #f8fafc;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-tertiary: #64748b;
+  --accent: #0d9488;
+  --accent-solid: #0d9488;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(13, 148, 136, 0.12);
+  --accent-border: rgba(13, 148, 136, 0.32);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.08);
+  --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.14);
+}
+
+.vcal-shell *, .vcal-shell *::before, .vcal-shell *::after {
+  box-sizing: border-box;
+}
+
+.vcal-shell .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  line-height: 1.3;
+}
+.vcal-shell .btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent-border);
+}
+.vcal-shell .btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.vcal-shell .btn-sm {
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+.vcal-shell .btn-primary {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.vcal-shell .btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--accent-solid);
+}
+.vcal-shell .btn-danger {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+.vcal-shell .input {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 6px 9px;
+  font-family: inherit;
+  font-size: 12.5px;
+  background: var(--bg-app);
+  color: var(--text-primary);
+}
+.vcal-shell .input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.vcal-shell .kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 600;
+}
+.vcal-shell .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.vcal-shell .segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.vcal-shell .seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.vcal-shell .seg-btn.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+.vcal-shell .muted { color: var(--text-secondary); }
+.vcal-shell .mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+.vcal-shell .field-label { display: block; font-size: 11.5px; font-weight: 550; color: var(--text-secondary); margin-bottom: 4px; }
+.vcal-shell .stack { display: flex; flex-direction: column; }
+.vcal-shell .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.vcal-shell .status-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--accent); flex-shrink: 0; }
+
+/* ============================================================
+   Vimcal-Style Keyboard-First Calendar Canvas (CalendarTab)
+   ============================================================ */
+
+.vcal-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-app);
+  user-select: none;
+}
+
+.vcal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-app);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.vcal-tb-left,
+.vcal-tb-center,
+.vcal-tb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vcal-steppers {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.vcal-icon-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vcal-icon-btn:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-period-title {
+  margin: 0 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.vcal-upnext {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.vcal-upnext-when {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.vcal-upnext-title {
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-join-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.vcal-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vcal-canvas {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcal-slots-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent-border);
+  color: var(--text-primary);
+}
+
+.vcal-timegrid-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.vcal-head-row {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+
+.vcal-gutter-head {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-around;
+  padding: 6px 4px;
+  border-right: 1px solid var(--border);
+}
+
+.vcal-tz-col-head {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+}
+
+.vcal-tz-add-wrap {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+}
+
+.vcal-tz-add-btn {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vcal-tz-add-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.vcal-tz-menu {
+  position: absolute;
+  top: 22px;
+  left: 0;
+  width: 210px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  padding: 6px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-tz-menu-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  padding: 4px 6px;
+}
+
+.vcal-tz-menu-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vcal-tz-menu-item:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-tz-menu-item.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.vcal-day-headers {
+  flex: 1;
+  display: grid;
+}
+
+.vcal-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 6px;
+  border-right: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.vcal-day-head:last-child {
+  border-right: none;
+}
+
+.vcal-day-wd {
+  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--text-tertiary);
+  letter-spacing: 0.04em;
+}
+
+.vcal-day-num {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vcal-day-head.today .vcal-day-num {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+}
+
+.vcal-allday-row {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-app);
+  flex-shrink: 0;
+  min-height: 28px;
+}
+
+.vcal-allday-gutter {
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 6px;
+}
+
+.vcal-allday-cols {
+  flex: 1;
+  display: grid;
+}
+
+.vcal-allday-cell {
+  border-right: 1px solid var(--border);
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-allday-cell:last-child {
+  border-right: none;
+}
+
+.vcal-allday-chip {
+  border: none;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-scroll-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  position: relative;
+}
+
+.vcal-grid-inner {
+  display: flex;
+  position: relative;
+}
+
+.vcal-gutter {
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.vcal-gutter-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-around;
+  padding: 0 3px;
+  box-sizing: border-box;
+}
+
+.vcal-gutter-lbl {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  transform: translateY(-7px);
+}
+
+.vcal-gutter-lbl.primary {
+  color: var(--text-secondary);
+}
+
+.vcal-cols {
+  flex: 1;
+  display: grid;
+  position: relative;
+}
+
+.vcal-col {
+  position: relative;
+  border-right: 1px solid var(--border);
+  cursor: crosshair;
+}
+
+.vcal-col:last-child {
+  border-right: none;
+}
+
+.vcal-col.today {
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
+}
+
+.vcal-hour-cell {
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
+}
+
+.vcal-now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #ef4444;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.vcal-now-dot {
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ef4444;
+}
+
+.vcal-event {
+  position: absolute;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  padding: 3px 6px 5px;
+  overflow: hidden;
+  cursor: grab;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  transition: box-shadow 100ms ease, filter 100ms ease;
+}
+
+.vcal-event:hover {
+  z-index: 9;
+  box-shadow: var(--shadow-sm);
+  filter: brightness(1.06);
+}
+
+.vcal-event.declined {
+  opacity: 0.48;
+  text-decoration: line-through;
+}
+
+.vcal-event.free {
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.vcal-event-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-event-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.vcal-event-video {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.vcal-resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.vcal-drag-preview {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border: 1px dashed var(--accent);
+  color: var(--text-primary);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 7px;
+  z-index: 14;
+  pointer-events: none;
+}
+
+.vcal-slot-overlay {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent-solid) 28%, var(--bg-surface));
+  border: 1.5px solid var(--accent);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  cursor: pointer;
+  z-index: 10;
+}
+
+/* Month View */
+.vcal-month-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.vcal-month-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.vcal-month-wd {
+  text-align: center;
+  padding: 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-tertiary);
+}
+
+.vcal-month-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: repeat(6, minmax(96px, 1fr));
+  overflow-y: auto;
+}
+
+.vcal-month-cell {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.vcal-month-cell:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-month-cell.outside {
+  opacity: 0.45;
+}
+
+.vcal-month-daynum {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.vcal-month-cell.today .vcal-month-daynum span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+}
+
+.vcal-month-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vcal-month-pill {
+  border: none;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-month-more {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  padding-left: 4px;
+}
+
+/* Right rail */
+.vcal-rail {
+  width: 252px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+}
+
+.vcal-rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vcal-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.vcal-rail-link {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.vcal-cal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vcal-cal-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 3px 4px;
+  border-radius: 5px;
+}
+
+.vcal-cal-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-cal-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.vcal-cal-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-cal-src {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.vcal-snippet-box {
+  margin: 0;
+  padding: 10px;
+  border-radius: 7px;
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+  max-height: 180px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.vcal-shortcuts-box {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.vcal-kbd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.vcal-kbd-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Modals (Quick create, Command palette, Inspector, Editor) */
+.vcal-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 72px 16px 24px;
+  z-index: 80;
+  user-select: text;
+}
+
+.vcal-modal {
+  width: 100%;
+  max-width: 480px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vcal-quick-modal,
+.vcal-cmd-modal {
+  max-width: 540px;
+}
+
+.vcal-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vcal-quick-input {
+  font-size: 14.5px;
+  padding: 10px 12px;
+}
+
+.vcal-quick-preview {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vcal-cmd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.vcal-cmd-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vcal-cmd-item:hover {
+  background: var(--bg-hover);
+}
+
+/* Live Ghost Block (synced with docked NLP composer) */
+.vcal-ghost-event {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  border-radius: 6px;
+  border: 1.5px solid var(--accent);
+  border-left-width: 3.5px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg-surface));
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--accent) 22%, transparent);
+  padding: 4px 7px;
+  z-index: 15;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+  transition: top 90ms ease, height 90ms ease;
+}
+
+.vcal-ghost-event.conflict {
+  border-color: #f59e0b;
+  background: color-mix(in srgb, #f59e0b 18%, var(--bg-surface));
+  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.22);
+}
+
+.vcal-ghost-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-ghost-time {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcal-allday-chip.ghost {
+  border: 1.5px dashed var(--accent);
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-surface));
+  font-weight: 600;
+  cursor: default;
+}
+
+/* Docked Right-Hand Vimcal Live NLP Inspector Drawer */
+.vcal-inspector {
+  width: 368px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  user-select: text;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.08);
+  z-index: 18;
+}
+
+.vcal-inspector-form,
+.vcal-inspector-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.vcal-nlp-bar-wrap {
+  background: var(--bg-elevated);
+  border-bottom: 2px solid var(--accent);
+  padding: 10px 12px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vcal-nlp-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vcal-nlp-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  padding: 2px 0;
+  outline: none;
+}
+
+.vcal-nlp-input::placeholder {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+.vcal-inspector-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vcal-inspector-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vcal-nlp-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.vcal-nlp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+}
+
+.vcal-nlp-chip.kind-timezone,
+.vcal-nlp-chip.kind-recurrence {
+  background: color-mix(in srgb, #6366f1 14%, transparent);
+  border-color: color-mix(in srgb, #6366f1 35%, transparent);
+  color: #818cf8;
+}
+
+.vcal-nlp-chip.kind-attendee {
+  background: color-mix(in srgb, #0ea5e9 14%, transparent);
+  border-color: color-mix(in srgb, #0ea5e9 35%, transparent);
+  color: #38bdf8;
+}
+
+.vcal-nlp-chip-x {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  padding: 0 1px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.vcal-nlp-chip-x:hover {
+  opacity: 1;
+}
+
+.vcal-inspector-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vcal-insp-view-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.vcal-insp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vcal-insp-color-bar {
+  width: 4px;
+  height: 24px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.vcal-insp-title-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  padding: 4px 0 6px;
+  outline: none;
+}
+
+.vcal-insp-title-input:focus {
+  border-bottom-color: var(--accent);
+}
+
+.vcal-insp-title-input::placeholder {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+.vcal-insp-conflict {
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+}
+
+.vcal-insp-conflict.ok {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.vcal-insp-conflict.warn {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.vcal-insp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.vcal-insp-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.vcal-insp-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.vcal-insp-dt-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vcal-insp-time-pair {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+}
+
+.vcal-insp-meta-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.vcal-insp-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.vcal-insp-meta-lbl {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.vcal-insp-inline-select {
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  max-width: 220px;
+}
+
+.vcal-insp-tz-val {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-insp-attendee-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.vcal-insp-att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+}
+
+.vcal-insp-att-input-wrap {
+  position: relative;
+}
+
+.vcal-insp-att-suggest {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  padding: 4px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-insp-att-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vcal-insp-att-opt:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-inspector-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+
+/* Main Calendars, Mini-Month Rail, Upcoming Card, Join V & Search Modal */
+.vcal-toast-pill {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.vcal-join-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+  color: inherit;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.vcal-minical {
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vcal-minical-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.vcal-minical-nav {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.vcal-minical-nav:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vcal-minical-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 1px;
+}
+
+.vcal-minical-dows span {
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  padding: 2px 0;
+}
+
+.vcal-minical-day {
+  position: relative;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11px;
+  height: 26px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.vcal-minical-day:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-minical-day.outside {
+  color: var(--text-tertiary);
+  opacity: 0.45;
+}
+
+.vcal-minical-day.in-view {
+  background: var(--accent-soft);
+}
+
+.vcal-minical-day.today {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.vcal-minical-dot {
+  position: absolute;
+  bottom: 2px;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.vcal-minical-day.today .vcal-minical-dot {
+  background: var(--accent-ink);
+}
+
+.vcal-rail-upcoming {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vcal-upcoming-pill {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.vcal-upcoming-card {
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  padding: 8px 10px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-upcoming-card:hover {
+  border-color: var(--accent);
+}
+
+.vcal-upcoming-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-upcoming-time {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.vcal-rail-subhead {
+  margin-top: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.vcal-cal-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vcal-cal-row .vcal-cal-toggle {
+  flex: 1;
+  min-width: 0;
+}
+
+.vcal-cal-star {
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vcal-cal-star:hover {
+  background: var(--bg-hover);
+  color: #f59e0b;
+}
+
+.vcal-cal-star.active {
+  color: #f59e0b;
+}
+
+.vcal-search-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vcal-search-item.active,
+.vcal-search-item:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-search-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-search-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.vcal-search-main-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+  flex-shrink: 0;
+}
+
+.vcal-search-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Focus Mode / Collapsible Left Sidebar ([ and 0) */
+.workspace.sidebar-collapsed .sidebar {
+  display: none;
+}
+
+/* Time Travel ("Z") Banner & Modal Items */
+.vcal-travel-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  background: color-mix(in srgb, #6366f1 14%, var(--bg-surface));
+  border-bottom: 1px solid color-mix(in srgb, #6366f1 35%, transparent);
+  color: var(--text-primary);
+  flex-wrap: wrap;
+}
+
+.vcal-travel-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vcal-travel-item.active,
+.vcal-travel-item:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-travel-left {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.vcal-travel-left strong {
+  font-size: 13px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-travel-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* Searchable Keyboard Shortcuts Dialog ("?") — matches Visi Mail (.help) */
+.vcal-help-backdrop {
+  align-items: center;
+  padding: 24px 16px;
+}
+
+.vcal-help {
+  width: min(980px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 22px 22px;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.4);
+  color: var(--text-primary);
+}
+
+.vcal-help-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.vcal-help-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.vcal-help-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vcal-help-search {
+  width: 220px;
+  padding: 5px 9px;
+  font-size: 12.5px;
+}
+
+.vcal-help-intro {
+  margin: 8px 0 14px;
+  font-size: 12.5px;
+}
+
+.vcal-help-grid {
+  columns: 3 260px;
+  column-gap: 28px;
+}
+
+.vcal-help section {
+  break-inside: avoid;
+  margin-bottom: 16px;
+}
+
+.vcal-help h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.vcal-help ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.vcal-help li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 0.86rem;
+  color: var(--text-primary);
+}
+
+.vcal-help li:not([data-state="on"]) {
+  color: var(--text-tertiary);
+}
+
+.vcal-help-alts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vcal-help-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.vcal-help-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+/* Event Templates Picker ("Mod+;") */
+.vcal-tpl-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 7px;
+}
+
+.vcal-tpl-row.active,
+.vcal-tpl-row:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-tpl-main {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 6px 6px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-tpl-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.vcal-tpl-dur {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.vcal-tpl-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.vcal-tpl-meta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-tpl-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+  .vcal-rail {
+    display: none;
+  }
+  .vcal-inspector {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(368px, 100vw);
+    z-index: 70;
+  }
+}

@@ -4,10 +4,13 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   build: {
+    cssCodeSplit: true,
     lib: {
-      entry: "src/index.ts",
+      entry: {
+        index: "src/index.ts",
+        workspace: "src/workspace/index.ts",
+      },
       formats: ["es"],
-      fileName: "index",
     },
     rollupOptions: {
       external: ["react", "react-dom", "react/jsx-runtime"],

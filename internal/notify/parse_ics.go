@@ -12,21 +12,37 @@ import (
 )
 
 type ParsedInvite struct {
-	Method         string                `json:"method"`
-	UID            string                `json:"uid"`
-	Sequence       int                   `json:"sequence"`
-	Title          string                `json:"title"`
-	Description    string                `json:"description,omitempty"`
-	Location       string                `json:"location,omitempty"`
-	MeetingURL     string                `json:"meeting_url,omitempty"`
-	StartUTC       int64                 `json:"start_utc"`
-	EndUTC         int64                 `json:"end_utc"`
-	AllDay         bool                  `json:"all_day"`
-	Timezone       string                `json:"timezone"`
-	RRule          string                `json:"rrule,omitempty"`
-	OrganizerName  string                `json:"organizer_name,omitempty"`
-	OrganizerEmail string                `json:"organizer_email,omitempty"`
-	Attendees      []store.EventAttendee `json:"attendees"`
+	Method             string                `json:"method"`
+	UID                string                `json:"uid"`
+	RecurrenceID       string                `json:"recurrence_id,omitempty"`
+	RecurrenceStartUTC int64                 `json:"recurrence_start_utc,omitempty"`
+	RecurrenceAllDay   bool                  `json:"-"`
+	Sequence           int                   `json:"sequence"`
+	Title              string                `json:"title"`
+	Description        string                `json:"description,omitempty"`
+	Location           string                `json:"location,omitempty"`
+	MeetingURL         string                `json:"meeting_url,omitempty"`
+	StartUTC           int64                 `json:"start_utc"`
+	EndUTC             int64                 `json:"end_utc"`
+	AllDay             bool                  `json:"all_day"`
+	Timezone           string                `json:"timezone"`
+	RRule              string                `json:"rrule,omitempty"`
+	OrganizerName      string                `json:"organizer_name,omitempty"`
+	OrganizerEmail     string                `json:"organizer_email,omitempty"`
+	Attendees          []store.EventAttendee `json:"attendees"`
+}
+
+// ExternalKey returns the deduplication key for persisting this invite.
+// Single-occurrence overrides (RECURRENCE-ID) get a distinct key so accepting
+// one occurrence never overwrites the parent recurring series.
+func (p *ParsedInvite) ExternalKey() string {
+	if p == nil {
+		return ""
+	}
+	if p.RecurrenceID != "" {
+		return p.UID + "#rec:" + p.RecurrenceID
+	}
+	return p.UID
 }
 
 var meetingURLPattern = regexp.MustCompile(`https://(?:meet\.google\.com/[a-zA-Z0-9-]+|teams\.microsoft\.com/l/meetup-join/[^\s<>"]+|(?:[a-z0-9-]+\.)?zoom\.us/j/[^\s<>"]+)`)
@@ -228,6 +244,16 @@ func ParseICSInvite(raw string) (*ParsedInvite, error) {
 		switch propName {
 		case "UID":
 			inv.UID = strings.TrimSpace(val)
+		case "RECURRENCE-ID":
+			if recStart, recAllDay, _, err := parseICSDateTime(val, params); err == nil {
+				inv.RecurrenceStartUTC = recStart
+				inv.RecurrenceAllDay = recAllDay
+				if recAllDay {
+					inv.RecurrenceID = time.Unix(recStart, 0).UTC().Format("20060102")
+				} else {
+					inv.RecurrenceID = time.Unix(recStart, 0).UTC().Format("20060102T150405Z")
+				}
+			}
 		case "SEQUENCE":
 			if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil {
 				inv.Sequence = n
@@ -330,6 +356,13 @@ func BuildInviteReplyICS(inv *ParsedInvite, responderName, responderEmail, rsvpS
 	line("METHOD:REPLY")
 	line("BEGIN:VEVENT")
 	line("UID:" + escapeICS(inv.UID))
+	if inv.RecurrenceID != "" {
+		if inv.RecurrenceAllDay {
+			line("RECURRENCE-ID;VALUE=DATE:" + inv.RecurrenceID)
+		} else {
+			line("RECURRENCE-ID:" + inv.RecurrenceID)
+		}
+	}
 	line(fmt.Sprintf("SEQUENCE:%d", inv.Sequence))
 	line("DTSTAMP:" + nowUTC.UTC().Format("20060102T150405Z"))
 	if inv.AllDay {

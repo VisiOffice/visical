@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Booking } from "@visical/booking";
+import { Booking } from "@visioffice/booking";
 import { apiFetch, type Account, type CustomDomainItem, type EventType } from "../api";
 
 interface SettingsTabProps {

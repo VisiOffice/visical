@@ -1,4 +1,4 @@
-import type { EventType } from "../api";
+import type { WorkspaceEventType } from "./types";
 import type { NLPContact } from "./nlpEvent";
 
 export interface EventTemplate {
@@ -72,7 +72,7 @@ export function deleteEventTemplate(list: EventTemplate[], id: string): EventTem
   return next;
 }
 
-export function eventTypeToTemplate(et: EventType): EventTemplate {
+export function eventTypeToTemplate(et: WorkspaceEventType): EventTemplate {
   let conferencing: EventTemplate["conferencing"] = "";
   let location = "";
   let meetingUrl = "";

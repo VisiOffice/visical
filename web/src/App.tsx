@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Booking } from "@visical/booking";
+import { Booking } from "@visioffice/booking";
 import {
   apiFetch,
   type Account,
@@ -1152,7 +1152,7 @@ function HostApp() {
                   <div className="panel">
                     <div className="panel-head">
                       <h2 className="panel-title">Embed Components</h2>
-                      <span className="badge">@visical/booking</span>
+                      <span className="badge">@visioffice/booking</span>
                     </div>
                     <div className="panel-pad stack" style={{ gap: 12 }}>
                       <div>
@@ -1163,14 +1163,14 @@ function HostApp() {
                             onClick={() =>
                               copyText(
                                 "embed-react",
-                                `import { Booking } from "@visical/booking";\n\n<Booking\n  apiBaseUrl="${bookingOrigin}"\n  ownerSlug="${acc.slug}"\n  eventSlug="${eventTypes[0]?.slug || "30min"}"\n  onBooked={(b) => console.log(b)}\n/>`,
+                                `import { Booking } from "@visioffice/booking";\n\n<Booking\n  apiBaseUrl="${bookingOrigin}"\n  ownerSlug="${acc.slug}"\n  eventSlug="${eventTypes[0]?.slug || "30min"}"\n  onBooked={(b) => console.log(b)}\n/>`,
                               )
                             }
                           >
                             {copiedKey === "embed-react" ? "Copied" : "Copy"}
                           </Button>
                         </div>
-                        <pre className="code-box">{`import { Booking } from "@visical/booking";
+                        <pre className="code-box">{`import { Booking } from "@visioffice/booking";
 
 <Booking
   apiBaseUrl="${bookingOrigin}"

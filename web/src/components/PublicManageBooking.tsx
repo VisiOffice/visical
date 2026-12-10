@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import type { SlotInterval } from "@visical/booking";
+import type { SlotInterval } from "@visioffice/booking";
 import { apiFetch } from "../api";
 
 interface PublicManageBookingProps {

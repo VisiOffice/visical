@@ -264,4 +264,89 @@ func TestICSInviteIngestConflictAndRSVPReply(t *testing.T) {
 	if reIngest["existing_event_id"] == "" || reIngest["current_rsvp"] != "accepted" {
 		t.Fatalf("expected existing_event_id and current_rsvp=accepted, got %+v", reIngest)
 	}
+
+	// 6. Recurring series + RECURRENCE-ID single-occurrence override must NOT overwrite the series!
+	seriesICS := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"METHOD:REQUEST",
+		"BEGIN:VEVENT",
+		"UID:weekly-sync-99@example.com",
+		"DTSTART:20260706T160000Z",
+		"DTEND:20260706T170000Z",
+		"RRULE:FREQ=WEEKLY;COUNT=3",
+		"SUMMARY:Weekly Sync",
+		"ORGANIZER;CN=Sarah:mailto:sarah@partner.io",
+		"END:VEVENT",
+		"END:VCALENDAR",
+	}, "\r\n")
+	resp, seriesOut := doJSON(t, client, "POST", ts.URL+"/api/v1/invites/rsvp", map[string]any{
+		"ics":    seriesICS,
+		"status": "accepted",
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("series rsvp failed: %d %+v", resp.StatusCode, seriesOut)
+	}
+
+	// Now accept a RECURRENCE-ID reschedule for occurrence #2 (Jul 13 16:00Z moved to 18:00Z).
+	overrideICS := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"METHOD:REQUEST",
+		"BEGIN:VEVENT",
+		"UID:weekly-sync-99@example.com",
+		"RECURRENCE-ID:20260713T160000Z",
+		"DTSTART:20260713T180000Z",
+		"DTEND:20260713T190000Z",
+		"SUMMARY:Weekly Sync (moved)",
+		"ORGANIZER;CN=Sarah:mailto:sarah@partner.io",
+		"END:VEVENT",
+		"END:VCALENDAR",
+	}, "\r\n")
+	resp, overrideOut := doJSON(t, client, "POST", ts.URL+"/api/v1/invites/rsvp", map[string]any{
+		"ics":    overrideICS,
+		"status": "accepted",
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("override rsvp failed: %d %+v", resp.StatusCode, overrideOut)
+	}
+	if !strings.Contains(overrideOut["reply_ics"].(string), "RECURRENCE-ID:20260713T160000Z") {
+		t.Fatalf("reply_ics missing RECURRENCE-ID:\n%s", overrideOut["reply_ics"])
+	}
+	overrideEv := overrideOut["event"].(map[string]any)
+	if overrideEv["external_event_id"] != "weekly-sync-99@example.com#rec:20260713T160000Z" {
+		t.Fatalf("unexpected override external_event_id: %+v", overrideEv["external_event_id"])
+	}
+
+	// Re-accepting the same RECURRENCE-ID updates in place without duplicating.
+	resp, _ = doJSON(t, client, "POST", ts.URL+"/api/v1/invites/rsvp", map[string]any{
+		"ics":    overrideICS,
+		"status": "tentative",
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("re-rsvp override failed: %d", resp.StatusCode)
+	}
+
+	// Expanded events across July 2026 should have exactly 3 occurrences:
+	// Jul 6 16:00Z (series), Jul 13 18:00Z (moved override, NOT 16:00Z), Jul 20 16:00Z (series).
+	qStart := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC).Unix()
+	qEnd := time.Date(2026, 7, 31, 23, 59, 0, 0, time.UTC).Unix()
+	resp, julOut := doJSON(t, client, "GET", ts.URL+"/api/v1/events?start="+strconv.FormatInt(qStart, 10)+"&end="+strconv.FormatInt(qEnd, 10), nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list july events failed: %d", resp.StatusCode)
+	}
+	julEvs := julOut["events"].([]any)
+	if len(julEvs) != 3 {
+		t.Fatalf("expected exactly 3 occurrences (2 series + 1 override, no dupes), got %d: %+v", len(julEvs), julEvs)
+	}
+	foundMoved := false
+	for _, raw := range julEvs {
+		m := raw.(map[string]any)
+		if m["title"] == "Weekly Sync (moved)" && m["rsvp_status"] == "tentative" {
+			foundMoved = true
+		}
+	}
+	if !foundMoved {
+		t.Fatalf("expected updated tentative override event in expanded list: %+v", julEvs)
+	}
 }

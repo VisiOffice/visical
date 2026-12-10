@@ -812,14 +812,16 @@ func (s *Server) handleIngestICSInvite(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 
-	// Check existing event by UID & find conflicting calendar events in the invite's time window.
+	// Check existing event by UID (or UID#rec:<RECURRENCE-ID> for single-occurrence overrides)
+	// and find conflicting calendar events in the invite's time window.
+	extKey := parsed.ExternalKey()
 	events, _ := s.store.ListCalendarEventsInRange(r.Context(), p.Account.ID, "", parsed.StartUTC-86400, parsed.EndUTC+86400)
 	existingEventID := ""
 	currentRSVP := "needs_action"
 	conflicts := make([]inviteConflictItem, 0)
 
 	for _, ev := range events {
-		if ev.ExternalEventID != "" && ev.ExternalEventID == parsed.UID {
+		if ev.ExternalEventID != "" && ev.ExternalEventID == extKey {
 			existingEventID = ev.ID
 			currentRSVP = ev.RSVPStatus
 			continue
@@ -832,6 +834,10 @@ func (s *Server) handleIngestICSInvite(w http.ResponseWriter, r *http.Request, p
 			continue
 		}
 		for _, inst := range insts {
+			// Skip the parent series's own original occurrence when ingesting a RECURRENCE-ID override.
+			if parsed.RecurrenceID != "" && ev.ExternalEventID == parsed.UID && inst.StartUTC == parsed.RecurrenceStartUTC {
+				continue
+			}
 			if inst.StartUTC < parsed.EndUTC && inst.EndUTC > parsed.StartUTC {
 				conflicts = append(conflicts, inviteConflictItem{
 					Title:    ev.Title,
@@ -925,11 +931,34 @@ func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *
 		}
 	}
 
+	// If this invite is a RECURRENCE-ID single-occurrence override, exclude the original
+	// occurrence from the parent recurring series (if present) so it isn't duplicated or overwritten.
+	if parsed.RecurrenceID != "" && parsed.RecurrenceStartUTC > 0 {
+		if existing, listErr := s.store.ListCalendarEventsByCalendar(r.Context(), calID); listErr == nil {
+			for _, parent := range existing {
+				if parent.ExternalEventID == parsed.UID && parent.RRule != "" {
+					already := false
+					for _, ex := range parent.ExDates {
+						if ex == parsed.RecurrenceStartUTC {
+							already = true
+							break
+						}
+					}
+					if !already {
+						parent.ExDates = append(parent.ExDates, parsed.RecurrenceStartUTC)
+						_ = s.store.UpdateCalendarEvent(r.Context(), &parent, p.Actor())
+					}
+					break
+				}
+			}
+		}
+	}
+
 	ev := &store.CalendarEvent{
 		AccountID:       p.Account.ID,
 		CalendarSource:  "native",
 		CalendarID:      calID,
-		ExternalEventID: parsed.UID,
+		ExternalEventID: parsed.ExternalKey(),
 		Title:           parsed.Title,
 		Description:     parsed.Description,
 		Location:        parsed.Location,
@@ -945,6 +974,10 @@ func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *
 		OrganizerEmail:  parsed.OrganizerEmail,
 		Attendees:       atts,
 		RSVPStatus:      st,
+	}
+	if parsed.RecurrenceID != "" {
+		// Single-occurrence override must never inherit a recurrence rule.
+		ev.RRule = ""
 	}
 	if st == "declined" {
 		ev.Busy = "free"

@@ -1,0 +1,89 @@
+name: Publish npm Packages
+
+on:
+  push:
+    tags:
+      - "pkg-v*"
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Package to publish"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - calendar
+          - booking
+      dry_run:
+        description: "Dry run (validate & pack without publishing to npm)"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Build, Verify & Publish (@visioffice/*)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build & typecheck SDK packages
+        run: |
+          pnpm --filter @visioffice/booking build
+          pnpm --filter @visioffice/calendar build
+          pnpm --filter @visioffice/booking typecheck
+          pnpm --filter @visioffice/calendar typecheck
+
+      - name: Verify Apache-2.0 license headers & clean package metadata
+        run: |
+          node -e '
+            const fs = require("fs");
+            for (const dir of ["packages/booking", "packages/calendar"]) {
+              const pkg = JSON.parse(fs.readFileSync(`${dir}/package.json`, "utf8"));
+              if (pkg.license !== "Apache-2.0") throw new Error(`${dir}: expected Apache-2.0, got ${pkg.license}`);
+              if (!fs.existsSync(`${dir}/LICENSE`)) throw new Error(`${dir}: missing LICENSE file`);
+              console.log(`OK: ${pkg.name}@${pkg.version} (${pkg.license})`);
+            }
+          '
+
+      - name: Publish @visioffice/booking
+        if: github.event_name == 'push' || inputs.package == 'all' || inputs.package == 'booking'
+        working-directory: packages/booking
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm publish --access public --dry-run
+          else
+            npm publish --access public --provenance
+          fi
+
+      - name: Publish @visioffice/calendar
+        if: github.event_name == 'push' || inputs.package == 'all' || inputs.package == 'calendar'
+        working-directory: packages/calendar
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm publish --access public --dry-run
+          else
+            npm publish --access public --provenance
+          fi

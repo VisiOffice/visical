@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Booking, type BookingBranding, type EventTypePublic } from "@visical/booking";
+import { Booking, type BookingBranding, type EventTypePublic } from "@visioffice/booking";
 
 interface PublicHostResponse {
   owner_type: string;

@@ -13,7 +13,8 @@
   "dependencies": {
     "@ui-sdk/core": "latest",
     "@ui-sdk/react": "latest",
-    "@visical/booking": "workspace:*",
+    "@visioffice/booking": "workspace:*",
+    "@visioffice/calendar": "workspace:*",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
