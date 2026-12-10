@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -202,6 +203,9 @@ func (s *Server) registerAPIRoutes() {
 	s.handleAuthed("GET", "/api/v1/event-types/{id}", store.ScopeRead, s.handleGetEventType)
 	s.handleAuthed("PATCH", "/api/v1/event-types/{id}", store.ScopeAct, s.handleUpdateEventType)
 	s.handleAuthed("DELETE", "/api/v1/event-types/{id}", store.ScopeAct, s.handleDeleteEventType)
+	s.handleAuthed("GET", "/api/v1/event-types/{id}/single-use-links", store.ScopeRead, s.handleListSingleUseLinks)
+	s.handleAuthed("POST", "/api/v1/event-types/{id}/single-use-links", store.ScopeAct, s.handleCreateSingleUseLink)
+	s.handleAuthed("DELETE", "/api/v1/single-use-links/{id}", store.ScopeAct, s.handleDeleteSingleUseLink)
 
 	// Public booking endpoints
 	s.handlePublic("GET", "/api/v1/public/hosts/{owner_slug}", s.handleGetPublicHost)
@@ -872,26 +876,57 @@ func (s *Server) handleListEventTypes(w http.ResponseWriter, r *http.Request, p 
 	writeJSON(w, http.StatusOK, map[string]any{"event_types": filtered})
 }
 
+func validateRedirectURL(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return "", errors.New("redirect_url must be a valid https:// URL")
+	}
+	return s, nil
+}
+
+func sanitizeReminderOffsets(offsets []int32) []int32 {
+	if offsets == nil {
+		return nil
+	}
+	seen := make(map[int32]bool, len(offsets))
+	out := make([]int32, 0, len(offsets))
+	for _, m := range offsets {
+		if m <= 0 || m > 10080 || seen[m] {
+			continue
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	return out
+}
+
 func (s *Server) handleCreateEventType(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	var in struct {
-		ResourceID        string           `json:"resource_id"`
-		ScheduleID        string           `json:"schedule_id"`
-		Slug              string           `json:"slug"`
-		Name              string           `json:"name"`
-		Description       string           `json:"description"`
-		DurationMin       int32            `json:"duration_min"`
-		StepMin           int32            `json:"step_min"`
-		BufferBeforeMin   int32            `json:"buffer_before_min"`
-		BufferAfterMin    int32            `json:"buffer_after_min"`
-		MinNoticeMin      int32            `json:"min_notice_min"`
-		MaxAdvanceDays    int32            `json:"max_advance_days"`
-		MaxBookingsPerDay int32            `json:"max_bookings_per_day"`
-		LocationType      string           `json:"location_type"`
-		LocationValue     string           `json:"location_value"`
-		Questions         []store.Question `json:"questions"`
-		RequiresApproval  bool             `json:"requires_approval"`
-		HoldExpiryMin     int32            `json:"hold_expiry_min"`
-		Active            *bool            `json:"active"`
+		ResourceID         string           `json:"resource_id"`
+		ScheduleID         string           `json:"schedule_id"`
+		Slug               string           `json:"slug"`
+		Name               string           `json:"name"`
+		Description        string           `json:"description"`
+		DurationMin        int32            `json:"duration_min"`
+		StepMin            int32            `json:"step_min"`
+		BufferBeforeMin    int32            `json:"buffer_before_min"`
+		BufferAfterMin     int32            `json:"buffer_after_min"`
+		MinNoticeMin       int32            `json:"min_notice_min"`
+		MaxAdvanceDays     int32            `json:"max_advance_days"`
+		MaxBookingsPerDay  int32            `json:"max_bookings_per_day"`
+		LocationType       string           `json:"location_type"`
+		LocationValue      string           `json:"location_value"`
+		Questions          []store.Question `json:"questions"`
+		RequiresApproval   bool             `json:"requires_approval"`
+		HoldExpiryMin      int32            `json:"hold_expiry_min"`
+		ReminderOffsetsMin []int32          `json:"reminder_offsets_min"`
+		FollowupOffsetMin  int32            `json:"followup_offset_min"`
+		RedirectURL        string           `json:"redirect_url"`
+		Active             *bool            `json:"active"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -911,6 +946,15 @@ func (s *Server) handleCreateEventType(w http.ResponseWriter, r *http.Request, p
 		writeErr(w, http.StatusBadRequest, "invalid event slug")
 		return
 	}
+	redirectURL, err := validateRedirectURL(in.RedirectURL)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if in.FollowupOffsetMin < 0 || in.FollowupOffsetMin > 10080 {
+		writeErr(w, http.StatusBadRequest, "followup_offset_min must be between 0 and 10080")
+		return
+	}
 	if in.ScheduleID == "" {
 		schedules, _ := s.store.ListSchedules(r.Context(), ownerType, ownerID)
 		if len(schedules) == 0 {
@@ -924,25 +968,28 @@ func (s *Server) handleCreateEventType(w http.ResponseWriter, r *http.Request, p
 		active = *in.Active
 	}
 	et := &store.EventType{
-		OwnerType:         ownerType,
-		OwnerID:           ownerID,
-		ScheduleID:        in.ScheduleID,
-		Slug:              in.Slug,
-		Name:              strings.TrimSpace(in.Name),
-		Description:       in.Description,
-		DurationMin:       in.DurationMin,
-		StepMin:           in.StepMin,
-		BufferBeforeMin:   in.BufferBeforeMin,
-		BufferAfterMin:    in.BufferAfterMin,
-		MinNoticeMin:      in.MinNoticeMin,
-		MaxAdvanceDays:    in.MaxAdvanceDays,
-		MaxBookingsPerDay: in.MaxBookingsPerDay,
-		LocationType:      in.LocationType,
-		LocationValue:     in.LocationValue,
-		Questions:         in.Questions,
-		RequiresApproval:  in.RequiresApproval,
-		HoldExpiryMin:     in.HoldExpiryMin,
-		Active:            active,
+		OwnerType:          ownerType,
+		OwnerID:            ownerID,
+		ScheduleID:         in.ScheduleID,
+		Slug:               in.Slug,
+		Name:               strings.TrimSpace(in.Name),
+		Description:        in.Description,
+		DurationMin:        in.DurationMin,
+		StepMin:            in.StepMin,
+		BufferBeforeMin:    in.BufferBeforeMin,
+		BufferAfterMin:     in.BufferAfterMin,
+		MinNoticeMin:       in.MinNoticeMin,
+		MaxAdvanceDays:     in.MaxAdvanceDays,
+		MaxBookingsPerDay:  in.MaxBookingsPerDay,
+		LocationType:       in.LocationType,
+		LocationValue:      in.LocationValue,
+		Questions:          in.Questions,
+		RequiresApproval:   in.RequiresApproval,
+		HoldExpiryMin:      in.HoldExpiryMin,
+		ReminderOffsetsMin: sanitizeReminderOffsets(in.ReminderOffsetsMin),
+		FollowupOffsetMin:  in.FollowupOffsetMin,
+		RedirectURL:        redirectURL,
+		Active:             active,
 	}
 	if et.Name == "" {
 		et.Name = et.Slug
@@ -988,23 +1035,26 @@ func (s *Server) handleUpdateEventType(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 	var in struct {
-		ScheduleID        *string           `json:"schedule_id"`
-		Slug              *string           `json:"slug"`
-		Name              *string           `json:"name"`
-		Description       *string           `json:"description"`
-		DurationMin       *int32            `json:"duration_min"`
-		StepMin           *int32            `json:"step_min"`
-		BufferBeforeMin   *int32            `json:"buffer_before_min"`
-		BufferAfterMin    *int32            `json:"buffer_after_min"`
-		MinNoticeMin      *int32            `json:"min_notice_min"`
-		MaxAdvanceDays    *int32            `json:"max_advance_days"`
-		MaxBookingsPerDay *int32            `json:"max_bookings_per_day"`
-		LocationType      *string           `json:"location_type"`
-		LocationValue     *string           `json:"location_value"`
-		Questions         *[]store.Question `json:"questions"`
-		RequiresApproval  *bool             `json:"requires_approval"`
-		HoldExpiryMin     *int32            `json:"hold_expiry_min"`
-		Active            *bool             `json:"active"`
+		ScheduleID         *string           `json:"schedule_id"`
+		Slug               *string           `json:"slug"`
+		Name               *string           `json:"name"`
+		Description        *string           `json:"description"`
+		DurationMin        *int32            `json:"duration_min"`
+		StepMin            *int32            `json:"step_min"`
+		BufferBeforeMin    *int32            `json:"buffer_before_min"`
+		BufferAfterMin     *int32            `json:"buffer_after_min"`
+		MinNoticeMin       *int32            `json:"min_notice_min"`
+		MaxAdvanceDays     *int32            `json:"max_advance_days"`
+		MaxBookingsPerDay  *int32            `json:"max_bookings_per_day"`
+		LocationType       *string           `json:"location_type"`
+		LocationValue      *string           `json:"location_value"`
+		Questions          *[]store.Question `json:"questions"`
+		RequiresApproval   *bool             `json:"requires_approval"`
+		HoldExpiryMin      *int32            `json:"hold_expiry_min"`
+		ReminderOffsetsMin *[]int32          `json:"reminder_offsets_min"`
+		FollowupOffsetMin  *int32            `json:"followup_offset_min"`
+		RedirectURL        *string           `json:"redirect_url"`
+		Active             *bool             `json:"active"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -1063,6 +1113,24 @@ func (s *Server) handleUpdateEventType(w http.ResponseWriter, r *http.Request, p
 	if in.HoldExpiryMin != nil {
 		et.HoldExpiryMin = *in.HoldExpiryMin
 	}
+	if in.ReminderOffsetsMin != nil {
+		et.ReminderOffsetsMin = sanitizeReminderOffsets(*in.ReminderOffsetsMin)
+	}
+	if in.FollowupOffsetMin != nil {
+		if *in.FollowupOffsetMin < 0 || *in.FollowupOffsetMin > 10080 {
+			writeErr(w, http.StatusBadRequest, "followup_offset_min must be between 0 and 10080")
+			return
+		}
+		et.FollowupOffsetMin = *in.FollowupOffsetMin
+	}
+	if in.RedirectURL != nil {
+		cleanURL, err := validateRedirectURL(*in.RedirectURL)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		et.RedirectURL = cleanURL
+	}
 	if in.Active != nil {
 		et.Active = *in.Active
 	}
@@ -1085,6 +1153,102 @@ func (s *Server) handleDeleteEventType(w http.ResponseWriter, r *http.Request, p
 	}
 	if err := s.store.DeleteEventType(r.Context(), et.ID, p.Actor()); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) ownerSlugForEventType(ctx context.Context, et *store.EventType) string {
+	if et.OwnerType == store.OwnerAccount {
+		if acc, err := s.store.GetAccountByID(ctx, et.OwnerID); err == nil {
+			return acc.Slug
+		}
+	}
+	if et.OwnerType == store.OwnerResource {
+		if res, err := s.store.GetResourceByID(ctx, et.OwnerID); err == nil {
+			return res.Slug
+		}
+	}
+	return ""
+}
+
+func (s *Server) handleListSingleUseLinks(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	et, err := s.store.GetEventTypeByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkEventTypeOwnership(r.Context(), p, et) {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	links, err := s.store.ListSingleUseLinks(r.Context(), et.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ownerSlug := s.ownerSlugForEventType(r.Context(), et)
+	items := make([]map[string]any, 0, len(links))
+	for _, l := range links {
+		items = append(items, map[string]any{
+			"id":              l.ID,
+			"event_type_id":   l.EventTypeID,
+			"token":           l.Token,
+			"url":             fmt.Sprintf("%s/%s/%s?token=%s", s.cfg.PublicURL, ownerSlug, et.Slug, l.Token),
+			"expires_at":      l.ExpiresAt,
+			"used_booking_id": l.UsedBookingID,
+			"used_at":         l.UsedAt,
+			"created_at":      l.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"single_use_links": items})
+}
+
+func (s *Server) handleCreateSingleUseLink(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	et, err := s.store.GetEventTypeByID(r.Context(), r.PathValue("id"))
+	if err != nil || !s.checkEventTypeOwnership(r.Context(), p, et) {
+		writeErr(w, http.StatusNotFound, "event type not found")
+		return
+	}
+	var in struct {
+		ExpiresInHours int64 `json:"expires_in_hours"`
+	}
+	// Body is optional for creating a single-use link.
+	_ = decodeJSON(r, &in)
+	var expiresAt int64
+	if in.ExpiresInHours > 0 {
+		expiresAt = s.nowFunc().Add(time.Duration(in.ExpiresInHours) * time.Hour).Unix()
+	}
+	link := &store.SingleUseLink{
+		EventTypeID: et.ID,
+		OwnerType:   et.OwnerType,
+		OwnerID:     et.OwnerID,
+		ExpiresAt:   expiresAt,
+	}
+	if err := s.store.CreateSingleUseLink(r.Context(), link, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ownerSlug := s.ownerSlugForEventType(r.Context(), et)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id":            link.ID,
+		"event_type_id": link.EventTypeID,
+		"token":         link.Token,
+		"url":           fmt.Sprintf("%s/%s/%s?token=%s", s.cfg.PublicURL, ownerSlug, et.Slug, link.Token),
+		"expires_at":    link.ExpiresAt,
+		"created_at":    link.CreatedAt,
+	})
+}
+
+func (s *Server) handleDeleteSingleUseLink(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	link, err := s.store.GetSingleUseLinkByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "single-use link not found")
+		return
+	}
+	et, err := s.store.GetEventTypeByID(r.Context(), link.EventTypeID)
+	if err != nil || !s.checkEventTypeOwnership(r.Context(), p, et) {
+		writeErr(w, http.StatusNotFound, "single-use link not found")
+		return
+	}
+	if err := s.store.DeleteSingleUseLink(r.Context(), link.ID, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
@@ -1216,11 +1380,22 @@ func (s *Server) handleGetPublicEventType(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusNotFound, "event type not found")
 		return
 	}
+	singleUseValid := false
+	if tok := strings.TrimSpace(r.URL.Query().Get("token")); tok != "" {
+		link, lErr := s.store.GetSingleUseLinkByToken(r.Context(), tok)
+		now := s.nowFunc().Unix()
+		if lErr != nil || link.EventTypeID != et.ID || link.UsedAt != 0 || (link.ExpiresAt > 0 && link.ExpiresAt <= now) {
+			writeErr(w, http.StatusGone, "this single-use booking link has already been used or expired")
+			return
+		}
+		singleUseValid = true
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"owner_name":     ownerName,
-		"owner_timezone": ownerTZ,
-		"branding":       s.publicBrandingForOwner(r.Context(), ownerType, ownerID),
-		"event_type":     et,
+		"owner_name":       ownerName,
+		"owner_timezone":   ownerTZ,
+		"branding":         s.publicBrandingForOwner(r.Context(), ownerType, ownerID),
+		"event_type":       et,
+		"single_use_valid": singleUseValid,
 	})
 }
 
@@ -1296,13 +1471,16 @@ type bookingInput struct {
 	InviteeName     string            `json:"invitee_name"`
 	InviteeEmail    string            `json:"invitee_email"`
 	InviteeTimezone string            `json:"invitee_timezone"`
+	Guests          []string          `json:"guests"`
 	Answers         map[string]string `json:"answers"`
 	Notes           string            `json:"notes"`
 	ExternalRef     string            `json:"external_ref"`
+	SingleUseToken  string            `json:"single_use_token"`
 }
 
 func (s *Server) createBookingForEventType(ctx context.Context, et *store.EventType, in bookingInput, forcePending bool, clientID string, actor store.Actor) (*store.Booking, int, error) {
-	if _, err := mail.ParseAddress(in.InviteeEmail); err != nil {
+	primaryAddr, err := mail.ParseAddress(strings.TrimSpace(in.InviteeEmail))
+	if err != nil {
 		return nil, http.StatusBadRequest, errors.New("valid invitee_email required")
 	}
 	if strings.TrimSpace(in.InviteeName) == "" {
@@ -1315,12 +1493,57 @@ func (s *Server) createBookingForEventType(ctx context.Context, et *store.EventT
 		return nil, http.StatusBadRequest, errors.New("invalid invitee_timezone")
 	}
 
+	// Validate up to 10 unique additional guest email addresses.
+	if len(in.Guests) > 10 {
+		return nil, http.StatusBadRequest, errors.New("at most 10 additional guests are allowed")
+	}
+	attendees := make([]store.Attendee, 0, 1+len(in.Guests))
+	primaryEmail := strings.ToLower(strings.TrimSpace(primaryAddr.Address))
+	attendees = append(attendees, store.Attendee{
+		Name:     strings.TrimSpace(in.InviteeName),
+		Email:    primaryEmail,
+		Timezone: in.InviteeTimezone,
+	})
+	seenEmails := map[string]bool{primaryEmail: true}
+	for _, rawGuest := range in.Guests {
+		rawGuest = strings.TrimSpace(rawGuest)
+		if rawGuest == "" {
+			continue
+		}
+		ga, gErr := mail.ParseAddress(rawGuest)
+		if gErr != nil {
+			return nil, http.StatusBadRequest, fmt.Errorf("invalid guest email %q", rawGuest)
+		}
+		gEmail := strings.ToLower(strings.TrimSpace(ga.Address))
+		if seenEmails[gEmail] {
+			continue
+		}
+		seenEmails[gEmail] = true
+		gName := strings.TrimSpace(ga.Name)
+		if gName == "" {
+			gName = gEmail
+		}
+		attendees = append(attendees, store.Attendee{
+			Name:     gName,
+			Email:    gEmail,
+			Timezone: in.InviteeTimezone,
+		})
+	}
+
+	now := s.nowFunc()
+	suToken := strings.TrimSpace(in.SingleUseToken)
+	if suToken != "" {
+		link, lErr := s.store.GetSingleUseLinkByToken(ctx, suToken)
+		if lErr != nil || link.EventTypeID != et.ID || link.UsedAt != 0 || (link.ExpiresAt > 0 && link.ExpiresAt <= now.Unix()) {
+			return nil, http.StatusGone, errors.New("this single-use booking link has already been used or expired")
+		}
+	}
+
 	sch, err := s.store.GetScheduleByID(ctx, et.ScheduleID)
 	if err != nil {
 		return nil, http.StatusInternalServerError, errors.New("schedule missing")
 	}
 
-	now := s.nowFunc()
 	startTime := time.Unix(in.StartUTC, 0).UTC()
 	endTime := startTime.Add(time.Duration(et.DurationMin) * time.Minute)
 
@@ -1351,12 +1574,6 @@ func (s *Server) createBookingForEventType(ctx context.Context, et *store.EventT
 		Notes:           in.Notes,
 	}
 
-	attendee := store.Attendee{
-		Name:     strings.TrimSpace(in.InviteeName),
-		Email:    strings.TrimSpace(in.InviteeEmail),
-		Timezone: in.InviteeTimezone,
-	}
-
 	bufBefore := int64(et.BufferBeforeMin) * 60
 	bufAfter := int64(et.BufferAfterMin) * 60
 
@@ -1381,11 +1598,19 @@ func (s *Server) createBookingForEventType(ctx context.Context, et *store.EventT
 		return nil
 	}
 
-	if err := s.store.CreateBookingAtomic(ctx, b, []store.Attendee{attendee}, bufBefore, bufAfter, now.Unix(), recheck, actor); err != nil {
+	if err := s.store.CreateBookingAtomic(ctx, b, attendees, bufBefore, bufAfter, now.Unix(), recheck, actor); err != nil {
 		if errors.Is(err, store.ErrSlotConflict) {
 			return nil, http.StatusConflict, store.ErrSlotConflict
 		}
 		return nil, http.StatusInternalServerError, err
+	}
+
+	if suToken != "" {
+		consumed, cErr := s.store.ConsumeSingleUseLink(ctx, suToken, et.ID, b.ID, now.Unix())
+		if cErr != nil || !consumed {
+			_, _ = s.store.UpdateBookingStatus(ctx, b.ID, store.BookingCancelled, actor)
+			return nil, http.StatusGone, errors.New("this single-use booking link has already been used or expired")
+		}
 	}
 
 	if s.cal != nil && b.Status == store.BookingConfirmed {
@@ -1409,6 +1634,9 @@ func (s *Server) handleCreatePublicBooking(w http.ResponseWriter, r *http.Reques
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
+	}
+	if in.SingleUseToken == "" {
+		in.SingleUseToken = strings.TrimSpace(r.URL.Query().Get("token"))
 	}
 	actor := store.Actor{Type: "invitee", ID: in.InviteeEmail, AccountID: et.OwnerID}
 	b, code, err := s.createBookingForEventType(r.Context(), et, in, false, "", actor)

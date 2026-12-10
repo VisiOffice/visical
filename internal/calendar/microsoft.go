@@ -265,7 +265,7 @@ func (m *MicrosoftProvider) FetchBusy(ctx context.Context, accessToken string, c
 	return busy, nil
 }
 
-func (m *MicrosoftProvider) CreateEvent(ctx context.Context, accessToken, calendarID string, ev EventInput) (string, error) {
+func (m *MicrosoftProvider) CreateEvent(ctx context.Context, accessToken, calendarID string, ev EventInput) (CreatedEvent, error) {
 	attendees := make([]map[string]any, 0, len(ev.Attendees))
 	for _, a := range ev.Attendees {
 		attendees = append(attendees, map[string]any{
@@ -298,17 +298,31 @@ func (m *MicrosoftProvider) CreateEvent(ctx context.Context, accessToken, calend
 	if ev.ExternalRef != "" {
 		payload["transactionId"] = ev.ExternalRef
 	}
+	if ev.CreateConference == "teams" {
+		payload["isOnlineMeeting"] = true
+		payload["onlineMeetingProvider"] = "teamsForBusiness"
+	}
 	u := fmt.Sprintf("%s/me/calendars/%s/events", m.cfg.GraphBaseURL, url.PathEscape(calendarID))
 	var out struct {
-		ID string `json:"id"`
+		ID               string `json:"id"`
+		OnlineMeetingURL string `json:"onlineMeetingUrl"`
+		OnlineMeeting    *struct {
+			JoinURL string `json:"joinUrl"`
+		} `json:"onlineMeeting"`
 	}
 	if err := m.doJSON(ctx, http.MethodPost, u, accessToken, nil, payload, &out); err != nil {
-		return "", err
+		return CreatedEvent{}, err
 	}
 	if out.ID == "" {
-		return "", errors.New("microsoft create event returned empty id")
+		return CreatedEvent{}, errors.New("microsoft create event returned empty id")
 	}
-	return out.ID, nil
+	meetingURL := ""
+	if out.OnlineMeeting != nil && strings.TrimSpace(out.OnlineMeeting.JoinURL) != "" {
+		meetingURL = strings.TrimSpace(out.OnlineMeeting.JoinURL)
+	} else if strings.TrimSpace(out.OnlineMeetingURL) != "" {
+		meetingURL = strings.TrimSpace(out.OnlineMeetingURL)
+	}
+	return CreatedEvent{ExternalID: out.ID, MeetingURL: meetingURL}, nil
 }
 
 func (m *MicrosoftProvider) UpdateEvent(ctx context.Context, accessToken, calendarID, eventID string, startUTC, endUTC time.Time) error {

@@ -137,10 +137,13 @@ type EventType struct {
 	MaxBookingsPerDay int32      `json:"max_bookings_per_day"`
 	LocationType      string     `json:"location_type"`
 	LocationValue     string     `json:"location_value"`
-	Questions         []Question `json:"questions"`
-	RequiresApproval  bool       `json:"requires_approval"`
-	HoldExpiryMin     int32      `json:"hold_expiry_min"`
-	Active            bool       `json:"active"`
+	Questions          []Question `json:"questions"`
+	RequiresApproval   bool       `json:"requires_approval"`
+	HoldExpiryMin      int32      `json:"hold_expiry_min"`
+	ReminderOffsetsMin []int32    `json:"reminder_offsets_min"`
+	FollowupOffsetMin  int32      `json:"followup_offset_min"`
+	RedirectURL        string     `json:"redirect_url"`
+	Active             bool       `json:"active"`
 	CreatedAt         int64      `json:"created_at"`
 	UpdatedAt         int64      `json:"updated_at"`
 }
@@ -170,6 +173,7 @@ type Booking struct {
 	RescheduleToken    string            `json:"reschedule_token,omitempty"`
 	ExternalEventID    string            `json:"external_event_id,omitempty"`
 	ExternalCalendarID string            `json:"external_calendar_id,omitempty"`
+	MeetingURL         string            `json:"meeting_url,omitempty"`
 	ClientID           string            `json:"client_id,omitempty"`
 	ExternalRef        string            `json:"external_ref,omitempty"`
 	Answers            map[string]string `json:"answers,omitempty"`
@@ -249,6 +253,18 @@ type AuditEntry struct {
 	AfterJSON  string `json:"after_json,omitempty"`
 	UndoneAt   int64  `json:"undone_at,omitempty"`
 	CreatedAt  int64  `json:"created_at"`
+}
+
+type SingleUseLink struct {
+	ID            string `json:"id"`
+	EventTypeID   string `json:"event_type_id"`
+	OwnerType     string `json:"owner_type"`
+	OwnerID       string `json:"owner_id"`
+	Token         string `json:"token"`
+	ExpiresAt     int64  `json:"expires_at,omitempty"`
+	UsedBookingID string `json:"used_booking_id,omitempty"`
+	UsedAt        int64  `json:"used_at,omitempty"`
+	CreatedAt     int64  `json:"created_at"`
 }
 
 type Session struct {
@@ -367,13 +383,22 @@ type Store interface {
 	UpdateCalendarSettings(ctx context.Context, id, accountID string, checkConflicts, writeBookings bool, actor Actor) (*Calendar, error)
 	UpdateCalendarSyncState(ctx context.Context, id, syncToken, channelID string, expiresAt int64) error
 
-	SetBookingExternalEvent(ctx context.Context, bookingID, externalEventID, externalCalendarID string) error
+	SetBookingExternalEvent(ctx context.Context, bookingID, externalEventID, externalCalendarID, meetingURL string) error
 	ListFutureExternalBookings(ctx context.Context, accountID, externalCalendarID string, nowUTC int64) ([]Booking, error)
 	SyncBookingTimesFromCalendar(ctx context.Context, bookingID string, newStartUTC, newEndUTC int64, actor Actor) (*Booking, error)
 
-	// Reminders
+	// Reminders & follow-ups
 	ListDueReminderBookings(ctx context.Context, windowStartUTC, windowEndUTC int64) ([]Booking, error)
+	ListEndedConfirmedBookings(ctx context.Context, windowStartUTC, windowEndUTC int64) ([]Booking, error)
 	TryClaimReminder(ctx context.Context, bookingID, reminderKey string, sentAt int64) (bool, error)
+
+	// Single-use booking links
+	CreateSingleUseLink(ctx context.Context, link *SingleUseLink, actor Actor) error
+	ListSingleUseLinks(ctx context.Context, eventTypeID string) ([]SingleUseLink, error)
+	GetSingleUseLinkByID(ctx context.Context, id string) (*SingleUseLink, error)
+	GetSingleUseLinkByToken(ctx context.Context, token string) (*SingleUseLink, error)
+	ConsumeSingleUseLink(ctx context.Context, token, eventTypeID, bookingID string, nowUTC int64) (bool, error)
+	DeleteSingleUseLink(ctx context.Context, id string, actor Actor) error
 
 	// Audit & undo
 	ListAudit(ctx context.Context, accountID string, limit int) ([]AuditEntry, error)

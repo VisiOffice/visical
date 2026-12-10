@@ -13,7 +13,7 @@ import (
 type ServiceConfig struct {
 	PublicURL         string
 	From              string
-	ReminderOffsetMin int // default: 60 minutes before start
+	ReminderOffsetMin int // legacy fallback when an event type has nil offsets (default: 60)
 	Now               func() time.Time
 }
 
@@ -56,6 +56,42 @@ func formatRangeInTZ(startUTC, endUTC int64, tz string) string {
 	return fmt.Sprintf("%s · %s – %s (%s)", st.Format("Mon, Jan 2, 2006"), st.Format("3:04 PM"), en.Format("3:04 PM"), tz)
 }
 
+func formatOffsetHuman(min int32) string {
+	if min >= 1440 && min%1440 == 0 {
+		d := min / 1440
+		if d == 1 {
+			return "in 24 hours"
+		}
+		return fmt.Sprintf("in %d days", d)
+	}
+	if min >= 60 && min%60 == 0 {
+		h := min / 60
+		if h == 1 {
+			return "in 1 hour"
+		}
+		return fmt.Sprintf("in %d hours", h)
+	}
+	return fmt.Sprintf("in %d minutes", min)
+}
+
+func effectiveLocation(et *store.EventType, b *store.Booking) string {
+	if strings.TrimSpace(b.MeetingURL) != "" {
+		return strings.TrimSpace(b.MeetingURL)
+	}
+	return strings.TrimSpace(et.LocationValue)
+}
+
+func formatLocationHTML(et *store.EventType, b *store.Booking) string {
+	if u := strings.TrimSpace(b.MeetingURL); u != "" {
+		label := strings.TrimSpace(et.LocationValue)
+		if label == "" || label == u {
+			label = "Join video meeting"
+		}
+		return fmt.Sprintf(`<a href="%s">%s</a> (%s)`, html.EscapeString(u), html.EscapeString(label), html.EscapeString(u))
+	}
+	return html.EscapeString(et.LocationValue)
+}
+
 func (s *Service) resolveHostInfo(ctx context.Context, b *store.Booking) (name, email string) {
 	if b.OwnerType == store.OwnerAccount {
 		if acc, err := s.store.GetAccountByID(ctx, b.OwnerID); err == nil {
@@ -85,27 +121,41 @@ func (s *Service) rescheduleLink(b *store.Booking) string {
 
 func (s *Service) bookingICS(method string, seq int, hostName, hostEmail string, et *store.EventType, b *store.Booking) Attachment {
 	var attName, attEmail string
+	var extras []ICSAttendee
 	if len(b.Attendees) > 0 {
 		attName = b.Attendees[0].Name
 		attEmail = b.Attendees[0].Email
+		for _, g := range b.Attendees[1:] {
+			extras = append(extras, ICSAttendee{Name: g.Name, Email: g.Email})
+		}
 	}
-	desc := fmt.Sprintf("%s\n\nReschedule: %s\nCancel: %s", et.Description, s.rescheduleLink(b), s.cancelLink(b))
+	loc := effectiveLocation(et, b)
+	descParts := []string{}
+	if strings.TrimSpace(b.MeetingURL) != "" {
+		descParts = append(descParts, "Join meeting: "+strings.TrimSpace(b.MeetingURL))
+	}
 	if b.Notes != "" {
-		desc = fmt.Sprintf("Notes: %s\n\n%s", b.Notes, desc)
+		descParts = append(descParts, "Notes: "+b.Notes)
 	}
+	if et.Description != "" {
+		descParts = append(descParts, et.Description)
+	}
+	descParts = append(descParts, fmt.Sprintf("Reschedule: %s\nCancel: %s", s.rescheduleLink(b), s.cancelLink(b)))
+
 	ics := BuildICS(ICSInput{
 		UID:            b.ID + "@visical",
 		Sequence:       seq,
 		Method:         method,
 		Summary:        fmt.Sprintf("%s — %s & %s", et.Name, hostName, attName),
-		Description:    strings.TrimSpace(desc),
-		Location:       et.LocationValue,
+		Description:    strings.TrimSpace(strings.Join(descParts, "\n\n")),
+		Location:       loc,
 		StartUTC:       time.Unix(b.StartUTC, 0).UTC(),
 		EndUTC:         time.Unix(b.EndUTC, 0).UTC(),
 		OrganizerName:  hostName,
 		OrganizerEmail: hostEmail,
 		AttendeeName:   attName,
 		AttendeeEmail:  attEmail,
+		ExtraAttendees: extras,
 		NowUTC:         s.cfg.Now(),
 	})
 	return Attachment{
@@ -113,6 +163,13 @@ func (s *Service) bookingICS(method string, seq int, hostName, hostEmail string,
 		ContentType: fmt.Sprintf("text/calendar; charset=utf-8; method=%s", method),
 		Content:     []byte(ics),
 	}
+}
+
+func attendeeDisplayName(a store.Attendee) string {
+	if strings.TrimSpace(a.Name) != "" {
+		return strings.TrimSpace(a.Name)
+	}
+	return a.Email
 }
 
 func (s *Service) SendBookingCreated(ctx context.Context, et *store.EventType, b *store.Booking) error {
@@ -156,13 +213,15 @@ func (s *Service) SendBookingConfirmed(ctx context.Context, et *store.EventType,
 	}
 	inv := b.Attendees[0]
 	ics := s.bookingICS("REQUEST", 0, hostName, hostEmail, et, b)
+	locText := effectiveLocation(et, b)
+	locHTML := formatLocationHTML(et, b)
 
 	invWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, b.InviteeTimezone)
 	invText := fmt.Sprintf("Hi %s,\n\nConfirmed: %s with %s\nWhen: %s\nLocation: %s\n\nReschedule: %s\nCancel: %s\n",
-		inv.Name, et.Name, hostName, invWhen, et.LocationValue, s.rescheduleLink(b), s.cancelLink(b))
+		inv.Name, et.Name, hostName, invWhen, locText, s.rescheduleLink(b), s.cancelLink(b))
 	invHTML := fmt.Sprintf("<p>Hi %s,</p><p>Confirmed: <strong>%s</strong> with %s</p><p><strong>When:</strong> %s<br/><strong>Location:</strong> %s</p><p><a href=\"%s\">Reschedule</a> · <a href=\"%s\">Cancel</a></p>",
 		html.EscapeString(inv.Name), html.EscapeString(et.Name), html.EscapeString(hostName),
-		html.EscapeString(invWhen), html.EscapeString(et.LocationValue),
+		html.EscapeString(invWhen), locHTML,
 		html.EscapeString(s.rescheduleLink(b)), html.EscapeString(s.cancelLink(b)))
 
 	if err := s.sender.Send(ctx, Message{
@@ -177,10 +236,32 @@ func (s *Service) SendBookingConfirmed(ctx context.Context, et *store.EventType,
 		return err
 	}
 
+	// Send confirmation + calendar invite to any additional guests.
+	for _, guest := range b.Attendees[1:] {
+		gWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, guest.Timezone)
+		_ = s.sender.Send(ctx, Message{
+			From:        s.cfg.From,
+			To:          guest.Email,
+			ReplyTo:     hostEmail,
+			Subject:     fmt.Sprintf("Invited: %s with %s", et.Name, hostName),
+			Text:        fmt.Sprintf("Hi %s,\n\n%s added you to %s with %s.\nWhen: %s\nLocation: %s\n", attendeeDisplayName(guest), inv.Name, et.Name, hostName, gWhen, locText),
+			HTML:        fmt.Sprintf("<p>Hi %s,</p><p>%s added you to <strong>%s</strong> with %s.</p><p><strong>When:</strong> %s<br/><strong>Location:</strong> %s</p>", html.EscapeString(attendeeDisplayName(guest)), html.EscapeString(inv.Name), html.EscapeString(et.Name), html.EscapeString(hostName), html.EscapeString(gWhen), locHTML),
+			Attachments: []Attachment{ics},
+		})
+	}
+
 	if hostEmail != "" {
 		hostWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, b.HostTimezone)
-		hostText := fmt.Sprintf("New booking: %s with %s (%s)\nWhen: %s\nLocation: %s\nNotes: %s\n",
-			et.Name, inv.Name, inv.Email, hostWhen, et.LocationValue, b.Notes)
+		guestLine := ""
+		if len(b.Attendees) > 1 {
+			emails := make([]string, 0, len(b.Attendees)-1)
+			for _, g := range b.Attendees[1:] {
+				emails = append(emails, g.Email)
+			}
+			guestLine = "Guests: " + strings.Join(emails, ", ") + "\n"
+		}
+		hostText := fmt.Sprintf("New booking: %s with %s (%s)\n%sWhen: %s\nLocation: %s\nNotes: %s\n",
+			et.Name, inv.Name, inv.Email, guestLine, hostWhen, locText, b.Notes)
 		_ = s.sender.Send(ctx, Message{
 			From:        s.cfg.From,
 			To:          hostEmail,
@@ -200,6 +281,7 @@ func (s *Service) SendBookingRescheduled(ctx context.Context, et *store.EventTyp
 	}
 	inv := b.Attendees[0]
 	ics := s.bookingICS("REQUEST", 1, hostName, hostEmail, et, b)
+	locText := effectiveLocation(et, b)
 
 	invWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, b.InviteeTimezone)
 	if err := s.sender.Send(ctx, Message{
@@ -207,10 +289,22 @@ func (s *Service) SendBookingRescheduled(ctx context.Context, et *store.EventTyp
 		To:          inv.Email,
 		ReplyTo:     hostEmail,
 		Subject:     fmt.Sprintf("Rescheduled: %s with %s", et.Name, hostName),
-		Text:        fmt.Sprintf("Hi %s,\n\nYour meeting (%s with %s) has been moved to:\n%s\n\nReschedule: %s\nCancel: %s\n", inv.Name, et.Name, hostName, invWhen, s.rescheduleLink(b), s.cancelLink(b)),
+		Text:        fmt.Sprintf("Hi %s,\n\nYour meeting (%s with %s) has been moved to:\n%s\nLocation: %s\n\nReschedule: %s\nCancel: %s\n", inv.Name, et.Name, hostName, invWhen, locText, s.rescheduleLink(b), s.cancelLink(b)),
 		Attachments: []Attachment{ics},
 	}); err != nil {
 		return err
+	}
+
+	for _, guest := range b.Attendees[1:] {
+		gWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, guest.Timezone)
+		_ = s.sender.Send(ctx, Message{
+			From:        s.cfg.From,
+			To:          guest.Email,
+			ReplyTo:     hostEmail,
+			Subject:     fmt.Sprintf("Rescheduled: %s with %s", et.Name, hostName),
+			Text:        fmt.Sprintf("Hi %s,\n\nThe meeting (%s with %s) has been moved to:\n%s\nLocation: %s\n", attendeeDisplayName(guest), et.Name, hostName, gWhen, locText),
+			Attachments: []Attachment{ics},
+		})
 	}
 
 	if hostEmail != "" {
@@ -220,7 +314,7 @@ func (s *Service) SendBookingRescheduled(ctx context.Context, et *store.EventTyp
 			To:          hostEmail,
 			ReplyTo:     inv.Email,
 			Subject:     fmt.Sprintf("Rescheduled: %s — %s", et.Name, inv.Name),
-			Text:        fmt.Sprintf("Meeting moved: %s with %s (%s)\nNew time: %s\n", et.Name, inv.Name, inv.Email, hostWhen),
+			Text:        fmt.Sprintf("Meeting moved: %s with %s (%s)\nNew time: %s\nLocation: %s\n", et.Name, inv.Name, inv.Email, hostWhen, locText),
 			Attachments: []Attachment{ics},
 		})
 	}
@@ -247,6 +341,18 @@ func (s *Service) SendBookingCancelled(ctx context.Context, et *store.EventType,
 		return err
 	}
 
+	for _, guest := range b.Attendees[1:] {
+		gWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, guest.Timezone)
+		_ = s.sender.Send(ctx, Message{
+			From:        s.cfg.From,
+			To:          guest.Email,
+			ReplyTo:     hostEmail,
+			Subject:     fmt.Sprintf("Cancelled: %s with %s", et.Name, hostName),
+			Text:        fmt.Sprintf("Hi %s,\n\nThe meeting (%s with %s on %s) has been cancelled.\n", attendeeDisplayName(guest), et.Name, hostName, gWhen),
+			Attachments: []Attachment{ics},
+		})
+	}
+
 	if hostEmail != "" {
 		hostWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, b.HostTimezone)
 		_ = s.sender.Send(ctx, Message{
@@ -261,55 +367,125 @@ func (s *Service) SendBookingCancelled(ctx context.Context, et *store.EventType,
 	return nil
 }
 
-// SendDueReminders scans confirmed bookings starting within the configured reminder offset
-// and sends an idempotent reminder email to both invitee and host.
+// SendDueReminders scans confirmed upcoming bookings (up to 7 days ahead) for per-event-type
+// reminder offsets and recently ended bookings for optional post-meeting follow-ups.
+// Delivery keys include the booking timestamp so reschedules automatically re-arm reminders.
 func (s *Service) SendDueReminders(ctx context.Context) (int, error) {
 	now := s.cfg.Now().UTC()
-	windowStart := now.Unix()
-	windowEnd := now.Add(time.Duration(s.cfg.ReminderOffsetMin) * time.Minute).Unix()
+	nowUnix := now.Unix()
+	maxHorizon := now.Add(7 * 24 * time.Hour).Unix()
 
-	due, err := s.store.ListDueReminderBookings(ctx, windowStart, windowEnd)
+	upcoming, err := s.store.ListDueReminderBookings(ctx, nowUnix, maxHorizon)
 	if err != nil {
 		return 0, err
 	}
 
 	sent := 0
-	for i := range due {
-		b := &due[i]
-		key := fmt.Sprintf("email_%dm:%d", s.cfg.ReminderOffsetMin, b.StartUTC)
-		claimed, err := s.store.TryClaimReminder(ctx, b.ID, key, now.Unix())
-		if err != nil || !claimed {
+	for i := range upcoming {
+		b := &upcoming[i]
+		if len(b.Attendees) == 0 {
 			continue
 		}
 		et, err := s.store.GetEventTypeByID(ctx, b.EventTypeID)
 		if err != nil {
 			continue
 		}
+		offsets := et.ReminderOffsetsMin
+		if offsets == nil {
+			offsets = []int32{int32(s.cfg.ReminderOffsetMin)}
+		}
 		hostName, hostEmail := s.resolveHostInfo(ctx, b)
+		locText := effectiveLocation(et, b)
+		locHTML := formatLocationHTML(et, b)
+
+		for _, offsetMin := range offsets {
+			if offsetMin <= 0 {
+				continue
+			}
+			triggerAt := b.StartUTC - int64(offsetMin)*60
+			if nowUnix < triggerAt || nowUnix >= b.StartUTC {
+				continue
+			}
+			key := fmt.Sprintf("email_%dm:%d", offsetMin, b.StartUTC)
+			claimed, err := s.store.TryClaimReminder(ctx, b.ID, key, nowUnix)
+			if err != nil || !claimed {
+				continue
+			}
+
+			inv := b.Attendees[0]
+			whenLabel := formatOffsetHuman(offsetMin)
+			invWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, b.InviteeTimezone)
+
+			_ = s.sender.Send(ctx, Message{
+				From:    s.cfg.From,
+				To:      inv.Email,
+				ReplyTo: hostEmail,
+				Subject: fmt.Sprintf("Reminder (%s): %s with %s", whenLabel, et.Name, hostName),
+				Text:    fmt.Sprintf("Hi %s,\n\nReminder — your meeting starts %s:\n%s with %s\nWhen: %s\nLocation: %s\n\nReschedule: %s\nCancel: %s\n", inv.Name, whenLabel, et.Name, hostName, invWhen, locText, s.rescheduleLink(b), s.cancelLink(b)),
+				HTML:    fmt.Sprintf("<p>Hi %s,</p><p>Reminder — your meeting starts <strong>%s</strong>:</p><p><strong>%s</strong> with %s<br/><strong>When:</strong> %s<br/><strong>Location:</strong> %s</p><p><a href=\"%s\">Reschedule</a> · <a href=\"%s\">Cancel</a></p>", html.EscapeString(inv.Name), html.EscapeString(whenLabel), html.EscapeString(et.Name), html.EscapeString(hostName), html.EscapeString(invWhen), locHTML, html.EscapeString(s.rescheduleLink(b)), html.EscapeString(s.cancelLink(b))),
+			})
+
+			for _, guest := range b.Attendees[1:] {
+				gWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, guest.Timezone)
+				_ = s.sender.Send(ctx, Message{
+					From:    s.cfg.From,
+					To:      guest.Email,
+					ReplyTo: hostEmail,
+					Subject: fmt.Sprintf("Reminder (%s): %s with %s", whenLabel, et.Name, hostName),
+					Text:    fmt.Sprintf("Hi %s,\n\nReminder — your meeting starts %s:\n%s with %s\nWhen: %s\nLocation: %s\n", attendeeDisplayName(guest), whenLabel, et.Name, hostName, gWhen, locText),
+				})
+			}
+
+			if hostEmail != "" {
+				hostWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, b.HostTimezone)
+				_ = s.sender.Send(ctx, Message{
+					From:    s.cfg.From,
+					To:      hostEmail,
+					ReplyTo: inv.Email,
+					Subject: fmt.Sprintf("Reminder (%s): %s — %s", whenLabel, et.Name, inv.Name),
+					Text:    fmt.Sprintf("Upcoming meeting (%s): %s with %s (%s)\nWhen: %s\nLocation: %s\n", whenLabel, et.Name, inv.Name, inv.Email, hostWhen, locText),
+				})
+			}
+			sent++
+		}
+	}
+
+	// Post-meeting follow-ups for recently ended confirmed bookings.
+	ended, err := s.store.ListEndedConfirmedBookings(ctx, now.Add(-7*24*time.Hour).Unix(), nowUnix)
+	if err != nil {
+		return sent, err
+	}
+	for i := range ended {
+		b := &ended[i]
 		if len(b.Attendees) == 0 {
 			continue
 		}
-		inv := b.Attendees[0]
-		invWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, b.InviteeTimezone)
-
-		_ = s.sender.Send(ctx, Message{
-			From:    s.cfg.From,
-			To:      inv.Email,
-			ReplyTo: hostEmail,
-			Subject: fmt.Sprintf("Reminder: %s with %s", et.Name, hostName),
-			Text:    fmt.Sprintf("Hi %s,\n\nReminder for your upcoming meeting:\n%s with %s\nWhen: %s\nLocation: %s\n\nReschedule: %s\nCancel: %s\n", inv.Name, et.Name, hostName, invWhen, et.LocationValue, s.rescheduleLink(b), s.cancelLink(b)),
-		})
-		if hostEmail != "" {
-			hostWhen := formatRangeInTZ(b.StartUTC, b.EndUTC, b.HostTimezone)
+		et, err := s.store.GetEventTypeByID(ctx, b.EventTypeID)
+		if err != nil || et.FollowupOffsetMin <= 0 {
+			continue
+		}
+		triggerAt := b.EndUTC + int64(et.FollowupOffsetMin)*60
+		if nowUnix < triggerAt {
+			continue
+		}
+		key := fmt.Sprintf("followup_%dm:%d", et.FollowupOffsetMin, b.EndUTC)
+		claimed, err := s.store.TryClaimReminder(ctx, b.ID, key, nowUnix)
+		if err != nil || !claimed {
+			continue
+		}
+		hostName, hostEmail := s.resolveHostInfo(ctx, b)
+		for _, att := range b.Attendees {
 			_ = s.sender.Send(ctx, Message{
 				From:    s.cfg.From,
-				To:      hostEmail,
-				ReplyTo: inv.Email,
-				Subject: fmt.Sprintf("Reminder: %s — %s", et.Name, inv.Name),
-				Text:    fmt.Sprintf("Upcoming meeting: %s with %s (%s)\nWhen: %s\nLocation: %s\n", et.Name, inv.Name, inv.Email, hostWhen, et.LocationValue),
+				To:      att.Email,
+				ReplyTo: hostEmail,
+				Subject: fmt.Sprintf("Thanks for meeting: %s with %s", et.Name, hostName),
+				Text:    fmt.Sprintf("Hi %s,\n\nThanks for taking the time to meet for %s with %s. Feel free to reply directly to this email if you need anything else.\n", attendeeDisplayName(att), et.Name, hostName),
+				HTML:    fmt.Sprintf("<p>Hi %s,</p><p>Thanks for taking the time to meet for <strong>%s</strong> with %s. Feel free to reply directly to this email if you need anything else.</p>", html.EscapeString(attendeeDisplayName(att)), html.EscapeString(et.Name), html.EscapeString(hostName)),
 			})
 		}
 		sent++
 	}
+
 	return sent, nil
 }

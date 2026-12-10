@@ -394,21 +394,29 @@ func (s *Service) WriteBooking(ctx context.Context, accountID string, et *store.
 	if len(attendees) > 0 && attendees[0].Name != "" {
 		summary = fmt.Sprintf("%s — %s", et.Name, attendees[0].Name)
 	}
-	evID, err := p.CreateEvent(ctx, accessToken, cal.ExternalID, EventInput{
-		Summary:     summary,
-		Description: b.Notes,
-		Location:    et.LocationValue,
-		StartUTC:    time.Unix(b.StartUTC, 0).UTC(),
-		EndUTC:      time.Unix(b.EndUTC, 0).UTC(),
-		Attendees:   attendees,
-		ExternalRef: b.ID,
+	createConf := ""
+	if et.LocationType == "google_meet" && conn.Provider == ProviderGoogle {
+		createConf = "google_meet"
+	} else if et.LocationType == "teams" && conn.Provider == ProviderMicrosoft {
+		createConf = "teams"
+	}
+	created, err := p.CreateEvent(ctx, accessToken, cal.ExternalID, EventInput{
+		Summary:          summary,
+		Description:      b.Notes,
+		Location:         et.LocationValue,
+		StartUTC:         time.Unix(b.StartUTC, 0).UTC(),
+		EndUTC:           time.Unix(b.EndUTC, 0).UTC(),
+		Attendees:        attendees,
+		ExternalRef:      b.ID,
+		CreateConference: createConf,
 	})
 	if err != nil {
 		return err
 	}
-	b.ExternalEventID = evID
+	b.ExternalEventID = created.ExternalID
 	b.ExternalCalendarID = cal.ExternalID
-	return s.store.SetBookingExternalEvent(ctx, b.ID, evID, cal.ExternalID)
+	b.MeetingURL = created.MeetingURL
+	return s.store.SetBookingExternalEvent(ctx, b.ID, created.ExternalID, cal.ExternalID, created.MeetingURL)
 }
 
 // UpdateBookingEvent updates the provider event when a booking is rescheduled.

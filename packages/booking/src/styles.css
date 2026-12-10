@@ -668,3 +668,55 @@
   gap: 8px;
   margin-top: 4px;
 }
+
+.vc-confirm-meeting {
+  margin-top: 2px;
+}
+
+.vc-guest-toggle {
+  border: none;
+  background: transparent;
+  color: var(--visical-accent);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 550;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.vc-guest-toggle:hover {
+  text-decoration: underline;
+}
+
+.vc-guest-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.vc-guest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  background: var(--visical-elevated);
+  border: 1px solid var(--visical-border-strong);
+  color: var(--visical-text);
+}
+
+.vc-guest-chip button {
+  border: none;
+  background: transparent;
+  color: var(--visical-muted);
+  cursor: pointer;
+  padding: 0;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.vc-guest-chip button:hover {
+  color: var(--visical-text);
+}

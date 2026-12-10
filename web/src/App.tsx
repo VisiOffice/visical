@@ -159,8 +159,10 @@ export function App() {
   }
 
   const route = parsePublicRoute(pathname);
-  const urlSlot = new URLSearchParams(window.location.search).get("slot");
+  const searchParams = new URLSearchParams(window.location.search);
+  const urlSlot = searchParams.get("slot");
   const initialSlotUTC = urlSlot ? Number(urlSlot) : undefined;
+  const singleUseToken = searchParams.get("token") || undefined;
 
   if (route?.kind === "manage") {
     return <PublicManageBooking mode={route.mode} token={route.token} />;
@@ -178,6 +180,7 @@ export function App() {
             ownerSlug={route.ownerSlug}
             eventSlug={route.eventSlug}
             initialSlotUTC={initialSlotUTC}
+            singleUseToken={singleUseToken}
             hideBranding={true}
             updateDocumentTitle={false}
           />
@@ -189,6 +192,7 @@ export function App() {
         ownerSlug={route.ownerSlug}
         eventSlug={route.eventSlug}
         initialSlotUTC={initialSlotUTC}
+        singleUseToken={singleUseToken}
         onNavigate={navigatePublic}
       />
     );
@@ -855,6 +859,26 @@ function HostApp() {
                               <Button className="btn btn-sm" onClick={() => copyText(`et-${et.id}`, link)}>
                                 {copiedKey === `et-${et.id}` ? "Copied" : "Copy link"}
                               </Button>
+                              <Button
+                                className="btn btn-sm"
+                                title="Generate a single-use link that expires after one booking"
+                                onClick={async () => {
+                                  setError(null);
+                                  try {
+                                    const created = await apiFetch<{ url: string; token: string }>(
+                                      `/api/v1/event-types/${et.id}/single-use-links`,
+                                      { method: "POST", body: JSON.stringify({}) },
+                                    );
+                                    const suUrl = `${bookingOrigin}/${acc.slug}/${et.slug}?token=${encodeURIComponent(created.token)}`;
+                                    copyText(`su-${et.id}`, suUrl);
+                                    setNotice(`Copied 1-time link for "${et.name}" (expires after 1 booking).`);
+                                  } catch (err) {
+                                    setError(err instanceof Error ? err.message : "Could not create single-use link");
+                                  }
+                                }}
+                              >
+                                {copiedKey === `su-${et.id}` ? "Copied 1-time" : "1-time link"}
+                              </Button>
                               <Button className="btn btn-sm" onClick={() => setPreviewET(previewET?.id === et.id ? null : et)}>
                                 {previewET?.id === et.id ? "Hide preview" : "Preview"}
                               </Button>
@@ -896,10 +920,26 @@ function HostApp() {
                             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                               <span className="row-title">{b.attendees?.[0]?.name || "Invitee"}</span>
                               <span className="muted" style={{ fontSize: 12 }}>{b.attendees?.[0]?.email}</span>
+                              {b.attendees && b.attendees.length > 1 && (
+                                <span className="badge" title={b.attendees.slice(1).map((a) => a.email).join(", ")}>
+                                  +{b.attendees.length - 1} {b.attendees.length === 2 ? "guest" : "guests"}
+                                </span>
+                              )}
                               <span className={`badge ${b.status === "confirmed" ? "badge-ok" : "badge-warn"}`}>
                                 {b.status}
                               </span>
                               {b.external_event_id && <span className="badge badge-accent">Synced</span>}
+                              {b.meeting_url && (
+                                <a
+                                  href={b.meeting_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="badge badge-accent"
+                                  style={{ textDecoration: "none" }}
+                                >
+                                  Join link &rarr;
+                                </a>
+                              )}
                             </div>
                             <div className="row-sub mono" style={{ fontSize: 11.5 }}>
                               {new Date(b.start_utc * 1000).toLocaleString(undefined, { timeZone: acc.timezone })} ({acc.timezone})

@@ -17,6 +17,7 @@ export interface EventTypePublic {
   location_type: string;
   location_value: string;
   requires_approval: boolean;
+  redirect_url?: string;
   questions: Array<{
     id: string;
     label: string;
@@ -31,6 +32,7 @@ export interface BookingResult {
   start_utc: number;
   end_utc: number;
   status: string;
+  meeting_url?: string;
   cancel_token?: string;
   reschedule_token?: string;
 }
@@ -61,6 +63,10 @@ export interface BookingProps {
   brandingOverride?: BookingBranding;
   /** Update document.title when rendered as a standalone booking page */
   updateDocumentTitle?: boolean;
+  /** Optional single-use link token from ?token=... */
+  singleUseToken?: string;
+  /** Allow post-booking redirect to eventType.redirect_url (disable in host previews) */
+  allowRedirect?: boolean;
   /** Optional callback fired once host metadata & branding are loaded */
   onMetaLoaded?: (meta: { owner_name: string; branding: BookingBranding }) => void;
 }
@@ -250,6 +256,44 @@ function formatGoogleCalURL(
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
+function buildClientICS(opts: {
+  uid: string;
+  summary: string;
+  description: string;
+  location: string;
+  startSec: number;
+  endSec: number;
+}): string {
+  const fmt = (sec: number) =>
+    new Date(sec * 1000)
+      .toISOString()
+      .replace(/[-:]/g, "")
+      .replace(/\.\d{3}Z$/, "Z");
+  const esc = (s: string) =>
+    s
+      .replace(/\\/g, "\\\\")
+      .replace(/\r?\n/g, "\\n")
+      .replace(/;/g, "\\;")
+      .replace(/,/g, "\\,");
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//VisiOffice//VisiCal//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "BEGIN:VEVENT",
+    `UID:${esc(opts.uid)}@visical`,
+    `DTSTAMP:${fmt(Math.floor(Date.now() / 1000))}`,
+    `DTSTART:${fmt(opts.startSec)}`,
+    `DTEND:${fmt(opts.endSec)}`,
+    `SUMMARY:${esc(opts.summary)}`,
+  ];
+  if (opts.description) lines.push(`DESCRIPTION:${esc(opts.description)}`);
+  if (opts.location) lines.push(`LOCATION:${esc(opts.location)}`);
+  lines.push("END:VEVENT", "END:VCALENDAR");
+  return lines.join("\r\n") + "\r\n";
+}
+
 function buildMonthGrid(year: number, month: number): Array<{ day: number; key: string } | null> {
   const firstDow = new Date(Date.UTC(year, month, 1)).getUTCDay();
   const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
@@ -272,6 +316,8 @@ export function Booking({
   hideBranding = false,
   brandingOverride,
   updateDocumentTitle = false,
+  singleUseToken,
+  allowRedirect = false,
   onMetaLoaded,
 }: BookingProps) {
   const base = apiBaseUrl.replace(/\/$/, "");
@@ -298,6 +344,9 @@ export function Booking({
   const [selectedSlot, setSelectedSlot] = useState<SlotInterval | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [showGuests, setShowGuests] = useState(false);
+  const [guestDraft, setGuestDraft] = useState("");
+  const [guests, setGuests] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -339,12 +388,20 @@ export function Booking({
       setMonthSlots({});
 
       try {
+        const tokenQuery = singleUseToken ? `?token=${encodeURIComponent(singleUseToken)}` : "";
         const metaRes = await fetch(
-          `${base}/api/v1/public/events/${encodeURIComponent(ownerSlug)}/${encodeURIComponent(eventSlug)}`,
+          `${base}/api/v1/public/events/${encodeURIComponent(ownerSlug)}/${encodeURIComponent(eventSlug)}${tokenQuery}`,
           { signal: controller.signal },
         );
         if (!metaRes.ok) {
-          throw new Error("Booking page not found.");
+          let msg = "Booking page not found.";
+          try {
+            const errBody = await metaRes.json();
+            if (errBody?.error) msg = errBody.error;
+          } catch {
+            // ignore
+          }
+          throw new Error(msg);
         }
         const meta = await metaRes.json();
         if (cancelled) return;
@@ -425,7 +482,7 @@ export function Booking({
       cancelled = true;
       controller.abort();
     };
-  }, [base, ownerSlug, eventSlug, initialSlotUTC]);
+  }, [base, ownerSlug, eventSlug, initialSlotUTC, singleUseToken]);
 
   // Fetch additional months lazily when user navigates with < / >
   useEffect(() => {
@@ -541,11 +598,78 @@ export function Booking({
       .slice(0, 60);
   }, [allTimezones, tzQuery]);
 
+  function addGuestEmails(raw: string) {
+    const pieces = raw
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.includes("@") && s.includes("."));
+    if (pieces.length === 0) return;
+    setGuests((prev) => {
+      const next = [...prev];
+      for (const em of pieces) {
+        if (next.length >= 10) break;
+        if (!next.includes(em)) next.push(em);
+      }
+      return next;
+    });
+    setGuestDraft("");
+  }
+
+  function downloadBookingICS(bk: BookingResult) {
+    if (!eventType) return;
+    const loc = bk.meeting_url || eventType.location_value || "";
+    const descParts: string[] = [];
+    if (bk.meeting_url) descParts.push(`Join meeting: ${bk.meeting_url}`);
+    if (eventType.description) descParts.push(eventType.description);
+    if (bk.reschedule_token) {
+      descParts.push(`Reschedule: ${base || window.location.origin}/bookings/reschedule/${bk.reschedule_token}`);
+    }
+    if (bk.cancel_token) {
+      descParts.push(`Cancel: ${base || window.location.origin}/bookings/cancel/${bk.cancel_token}`);
+    }
+    const content = buildClientICS({
+      uid: bk.id,
+      summary: `${eventType.name} with ${ownerName}`,
+      description: descParts.join("\n\n"),
+      location: loc,
+      startSec: bk.start_utc,
+      endSec: bk.end_utc,
+    });
+    const blob = new Blob([content], { type: "text/calendar;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${eventType.slug || "booking"}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  useEffect(() => {
+    if (!booked || !allowRedirect || !eventType?.redirect_url) return;
+    if (!eventType.redirect_url.startsWith("https://")) return;
+    const target = eventType.redirect_url;
+    const timer = window.setTimeout(() => {
+      window.location.assign(target);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [booked, allowRedirect, eventType?.redirect_url]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedSlot) return;
     setSubmitting(true);
     setError(null);
+    const finalGuests = [...guests];
+    if (guestDraft.trim()) {
+      for (const piece of guestDraft.split(/[\s,;]+/)) {
+        const em = piece.trim().toLowerCase();
+        if (em && !finalGuests.includes(em) && finalGuests.length < 10) {
+          finalGuests.push(em);
+        }
+      }
+    }
     try {
       const res = await fetch(
         `${base}/api/v1/public/events/${encodeURIComponent(ownerSlug)}/${encodeURIComponent(eventSlug)}/bookings`,
@@ -557,9 +681,11 @@ export function Booking({
             invitee_name: name,
             invitee_email: email,
             invitee_timezone: timezone,
+            guests: finalGuests.length > 0 ? finalGuests : undefined,
             answers,
             notes,
             external_ref: externalRef,
+            single_use_token: singleUseToken || undefined,
           }),
         },
       );
@@ -763,6 +889,19 @@ export function Booking({
                 ? `${ownerName} will review and confirm shortly. Your slot is held.`
                 : "A confirmation email and calendar invite are on the way."}
             </div>
+            {booked.meeting_url && (
+              <div className="vc-confirm-meeting">
+                <a
+                  className="vc-primary-btn"
+                  style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+                  href={booked.meeting_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Join video meeting &rarr;
+                </a>
+              </div>
+            )}
             <div className="vc-confirm-actions">
               <a
                 className="vc-day-btn"
@@ -773,13 +912,49 @@ export function Booking({
                   `${eventType.name} with ${ownerName}`,
                   booked.start_utc,
                   booked.end_utc,
-                  eventType.description || `Booked via VisiCal`,
-                  eventType.location_value || "",
+                  booked.meeting_url
+                    ? `Join meeting: ${booked.meeting_url}\n\n${eventType.description || "Booked via VisiCal"}`
+                    : eventType.description || "Booked via VisiCal",
+                  booked.meeting_url || eventType.location_value || "",
                 )}
               >
                 Add to Google Calendar
               </a>
+              <button
+                type="button"
+                className="vc-day-btn"
+                onClick={() => downloadBookingICS(booked)}
+              >
+                Download .ics
+              </button>
+              {booked.reschedule_token && (
+                <a
+                  className="vc-day-btn"
+                  style={{ textDecoration: "none" }}
+                  href={`${base}/bookings/reschedule/${encodeURIComponent(booked.reschedule_token)}`}
+                >
+                  Reschedule
+                </a>
+              )}
+              {booked.cancel_token && (
+                <a
+                  className="vc-day-btn"
+                  style={{ textDecoration: "none" }}
+                  href={`${base}/bookings/cancel/${encodeURIComponent(booked.cancel_token)}`}
+                >
+                  Cancel
+                </a>
+              )}
             </div>
+            {allowRedirect && eventType.redirect_url && eventType.redirect_url.startsWith("https://") && (
+              <div className="vc-muted" style={{ fontSize: "0.8rem", marginTop: 4 }}>
+                Redirecting you to{" "}
+                <a href={eventType.redirect_url} style={{ color: "var(--visical-accent)" }}>
+                  {eventType.redirect_url}
+                </a>
+                …
+              </div>
+            )}
           </div>
         ) : !selectedSlot ? (
           <div className="vc-picker-layout">
@@ -950,6 +1125,65 @@ export function Booking({
                 onChange={(e) => setEmail(e.target.value)}
               />
             </div>
+
+            {!showGuests ? (
+              <div>
+                <button
+                  type="button"
+                  className="vc-guest-toggle"
+                  onClick={() => setShowGuests(true)}
+                >
+                  + Add guests
+                </button>
+              </div>
+            ) : (
+              <div className="vc-field">
+                <label htmlFor="vc-guests">Additional guests (up to 10)</label>
+                {guests.length > 0 && (
+                  <div className="vc-guest-chips">
+                    {guests.map((g) => (
+                      <span key={g} className="vc-guest-chip">
+                        <span>{g}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${g}`}
+                          onClick={() => setGuests((prev) => prev.filter((x) => x !== g))}
+                        >
+                          &times;
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    id="vc-guests"
+                    type="email"
+                    placeholder="coworker@company.com"
+                    className="vc-input"
+                    style={{ flex: 1 }}
+                    value={guestDraft}
+                    onChange={(e) => setGuestDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === ",") {
+                        e.preventDefault();
+                        addGuestEmails(guestDraft);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (guestDraft.trim()) addGuestEmails(guestDraft);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="vc-day-btn"
+                    onClick={() => addGuestEmails(guestDraft)}
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+            )}
 
             {eventType.questions?.map((q) => (
               <div className="vc-field" key={q.id}>

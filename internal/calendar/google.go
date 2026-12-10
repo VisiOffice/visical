@@ -252,7 +252,7 @@ func (g *GoogleProvider) FetchBusy(ctx context.Context, accessToken string, cale
 	return busy, nil
 }
 
-func (g *GoogleProvider) CreateEvent(ctx context.Context, accessToken, calendarID string, ev EventInput) (string, error) {
+func (g *GoogleProvider) CreateEvent(ctx context.Context, accessToken, calendarID string, ev EventInput) (CreatedEvent, error) {
 	attendees := make([]map[string]string, 0, len(ev.Attendees))
 	for _, a := range ev.Attendees {
 		attendees = append(attendees, map[string]string{
@@ -274,16 +274,45 @@ func (g *GoogleProvider) CreateEvent(ctx context.Context, accessToken, calendarI
 		}
 	}
 	u := fmt.Sprintf("%s/calendar/v3/calendars/%s/events?sendUpdates=all", g.cfg.APIBaseURL, url.PathEscape(calendarID))
+	if ev.CreateConference == "google_meet" {
+		reqID := ev.ExternalRef
+		if reqID == "" {
+			reqID = store.NewID("meet")
+		}
+		payload["conferenceData"] = map[string]any{
+			"createRequest": map[string]any{
+				"requestId":             reqID,
+				"conferenceSolutionKey": map[string]string{"type": "hangoutsMeet"},
+			},
+		}
+		u += "&conferenceDataVersion=1"
+	}
 	var out struct {
-		ID string `json:"id"`
+		ID             string `json:"id"`
+		HangoutLink    string `json:"hangoutLink"`
+		ConferenceData *struct {
+			EntryPoints []struct {
+				EntryPointType string `json:"entryPointType"`
+				URI            string `json:"uri"`
+			} `json:"entryPoints"`
+		} `json:"conferenceData"`
 	}
 	if err := g.doJSON(ctx, http.MethodPost, u, accessToken, payload, &out); err != nil {
-		return "", err
+		return CreatedEvent{}, err
 	}
 	if out.ID == "" {
-		return "", errors.New("google create event returned empty id")
+		return CreatedEvent{}, errors.New("google create event returned empty id")
 	}
-	return out.ID, nil
+	meetingURL := strings.TrimSpace(out.HangoutLink)
+	if meetingURL == "" && out.ConferenceData != nil {
+		for _, ep := range out.ConferenceData.EntryPoints {
+			if ep.EntryPointType == "video" && strings.TrimSpace(ep.URI) != "" {
+				meetingURL = strings.TrimSpace(ep.URI)
+				break
+			}
+		}
+	}
+	return CreatedEvent{ExternalID: out.ID, MeetingURL: meetingURL}, nil
 }
 
 func (g *GoogleProvider) UpdateEvent(ctx context.Context, accessToken, calendarID, eventID string, startUTC, endUTC time.Time) error {

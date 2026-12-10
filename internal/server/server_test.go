@@ -347,4 +347,93 @@ func TestEndToEndBookingScopesResourcesWebhooksAndMCP(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown host slug, got %d", resp.StatusCode)
 	}
+
+	// 11. Redirect URL validation, additional guests, and single-use link consumption (410 on reuse).
+	resp, _ = doJSON(t, client, "PATCH", ts.URL+"/api/v1/event-types/"+draftID, map[string]any{
+		"redirect_url": "http://insecure.example.com",
+	}, nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected non-https redirect_url to be rejected with 400, got %d", resp.StatusCode)
+	}
+
+	// Find active 30min event type ID
+	resp, etListOut := doJSON(t, client, "GET", ts.URL+"/api/v1/event-types", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list event types failed: %d", resp.StatusCode)
+	}
+	var thirtyID string
+	for _, raw := range etListOut["event_types"].([]any) {
+		m := raw.(map[string]any)
+		if m["slug"] == "30min" {
+			thirtyID = m["id"].(string)
+		}
+	}
+	resp, updatedET := doJSON(t, client, "PATCH", ts.URL+"/api/v1/event-types/"+thirtyID, map[string]any{
+		"redirect_url":         "https://visical.app/thanks",
+		"reminder_offsets_min": []int{1440, 60, 15},
+		"followup_offset_min":  60,
+	}, nil)
+	if resp.StatusCode != http.StatusOK || updatedET["redirect_url"] != "https://visical.app/thanks" {
+		t.Fatalf("update redirect_url & reminders failed: code=%d body=%+v", resp.StatusCode, updatedET)
+	}
+
+	// Generate single-use link
+	resp, suOut := doJSON(t, client, "POST", ts.URL+"/api/v1/event-types/"+thirtyID+"/single-use-links", map[string]any{}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create single-use link failed: %d", resp.StatusCode)
+	}
+	suToken := suOut["token"].(string)
+	if !strings.HasPrefix(suToken, "su_") {
+		t.Fatalf("unexpected single-use token: %q", suToken)
+	}
+
+	// Validate single-use token on public event endpoint
+	resp, pubCheck := doJSON(t, client, "GET", ts.URL+"/api/v1/public/events/robert/30min?token="+suToken, nil, nil)
+	if resp.StatusCode != http.StatusOK || pubCheck["single_use_valid"] != true {
+		t.Fatalf("expected valid single-use token, got code=%d body=%+v", resp.StatusCode, pubCheck)
+	}
+
+	// Fetch fresh open slots and book with single-use token + 2 additional guests
+	resp, freshSlots := doJSON(t, client, "GET", slotsURL, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("fresh slots failed: %d", resp.StatusCode)
+	}
+	avail := freshSlots["slots"].([]any)
+	if len(avail) < 2 {
+		t.Fatalf("expected at least 2 open slots")
+	}
+	slotA := int64(avail[0].(map[string]any)["start_utc"].(float64))
+	slotB := int64(avail[1].(map[string]any)["start_utc"].(float64))
+
+	resp, guestBkg := doJSON(t, client, "POST", ts.URL+"/api/v1/public/events/robert/30min/bookings", map[string]any{
+		"start_utc":        slotA,
+		"invitee_name":     "Lead Invitee",
+		"invitee_email":    "lead@example.com",
+		"invitee_timezone": "America/Chicago",
+		"guests":           []string{"guest1@example.com", "guest2@example.com", "lead@example.com"},
+		"single_use_token": suToken,
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("booking with guests & single-use token failed: %d %+v", resp.StatusCode, guestBkg)
+	}
+	atts := guestBkg["attendees"].([]any)
+	if len(atts) != 3 {
+		t.Fatalf("expected 3 deduplicated attendees (1 primary + 2 guests), got %d", len(atts))
+	}
+
+	// Reusing the consumed single-use token must fail with 410 Gone on BOTH GET and POST!
+	resp, _ = doJSON(t, client, "GET", ts.URL+"/api/v1/public/events/robert/30min?token="+suToken, nil, nil)
+	if resp.StatusCode != http.StatusGone {
+		t.Fatalf("expected 410 Gone for used single-use token on GET, got %d", resp.StatusCode)
+	}
+	resp, _ = doJSON(t, client, "POST", ts.URL+"/api/v1/public/events/robert/30min/bookings", map[string]any{
+		"start_utc":        slotB,
+		"invitee_name":     "Second Person",
+		"invitee_email":    "second@example.com",
+		"invitee_timezone": "UTC",
+		"single_use_token": suToken,
+	}, nil)
+	if resp.StatusCode != http.StatusGone {
+		t.Fatalf("expected 410 Gone for used single-use token on POST, got %d", resp.StatusCode)
+	}
 }

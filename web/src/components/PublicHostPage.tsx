@@ -238,6 +238,7 @@ interface PublicBookingStandaloneProps {
   ownerSlug: string;
   eventSlug: string;
   initialSlotUTC?: number;
+  singleUseToken?: string;
   onNavigate: (path: string) => void;
 }
 
@@ -245,6 +246,7 @@ export function PublicBookingStandalone({
   ownerSlug,
   eventSlug,
   initialSlotUTC,
+  singleUseToken,
   onNavigate,
 }: PublicBookingStandaloneProps) {
   const [ownerName, setOwnerName] = useState("");
@@ -276,6 +278,8 @@ export function PublicBookingStandalone({
           ownerSlug={ownerSlug}
           eventSlug={eventSlug}
           initialSlotUTC={initialSlotUTC}
+          singleUseToken={singleUseToken}
+          allowRedirect={true}
           hideBranding={false}
           updateDocumentTitle={true}
           onMetaLoaded={(meta) => {

@@ -129,6 +129,20 @@ paths:
       operationId: delete_event_type
       summary: Delete an event type
       x-scope: act
+  /api/v1/event-types/{id}/single-use-links:
+    get:
+      operationId: list_single_use_links
+      summary: List single-use booking links for an event type
+      x-scope: read
+    post:
+      operationId: create_single_use_link
+      summary: Generate a single-use booking link that expires after one booking
+      x-scope: act
+  /api/v1/single-use-links/{id}:
+    delete:
+      operationId: delete_single_use_link
+      summary: Revoke an unused single-use booking link
+      x-scope: act
   /api/v1/public/hosts/{owner_slug}:
     get:
       operationId: get_public_host

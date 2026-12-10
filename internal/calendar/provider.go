@@ -48,13 +48,19 @@ type EventAttendee struct {
 }
 
 type EventInput struct {
-	Summary     string
-	Description string
-	Location    string
-	StartUTC    time.Time
-	EndUTC      time.Time
-	Attendees   []EventAttendee
-	ExternalRef string
+	Summary          string
+	Description      string
+	Location         string
+	StartUTC         time.Time
+	EndUTC           time.Time
+	Attendees        []EventAttendee
+	ExternalRef      string
+	CreateConference string // "", "google_meet", or "teams"
+}
+
+type CreatedEvent struct {
+	ExternalID string
+	MeetingURL string
 }
 
 type RemoteEvent struct {
@@ -80,7 +86,7 @@ type Provider interface {
 	RefreshToken(ctx context.Context, refreshToken string) (TokenSet, error)
 	ListCalendars(ctx context.Context, accessToken string) ([]RemoteCalendar, error)
 	FetchBusy(ctx context.Context, accessToken string, calendarIDs []string, startUTC, endUTC time.Time) ([]core.Interval, error)
-	CreateEvent(ctx context.Context, accessToken, calendarID string, ev EventInput) (string, error)
+	CreateEvent(ctx context.Context, accessToken, calendarID string, ev EventInput) (CreatedEvent, error)
 	UpdateEvent(ctx context.Context, accessToken, calendarID, eventID string, startUTC, endUTC time.Time) error
 	DeleteEvent(ctx context.Context, accessToken, calendarID, eventID string) error
 	GetEvent(ctx context.Context, accessToken, calendarID, eventID string) (*RemoteEvent, error)

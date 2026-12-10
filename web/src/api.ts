@@ -64,6 +64,9 @@ export interface EventType {
   questions: EventQuestion[];
   requires_approval: boolean;
   hold_expiry_min: number;
+  reminder_offsets_min?: number[];
+  followup_offset_min?: number;
+  redirect_url?: string;
   active: boolean;
 }
 
@@ -77,6 +80,7 @@ export interface BookingItem {
   status: string;
   notes?: string;
   answers?: Record<string, string>;
+  meeting_url?: string;
   external_event_id?: string;
   attendees: Array<{ name: string; email: string }>;
 }

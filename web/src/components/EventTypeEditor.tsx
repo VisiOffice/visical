@@ -54,6 +54,11 @@ export function EventTypeEditor({
 
   const [requiresApproval, setRequiresApproval] = useState(eventType.requires_approval);
   const [holdExpiryMin, setHoldExpiryMin] = useState(eventType.hold_expiry_min || 1440);
+  const [reminderOffsets, setReminderOffsets] = useState<number[]>(() =>
+    eventType.reminder_offsets_min !== undefined ? [...eventType.reminder_offsets_min] : [1440, 60],
+  );
+  const [followupOffsetMin, setFollowupOffsetMin] = useState<number>(eventType.followup_offset_min || 0);
+  const [redirectUrl, setRedirectUrl] = useState<string>(eventType.redirect_url || "");
 
   const [questions, setQuestions] = useState<EventQuestion[]>(() =>
     (eventType.questions || []).map((q) => ({
@@ -135,6 +140,9 @@ export function EventTypeEditor({
           questions: cleanedQuestions,
           requires_approval: requiresApproval,
           hold_expiry_min: Math.max(15, Number(holdExpiryMin) || 1440),
+          reminder_offsets_min: reminderOffsets,
+          followup_offset_min: Math.max(0, Number(followupOffsetMin) || 0),
+          redirect_url: redirectUrl.trim(),
           active,
         }),
       });
@@ -259,6 +267,27 @@ export function EventTypeEditor({
                 onChange={(e) => setLocationValue(e.target.value)}
               />
             </div>
+          </div>
+          {locationType === "google_meet" && (
+            <div className="muted" style={{ fontSize: 12 }}>
+              Automatically creates a unique Google Meet link per booking when Google Calendar is connected.
+            </div>
+          )}
+          {locationType === "teams" && (
+            <div className="muted" style={{ fontSize: 12 }}>
+              Automatically creates a unique Microsoft Teams link per booking when Microsoft 365 is connected.
+            </div>
+          )}
+
+          <div>
+            <label className="field-label">Post-booking redirect URL (optional, https://)</label>
+            <input
+              className="input mono"
+              type="url"
+              placeholder="https://yourdomain.com/thank-you"
+              value={redirectUrl}
+              onChange={(e) => setRedirectUrl(e.target.value)}
+            />
           </div>
         </div>
       </div>
@@ -394,6 +423,60 @@ export function EventTypeEditor({
                 />
               </div>
             )}
+          </div>
+        </div>
+      </div>
+
+      {/* Reminders & Follow-up */}
+      <div className="panel">
+        <div className="panel-head">
+          <div>
+            <h2 className="panel-title">Reminders &amp; Follow-up</h2>
+            <p className="panel-sub">Automated email reminders sent before the meeting, plus an optional post-meeting thank-you.</p>
+          </div>
+        </div>
+        <div className="panel-pad stack" style={{ gap: 12 }}>
+          <div>
+            <div className="field-label" style={{ marginBottom: 8 }}>Pre-meeting email reminders</div>
+            <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+              {(
+                [
+                  [1440, "24 hours before"],
+                  [60, "1 hour before"],
+                  [15, "15 minutes before"],
+                ] as Array<[number, string]>
+              ).map(([mins, label]) => {
+                const checked = reminderOffsets.includes(mins);
+                return (
+                  <label key={mins} style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 13, color: "var(--text-primary)", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setReminderOffsets((prev) => Array.from(new Set([...prev, mins])).sort((a, b) => b - a));
+                        } else {
+                          setReminderOffsets((prev) => prev.filter((x) => x !== mins));
+                        }
+                      }}
+                    />
+                    {label}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+          <div style={{ maxWidth: 280 }}>
+            <label className="field-label">Post-meeting follow-up email</label>
+            <select
+              className="input"
+              value={followupOffsetMin}
+              onChange={(e) => setFollowupOffsetMin(Number(e.target.value))}
+            >
+              <option value={0}>Off</option>
+              <option value={60}>1 hour after meeting ends</option>
+              <option value={1440}>24 hours after meeting ends</option>
+            </select>
           </div>
         </div>
       </div>

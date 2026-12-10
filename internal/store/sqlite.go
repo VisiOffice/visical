@@ -23,6 +23,9 @@ var migration0002 string
 //go:embed migrations/0003_branding.sql
 var migration0003 string
 
+//go:embed migrations/0004_solo_parity.sql
+var migration0004 string
+
 type SQLiteStore struct {
 	db      *sql.DB
 	dialect sqlDialect
@@ -87,6 +90,18 @@ func (s *SQLiteStore) migrate(ctx context.Context) error {
 			return err
 		}
 		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (3, ?)`, NowUnix()); err != nil {
+			return err
+		}
+	}
+	var v4 int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 4`).Scan(&v4); err != nil {
+		return err
+	}
+	if v4 == 0 {
+		if _, err := s.db.ExecContext(ctx, migration0004); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (4, ?)`, NowUnix()); err != nil {
 			return err
 		}
 	}
@@ -591,10 +606,14 @@ func (s *SQLiteStore) CreateEventType(ctx context.Context, et *EventType, actor 
 	if et.Questions == nil {
 		et.Questions = []Question{}
 	}
+	if et.ReminderOffsetsMin == nil {
+		et.ReminderOffsetsMin = []int32{1440, 60}
+	}
 	if et.HoldExpiryMin <= 0 {
 		et.HoldExpiryMin = 1440
 	}
 	qj, _ := json.Marshal(et.Questions)
+	rj, _ := json.Marshal(et.ReminderOffsetsMin)
 	reqApp, active := 0, 0
 	if et.RequiresApproval {
 		reqApp = 1
@@ -608,12 +627,12 @@ func (s *SQLiteStore) CreateEventType(ctx context.Context, et *EventType, actor 
 		return err
 	}
 	_, err = s.txExec(ctx, tx, `
-		INSERT INTO event_types(id, owner_type, owner_id, schedule_id, slug, name, description, duration_min, step_min, buffer_before_min, buffer_after_min, min_notice_min, max_advance_days, max_bookings_per_day, location_type, location_value, questions_json, requires_approval, hold_expiry_min, active, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO event_types(id, owner_type, owner_id, schedule_id, slug, name, description, duration_min, step_min, buffer_before_min, buffer_after_min, min_notice_min, max_advance_days, max_bookings_per_day, location_type, location_value, questions_json, requires_approval, hold_expiry_min, reminder_offsets_json, followup_offset_min, redirect_url, active, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		et.ID, et.OwnerType, et.OwnerID, et.ScheduleID, et.Slug, et.Name, et.Description,
 		et.DurationMin, et.StepMin, et.BufferBeforeMin, et.BufferAfterMin, et.MinNoticeMin,
 		et.MaxAdvanceDays, et.MaxBookingsPerDay, et.LocationType, et.LocationValue, string(qj),
-		reqApp, et.HoldExpiryMin, active, et.CreatedAt, et.UpdatedAt)
+		reqApp, et.HoldExpiryMin, string(rj), et.FollowupOffsetMin, et.RedirectURL, active, et.CreatedAt, et.UpdatedAt)
 	if err != nil {
 		s.rollbackImmediate(tx)
 		if isUniqueErr(err) {
@@ -638,13 +657,13 @@ func (s *SQLiteStore) CreateEventType(ctx context.Context, et *EventType, actor 
 
 func scanEventType(row interface{ Scan(dest ...any) error }) (*EventType, error) {
 	var et EventType
-	var qj string
+	var qj, rj string
 	var reqApp, active int
 	if err := row.Scan(
 		&et.ID, &et.OwnerType, &et.OwnerID, &et.ScheduleID, &et.Slug, &et.Name, &et.Description,
 		&et.DurationMin, &et.StepMin, &et.BufferBeforeMin, &et.BufferAfterMin, &et.MinNoticeMin,
 		&et.MaxAdvanceDays, &et.MaxBookingsPerDay, &et.LocationType, &et.LocationValue, &qj,
-		&reqApp, &et.HoldExpiryMin, &active, &et.CreatedAt, &et.UpdatedAt,
+		&reqApp, &et.HoldExpiryMin, &rj, &et.FollowupOffsetMin, &et.RedirectURL, &active, &et.CreatedAt, &et.UpdatedAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -657,10 +676,14 @@ func scanEventType(row interface{ Scan(dest ...any) error }) (*EventType, error)
 	if et.Questions == nil {
 		et.Questions = []Question{}
 	}
+	_ = json.Unmarshal([]byte(rj), &et.ReminderOffsetsMin)
+	if et.ReminderOffsetsMin == nil {
+		et.ReminderOffsetsMin = []int32{}
+	}
 	return &et, nil
 }
 
-const eventTypeCols = `id, owner_type, owner_id, schedule_id, slug, name, description, duration_min, step_min, buffer_before_min, buffer_after_min, min_notice_min, max_advance_days, max_bookings_per_day, location_type, location_value, questions_json, requires_approval, hold_expiry_min, active, created_at, updated_at`
+const eventTypeCols = `id, owner_type, owner_id, schedule_id, slug, name, description, duration_min, step_min, buffer_before_min, buffer_after_min, min_notice_min, max_advance_days, max_bookings_per_day, location_type, location_value, questions_json, requires_approval, hold_expiry_min, reminder_offsets_json, followup_offset_min, redirect_url, active, created_at, updated_at`
 
 func (s *SQLiteStore) ListEventTypes(ctx context.Context, ownerType, ownerID string) ([]EventType, error) {
 	rows, err := s.query(ctx, `SELECT `+eventTypeCols+` FROM event_types WHERE owner_type = ? AND owner_id = ? ORDER BY created_at ASC`, ownerType, ownerID)
@@ -693,7 +716,11 @@ func (s *SQLiteStore) UpdateEventType(ctx context.Context, et *EventType, actor 
 		return err
 	}
 	et.UpdatedAt = NowUnix()
+	if et.ReminderOffsetsMin == nil {
+		et.ReminderOffsetsMin = []int32{}
+	}
 	qj, _ := json.Marshal(et.Questions)
+	rj, _ := json.Marshal(et.ReminderOffsetsMin)
 	reqApp, active := 0, 0
 	if et.RequiresApproval {
 		reqApp = 1
@@ -706,11 +733,11 @@ func (s *SQLiteStore) UpdateEventType(ctx context.Context, et *EventType, actor 
 		return err
 	}
 	_, err = s.txExec(ctx, tx, `
-		UPDATE event_types SET schedule_id = ?, slug = ?, name = ?, description = ?, duration_min = ?, step_min = ?, buffer_before_min = ?, buffer_after_min = ?, min_notice_min = ?, max_advance_days = ?, max_bookings_per_day = ?, location_type = ?, location_value = ?, questions_json = ?, requires_approval = ?, hold_expiry_min = ?, active = ?, updated_at = ?
+		UPDATE event_types SET schedule_id = ?, slug = ?, name = ?, description = ?, duration_min = ?, step_min = ?, buffer_before_min = ?, buffer_after_min = ?, min_notice_min = ?, max_advance_days = ?, max_bookings_per_day = ?, location_type = ?, location_value = ?, questions_json = ?, requires_approval = ?, hold_expiry_min = ?, reminder_offsets_json = ?, followup_offset_min = ?, redirect_url = ?, active = ?, updated_at = ?
 		WHERE id = ?`,
 		et.ScheduleID, et.Slug, et.Name, et.Description, et.DurationMin, et.StepMin, et.BufferBeforeMin,
 		et.BufferAfterMin, et.MinNoticeMin, et.MaxAdvanceDays, et.MaxBookingsPerDay, et.LocationType,
-		et.LocationValue, string(qj), reqApp, et.HoldExpiryMin, active, et.UpdatedAt, et.ID)
+		et.LocationValue, string(qj), reqApp, et.HoldExpiryMin, string(rj), et.FollowupOffsetMin, et.RedirectURL, active, et.UpdatedAt, et.ID)
 	if err != nil {
 		s.rollbackImmediate(tx)
 		if isUniqueErr(err) {
@@ -747,7 +774,7 @@ func (s *SQLiteStore) DeleteEventType(ctx context.Context, id string, actor Acto
 
 // --- Bookings ---
 
-const bookingCols = `id, event_type_id, owner_type, owner_id, start_utc, end_utc, host_timezone, invitee_timezone, status, hold_expires_at, cancel_token, reschedule_token, external_event_id, external_calendar_id, client_id, external_ref, answers_json, notes, created_at, updated_at`
+const bookingCols = `id, event_type_id, owner_type, owner_id, start_utc, end_utc, host_timezone, invitee_timezone, status, hold_expires_at, cancel_token, reschedule_token, external_event_id, external_calendar_id, meeting_url, client_id, external_ref, answers_json, notes, created_at, updated_at`
 
 func scanBooking(row interface{ Scan(dest ...any) error }) (*Booking, error) {
 	var b Booking
@@ -755,7 +782,7 @@ func scanBooking(row interface{ Scan(dest ...any) error }) (*Booking, error) {
 	if err := row.Scan(
 		&b.ID, &b.EventTypeID, &b.OwnerType, &b.OwnerID, &b.StartUTC, &b.EndUTC,
 		&b.HostTimezone, &b.InviteeTimezone, &b.Status, &b.HoldExpiresAt,
-		&b.CancelToken, &b.RescheduleToken, &b.ExternalEventID, &b.ExternalCalendarID,
+		&b.CancelToken, &b.RescheduleToken, &b.ExternalEventID, &b.ExternalCalendarID, &b.MeetingURL,
 		&b.ClientID, &b.ExternalRef, &aj, &b.Notes, &b.CreatedAt, &b.UpdatedAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -890,11 +917,11 @@ func (s *SQLiteStore) CreateBookingAtomic(
 	}
 
 	_, err = s.txExec(ctx, tx, `
-		INSERT INTO bookings(id, event_type_id, owner_type, owner_id, start_utc, end_utc, host_timezone, invitee_timezone, status, hold_expires_at, cancel_token, reschedule_token, external_event_id, external_calendar_id, client_id, external_ref, answers_json, notes, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO bookings(id, event_type_id, owner_type, owner_id, start_utc, end_utc, host_timezone, invitee_timezone, status, hold_expires_at, cancel_token, reschedule_token, external_event_id, external_calendar_id, meeting_url, client_id, external_ref, answers_json, notes, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		b.ID, b.EventTypeID, b.OwnerType, b.OwnerID, b.StartUTC, b.EndUTC,
 		b.HostTimezone, b.InviteeTimezone, b.Status, b.HoldExpiresAt,
-		b.CancelToken, b.RescheduleToken, b.ExternalEventID, b.ExternalCalendarID,
+		b.CancelToken, b.RescheduleToken, b.ExternalEventID, b.ExternalCalendarID, b.MeetingURL,
 		b.ClientID, b.ExternalRef, string(aj), b.Notes, b.CreatedAt, b.UpdatedAt)
 	if err != nil {
 		s.rollbackImmediate(tx)
@@ -1788,11 +1815,13 @@ func (s *SQLiteStore) UpdateCalendarSyncState(ctx context.Context, id, syncToken
 	return err
 }
 
-func (s *SQLiteStore) SetBookingExternalEvent(ctx context.Context, bookingID, externalEventID, externalCalendarID string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err := s.exec(ctx, `UPDATE bookings SET external_event_id = ?, external_calendar_id = ?, updated_at = ? WHERE id = ?`,
-		externalEventID, externalCalendarID, NowUnix(), bookingID)
+func (s *SQLiteStore) SetBookingExternalEvent(ctx context.Context, bookingID, externalEventID, externalCalendarID, meetingURL string) error {
+	if s.dialect == dialectSQLite {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+	}
+	_, err := s.exec(ctx, `UPDATE bookings SET external_event_id = ?, external_calendar_id = ?, meeting_url = ?, updated_at = ? WHERE id = ?`,
+		externalEventID, externalCalendarID, meetingURL, NowUnix(), bookingID)
 	return err
 }
 
@@ -1889,6 +1918,38 @@ func (s *SQLiteStore) ListDueReminderBookings(ctx context.Context, windowStartUT
 	return out, nil
 }
 
+// ListEndedConfirmedBookings returns confirmed bookings that finished within (windowStartUTC, windowEndUTC].
+func (s *SQLiteStore) ListEndedConfirmedBookings(ctx context.Context, windowStartUTC, windowEndUTC int64) ([]Booking, error) {
+	rows, err := s.query(ctx, `
+		SELECT `+bookingCols+` FROM bookings
+		WHERE status = ? AND end_utc > ? AND end_utc <= ?
+		ORDER BY end_utc ASC`,
+		BookingConfirmed, windowStartUTC, windowEndUTC)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Booking{}
+	for rows.Next() {
+		b, err := scanBooking(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		atts, err := s.loadAttendees(ctx, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Attendees = atts
+	}
+	return out, nil
+}
+
 // TryClaimReminder atomically records a reminder delivery key and returns true only on the first claim.
 func (s *SQLiteStore) TryClaimReminder(ctx context.Context, bookingID, reminderKey string, sentAt int64) (bool, error) {
 	if s.dialect == dialectSQLite {
@@ -1902,6 +1963,115 @@ func (s *SQLiteStore) TryClaimReminder(ctx context.Context, bookingID, reminderK
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// --- Single-use booking links ---
+
+func scanSingleUseLink(row interface{ Scan(dest ...any) error }) (*SingleUseLink, error) {
+	var l SingleUseLink
+	if err := row.Scan(
+		&l.ID, &l.EventTypeID, &l.OwnerType, &l.OwnerID, &l.Token,
+		&l.ExpiresAt, &l.UsedBookingID, &l.UsedAt, &l.CreatedAt,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &l, nil
+}
+
+const singleUseLinkCols = `id, event_type_id, owner_type, owner_id, token, expires_at, used_booking_id, used_at, created_at`
+
+func (s *SQLiteStore) CreateSingleUseLink(ctx context.Context, link *SingleUseLink, actor Actor) error {
+	if link.ID == "" {
+		link.ID = NewID("sul")
+	}
+	if link.Token == "" {
+		link.Token = "su_" + NewSecretToken()[:32]
+	}
+	link.CreatedAt = NowUnix()
+	tx, err := s.beginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.txExec(ctx, tx, `
+		INSERT INTO single_use_links(id, event_type_id, owner_type, owner_id, token, expires_at, used_booking_id, used_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, '', 0, ?)`,
+		link.ID, link.EventTypeID, link.OwnerType, link.OwnerID, link.Token, link.ExpiresAt, link.CreatedAt)
+	if err != nil {
+		s.rollbackImmediate(tx)
+		return err
+	}
+	if err := s.insertAuditTx(ctx, tx, actor, "single_use_link", link.ID, "create", nil, link); err != nil {
+		s.rollbackImmediate(tx)
+		return err
+	}
+	return s.commitImmediate(tx)
+}
+
+func (s *SQLiteStore) ListSingleUseLinks(ctx context.Context, eventTypeID string) ([]SingleUseLink, error) {
+	rows, err := s.query(ctx, `SELECT `+singleUseLinkCols+` FROM single_use_links WHERE event_type_id = ? ORDER BY created_at DESC LIMIT 100`, eventTypeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SingleUseLink{}
+	for rows.Next() {
+		l, err := scanSingleUseLink(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *l)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLiteStore) GetSingleUseLinkByID(ctx context.Context, id string) (*SingleUseLink, error) {
+	return scanSingleUseLink(s.queryRow(ctx, `SELECT `+singleUseLinkCols+` FROM single_use_links WHERE id = ?`, id))
+}
+
+func (s *SQLiteStore) GetSingleUseLinkByToken(ctx context.Context, token string) (*SingleUseLink, error) {
+	return scanSingleUseLink(s.queryRow(ctx, `SELECT `+singleUseLinkCols+` FROM single_use_links WHERE token = ?`, token))
+}
+
+// ConsumeSingleUseLink atomically marks an unused, non-expired single-use link as used.
+// Returns true iff the link was valid and claimed by this booking.
+func (s *SQLiteStore) ConsumeSingleUseLink(ctx context.Context, token, eventTypeID, bookingID string, nowUTC int64) (bool, error) {
+	if s.dialect == dialectSQLite {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+	}
+	res, err := s.exec(ctx, `
+		UPDATE single_use_links
+		SET used_booking_id = ?, used_at = ?
+		WHERE token = ? AND event_type_id = ? AND used_at = 0 AND (expires_at = 0 OR expires_at > ?)`,
+		bookingID, nowUTC, token, eventTypeID, nowUTC)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *SQLiteStore) DeleteSingleUseLink(ctx context.Context, id string, actor Actor) error {
+	before, err := s.GetSingleUseLinkByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	tx, err := s.beginImmediate(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := s.txExec(ctx, tx, `DELETE FROM single_use_links WHERE id = ?`, id); err != nil {
+		s.rollbackImmediate(tx)
+		return err
+	}
+	if err := s.insertAuditTx(ctx, tx, actor, "single_use_link", id, "delete", before, nil); err != nil {
+		s.rollbackImmediate(tx)
+		return err
+	}
+	return s.commitImmediate(tx)
 }
 
 // --- Audit & Undo ---
@@ -1973,6 +2143,10 @@ func (s *SQLiteStore) UndoAudit(ctx context.Context, auditID, accountID string, 
 			var et EventType
 			if err = json.Unmarshal([]byte(a.BeforeJSON), &et); err == nil {
 				qj, _ := json.Marshal(et.Questions)
+				if et.ReminderOffsetsMin == nil {
+					et.ReminderOffsetsMin = []int32{1440, 60}
+				}
+				rj, _ := json.Marshal(et.ReminderOffsetsMin)
 				reqApp, active := 0, 0
 				if et.RequiresApproval {
 					reqApp = 1
@@ -1981,13 +2155,13 @@ func (s *SQLiteStore) UndoAudit(ctx context.Context, auditID, accountID string, 
 					active = 1
 				}
 				_, err = s.txExec(ctx, tx, `
-					INSERT INTO event_types(id, owner_type, owner_id, schedule_id, slug, name, description, duration_min, step_min, buffer_before_min, buffer_after_min, min_notice_min, max_advance_days, max_bookings_per_day, location_type, location_value, questions_json, requires_approval, hold_expiry_min, active, created_at, updated_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-					ON CONFLICT(id) DO UPDATE SET schedule_id=excluded.schedule_id, slug=excluded.slug, name=excluded.name, description=excluded.description, duration_min=excluded.duration_min, step_min=excluded.step_min, buffer_before_min=excluded.buffer_before_min, buffer_after_min=excluded.buffer_after_min, min_notice_min=excluded.min_notice_min, max_advance_days=excluded.max_advance_days, max_bookings_per_day=excluded.max_bookings_per_day, location_type=excluded.location_type, location_value=excluded.location_value, questions_json=excluded.questions_json, requires_approval=excluded.requires_approval, hold_expiry_min=excluded.hold_expiry_min, active=excluded.active, updated_at=excluded.updated_at`,
+					INSERT INTO event_types(id, owner_type, owner_id, schedule_id, slug, name, description, duration_min, step_min, buffer_before_min, buffer_after_min, min_notice_min, max_advance_days, max_bookings_per_day, location_type, location_value, questions_json, requires_approval, hold_expiry_min, reminder_offsets_json, followup_offset_min, redirect_url, active, created_at, updated_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					ON CONFLICT(id) DO UPDATE SET schedule_id=excluded.schedule_id, slug=excluded.slug, name=excluded.name, description=excluded.description, duration_min=excluded.duration_min, step_min=excluded.step_min, buffer_before_min=excluded.buffer_before_min, buffer_after_min=excluded.buffer_after_min, min_notice_min=excluded.min_notice_min, max_advance_days=excluded.max_advance_days, max_bookings_per_day=excluded.max_bookings_per_day, location_type=excluded.location_type, location_value=excluded.location_value, questions_json=excluded.questions_json, requires_approval=excluded.requires_approval, hold_expiry_min=excluded.hold_expiry_min, reminder_offsets_json=excluded.reminder_offsets_json, followup_offset_min=excluded.followup_offset_min, redirect_url=excluded.redirect_url, active=excluded.active, updated_at=excluded.updated_at`,
 					et.ID, et.OwnerType, et.OwnerID, et.ScheduleID, et.Slug, et.Name, et.Description,
 					et.DurationMin, et.StepMin, et.BufferBeforeMin, et.BufferAfterMin, et.MinNoticeMin,
 					et.MaxAdvanceDays, et.MaxBookingsPerDay, et.LocationType, et.LocationValue, string(qj),
-					reqApp, et.HoldExpiryMin, active, et.CreatedAt, now)
+					reqApp, et.HoldExpiryMin, string(rj), et.FollowupOffsetMin, et.RedirectURL, active, et.CreatedAt, now)
 			}
 		}
 	case "resource":

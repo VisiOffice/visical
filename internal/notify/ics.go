@@ -6,6 +6,11 @@ import (
 	"time"
 )
 
+type ICSAttendee struct {
+	Name  string
+	Email string
+}
+
 type ICSInput struct {
 	UID            string
 	Sequence       int
@@ -19,6 +24,7 @@ type ICSInput struct {
 	OrganizerEmail string
 	AttendeeName   string
 	AttendeeEmail  string
+	ExtraAttendees []ICSAttendee
 	NowUTC         time.Time
 }
 
@@ -83,6 +89,16 @@ func BuildICS(in ICSInput) string {
 	}
 	if in.AttendeeEmail != "" {
 		line(fmt.Sprintf(`ATTENDEE;CN="%s";RSVP=TRUE:mailto:%s`, sanitizeParam(in.AttendeeName), sanitizeParam(in.AttendeeEmail)))
+	}
+	for _, extra := range in.ExtraAttendees {
+		if extra.Email == "" {
+			continue
+		}
+		cn := extra.Name
+		if cn == "" {
+			cn = extra.Email
+		}
+		line(fmt.Sprintf(`ATTENDEE;CN="%s";RSVP=TRUE:mailto:%s`, sanitizeParam(cn), sanitizeParam(extra.Email)))
 	}
 	line("STATUS:" + status)
 	line("END:VEVENT")

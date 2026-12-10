@@ -221,51 +221,84 @@ func TestNotificationServiceConfirmAndIdempotentReminders(t *testing.T) {
 	_ = st.CreateSchedule(ctx, sch, actor)
 	et := &store.EventType{
 		OwnerType: store.OwnerAccount, OwnerID: acc.ID, ScheduleID: sch.ID,
-		Slug: "30min", Name: "30 Min Chat", DurationMin: 30, LocationValue: "Google Meet", Active: true,
+		Slug: "30min", Name: "30 Min Chat", DurationMin: 30, LocationValue: "Google Meet",
+		ReminderOffsetsMin: []int32{1440, 60}, FollowupOffsetMin: 60, Active: true,
 	}
 	_ = st.CreateEventType(ctx, et, actor)
 
-	now := time.Date(2026, 12, 16, 14, 15, 0, 0, time.UTC) // 45m before 15:00 UTC meeting
+	clock := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC) // 23h before 15:00 UTC Dec 16
 	startUTC := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
 	b := &store.Booking{
 		EventTypeID: et.ID, OwnerType: store.OwnerAccount, OwnerID: acc.ID,
 		StartUTC: startUTC.Unix(), EndUTC: startUTC.Add(30 * time.Minute).Unix(),
-		HostTimezone: "America/Chicago", InviteeTimezone: "America/New_York", Status: store.BookingConfirmed,
+		HostTimezone: "America/Chicago", InviteeTimezone: "America/New_York",
+		MeetingURL: "https://meet.google.com/test-room", Status: store.BookingConfirmed,
 	}
-	_ = st.CreateBookingAtomic(ctx, b, []store.Attendee{{Name: "Alice", Email: "alice@example.com", Timezone: "America/New_York"}}, 0, 0, now.Unix(), nil, actor)
+	_ = st.CreateBookingAtomic(ctx, b, []store.Attendee{
+		{Name: "Alice", Email: "alice@example.com", Timezone: "America/New_York"},
+		{Name: "Guest Bob", Email: "bob@example.com", Timezone: "America/New_York"},
+	}, 0, 0, clock.Unix(), nil, actor)
 
 	mem := &memorySender{}
 	svc := notify.NewService(st, mem, notify.ServiceConfig{
 		PublicURL:         "https://visical.app",
 		From:              "VisiCal <noreply@visical.app>",
 		ReminderOffsetMin: 60,
-		Now:               func() time.Time { return now },
+		Now:               func() time.Time { return clock },
 	})
 
-	// 1. Confirmation sends to BOTH invitee (EST) and host (CST) with invite.ics + cancel/reschedule links.
+	// 1. Confirmation sends to invitee + additional guest + host, with meeting URL & multi-attendee invite.ics.
 	if err := svc.SendBookingConfirmed(ctx, et, b); err != nil {
 		t.Fatalf("SendBookingConfirmed: %v", err)
 	}
-	if len(mem.msgs) != 2 {
-		t.Fatalf("expected 2 confirmation emails (invitee + host), got %d", len(mem.msgs))
+	if len(mem.msgs) != 3 {
+		t.Fatalf("expected 3 confirmation emails (invitee + guest + host), got %d", len(mem.msgs))
 	}
-	if !strings.Contains(mem.msgs[0].Text, "America/New_York") || !strings.Contains(mem.msgs[0].Text, "/bookings/cancel/") || len(mem.msgs[0].Attachments) != 1 {
+	if !strings.Contains(mem.msgs[0].Text, "America/New_York") || !strings.Contains(mem.msgs[0].Text, "https://meet.google.com/test-room") || len(mem.msgs[0].Attachments) != 1 {
 		t.Fatalf("unexpected invitee confirmation: %+v", mem.msgs[0])
 	}
-	if !strings.Contains(mem.msgs[1].Text, "America/Chicago") || len(mem.msgs[1].Attachments) != 1 {
-		t.Fatalf("unexpected host confirmation: %+v", mem.msgs[1])
+	if !strings.Contains(string(mem.msgs[0].Attachments[0].Content), "bob@example.com") {
+		t.Fatalf("expected guest attendee in invite.ics")
+	}
+	if mem.msgs[1].To != "bob@example.com" {
+		t.Fatalf("expected guest confirmation to bob@example.com, got %q", mem.msgs[1].To)
+	}
+	if !strings.Contains(mem.msgs[2].Text, "America/Chicago") || len(mem.msgs[2].Attachments) != 1 {
+		t.Fatalf("unexpected host confirmation: %+v", mem.msgs[2])
 	}
 
-	// 2. First reminder tick sends reminder to both sides; second tick is idempotent (0 sent)!
-	sent1, err := svc.SendDueReminders(ctx)
-	if err != nil || sent1 != 1 {
-		t.Fatalf("expected 1 due reminder, got %d (err=%v)", sent1, err)
+	// 2. At 23h before start: 24h reminder fires (3 emails: invitee + guest + host); second tick is idempotent.
+	sent24h, err := svc.SendDueReminders(ctx)
+	if err != nil || sent24h != 1 {
+		t.Fatalf("expected 1 due 24h reminder, got %d (err=%v)", sent24h, err)
 	}
-	if len(mem.msgs) != 4 {
-		t.Fatalf("expected 4 total emails after reminder, got %d", len(mem.msgs))
+	if len(mem.msgs) != 6 {
+		t.Fatalf("expected 6 total emails after 24h reminder, got %d", len(mem.msgs))
 	}
-	sent2, err := svc.SendDueReminders(ctx)
-	if err != nil || sent2 != 0 {
-		t.Fatalf("expected 0 reminders on second tick (idempotent), got %d (err=%v)", sent2, err)
+	if again, err := svc.SendDueReminders(ctx); err != nil || again != 0 {
+		t.Fatalf("expected 0 reminders on repeat tick, got %d (err=%v)", again, err)
+	}
+
+	// 3. Advance clock to 45m before start: 1h reminder fires.
+	clock = time.Date(2026, 12, 16, 14, 15, 0, 0, time.UTC)
+	sent1h, err := svc.SendDueReminders(ctx)
+	if err != nil || sent1h != 1 {
+		t.Fatalf("expected 1 due 1h reminder, got %d (err=%v)", sent1h, err)
+	}
+	if len(mem.msgs) != 9 {
+		t.Fatalf("expected 9 total emails after 1h reminder, got %d", len(mem.msgs))
+	}
+
+	// 4. Advance clock to 90m after end: post-meeting follow-up fires to invitee + guest, idempotent on repeat.
+	clock = time.Date(2026, 12, 16, 17, 0, 0, 0, time.UTC)
+	sentFollowup, err := svc.SendDueReminders(ctx)
+	if err != nil || sentFollowup != 1 {
+		t.Fatalf("expected 1 post-meeting follow-up, got %d (err=%v)", sentFollowup, err)
+	}
+	if len(mem.msgs) != 11 {
+		t.Fatalf("expected 11 total emails after follow-up, got %d", len(mem.msgs))
+	}
+	if again, err := svc.SendDueReminders(ctx); err != nil || again != 0 {
+		t.Fatalf("expected 0 on repeat follow-up tick, got %d (err=%v)", again, err)
 	}
 }
