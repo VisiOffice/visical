@@ -16,6 +16,7 @@ import {
 } from "./api";
 import { AuthScreen } from "./components/AuthScreen";
 import { CalendarsTab } from "./components/CalendarsTab";
+import { CalendarTab } from "./components/CalendarTab";
 import { EventTypeEditor } from "./components/EventTypeEditor";
 import { PublicBookingStandalone, PublicHostPage } from "./components/PublicHostPage";
 import { PublicManageBooking } from "./components/PublicManageBooking";
@@ -23,9 +24,10 @@ import { SchedulesTab } from "./components/SchedulesTab";
 import { SettingsTab } from "./components/SettingsTab";
 import { SlotsTab } from "./components/SlotsTab";
 
-type TabKey = "event-types" | "slots" | "bookings" | "calendars" | "schedules" | "resources" | "agents" | "settings";
+type TabKey = "calendar" | "event-types" | "slots" | "bookings" | "calendars" | "schedules" | "resources" | "agents" | "settings";
 
 const TAB_ORDER: TabKey[] = [
+  "calendar",
   "event-types",
   "slots",
   "bookings",
@@ -86,6 +88,13 @@ function NavIcon({ name }: { name: TabKey }) {
     strokeLinejoin: "round" as const,
   };
   switch (name) {
+    case "calendar":
+      return (
+        <svg {...props}>
+          <rect x="2" y="3" width="12" height="11" rx="2" />
+          <path d="M5 1.8v2.4M11 1.8v2.4M2 6.8h12M5.5 10h2v2h-2z" />
+        </svg>
+      );
     case "event-types":
       return (
         <svg {...props}>
@@ -216,7 +225,7 @@ function HostApp() {
 
   const [tab, setTab] = useState<TabKey>(() => {
     const q = new URLSearchParams(window.location.search).get("tab");
-    return q && TAB_ORDER.includes(q as TabKey) ? (q as TabKey) : "event-types";
+    return q && TAB_ORDER.includes(q as TabKey) ? (q as TabKey) : "calendar";
   });
 
   const [eventTypes, setEventTypes] = useState<EventType[]>([]);
@@ -338,6 +347,7 @@ function HostApp() {
   // Keep browser tab title synced to active workspace view.
   useEffect(() => {
     const titles: Record<TabKey, string> = {
+      calendar: "Calendar",
       "event-types": "Event Types",
       slots: "Slots",
       bookings: "Bookings",
@@ -478,6 +488,7 @@ function HostApp() {
     .toUpperCase();
 
   const viewMeta: Record<TabKey, { title: string; sub: string }> = {
+    calendar: { title: "Calendar", sub: "Native, Google & Outlook events in one keyboard-first grid" },
     "event-types": { title: "Event Types", sub: `${eventTypes.length} active booking links` },
     slots: { title: "Slots", sub: "Drag across open times to copy one-click email links" },
     bookings: {
@@ -516,9 +527,10 @@ function HostApp() {
             <div className="nav-list">
               {(
                 [
-                  ["event-types", "Event Types", eventTypes.length, false, "1"],
-                  ["slots", "Slots", null, false, "2"],
-                  ["bookings", "Bookings", pendingCount > 0 ? pendingCount : bookings.length, pendingCount > 0, "3"],
+                  ["calendar", "Calendar", null, false, "1"],
+                  ["event-types", "Event Types", eventTypes.length, false, "2"],
+                  ["slots", "Slots", null, false, "3"],
+                  ["bookings", "Bookings", pendingCount > 0 ? pendingCount : bookings.length, pendingCount > 0, "4"],
                 ] as Array<[TabKey, string, number | null, boolean, string]>
               ).map(([key, label, count, warn, shortcut]) => (
                 <button
@@ -545,10 +557,10 @@ function HostApp() {
             <div className="nav-list">
               {(
                 [
-                  ["calendars", "Calendars", connections.length, "4"],
-                  ["schedules", "Schedules", null, "5"],
-                  ["resources", "Resources", resources.length || null, "6"],
-                  ["agents", "Developers", null, "7"],
+                  ["calendars", "Calendars", connections.length, "5"],
+                  ["schedules", "Schedules", null, "6"],
+                  ["resources", "Resources", resources.length || null, "7"],
+                  ["agents", "Developers", null, "8"],
                 ] as Array<[TabKey, string, number | null, string]>
               ).map(([key, label, count, shortcut]) => (
                 <button
@@ -681,38 +693,40 @@ function HostApp() {
 
       {/* Main view canvas */}
       <main className="main-pane">
-        <header className="view-header">
-          <div className="view-title-group">
-            <h1 className="view-title">{viewMeta[tab].title}</h1>
-            <span className="view-sub">{viewMeta[tab].sub}</span>
-          </div>
-          <div className="view-actions">
-            {tab === "event-types" && !editingET && (
-              <Button className="btn btn-primary" onClick={() => setShowNewET((v) => !v)}>
-                {showNewET ? "Cancel" : "+ New event type"}
-              </Button>
-            )}
-            {tab === "resources" && (
-              <Button className="btn btn-primary" onClick={() => setShowNewRes((v) => !v)}>
-                {showNewRes ? "Cancel" : "+ New resource"}
-              </Button>
-            )}
-            {tab === "bookings" && (
-              <div className="segmented">
-                {["all", "pending_approval", "confirmed", "cancelled", "no_show"].map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    className={`seg-btn ${bookingFilter === st ? "active" : ""}`}
-                    onClick={() => setBookingFilter(st)}
-                  >
-                    {st === "pending_approval" ? "Pending" : st === "no_show" ? "No-show" : st.charAt(0).toUpperCase() + st.slice(1)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </header>
+        {tab !== "calendar" && (
+          <header className="view-header">
+            <div className="view-title-group">
+              <h1 className="view-title">{viewMeta[tab].title}</h1>
+              <span className="view-sub">{viewMeta[tab].sub}</span>
+            </div>
+            <div className="view-actions">
+              {tab === "event-types" && !editingET && (
+                <Button className="btn btn-primary" onClick={() => setShowNewET((v) => !v)}>
+                  {showNewET ? "Cancel" : "+ New event type"}
+                </Button>
+              )}
+              {tab === "resources" && (
+                <Button className="btn btn-primary" onClick={() => setShowNewRes((v) => !v)}>
+                  {showNewRes ? "Cancel" : "+ New resource"}
+                </Button>
+              )}
+              {tab === "bookings" && (
+                <div className="segmented">
+                  {["all", "pending_approval", "confirmed", "cancelled", "no_show"].map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      className={`seg-btn ${bookingFilter === st ? "active" : ""}`}
+                      onClick={() => setBookingFilter(st)}
+                    >
+                      {st === "pending_approval" ? "Pending" : st === "no_show" ? "No-show" : st.charAt(0).toUpperCase() + st.slice(1)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </header>
+        )}
 
         {notice && (
           <div className="alert alert-ok">
@@ -727,8 +741,21 @@ function HostApp() {
           </div>
         )}
 
-        {/* Slots gets a full-bleed 2-pane Linear/Cron canvas with zero nested card bloat */}
-        {tab === "slots" ? (
+        {/* Calendar & Slots get full-bleed Linear/Vimcal canvases with zero nested card bloat */}
+        {tab === "calendar" ? (
+          <div className="view-scroll flush">
+            <CalendarTab
+              account={acc}
+              connections={connections}
+              eventTypes={eventTypes}
+              onSwitchTab={(next) => {
+                if (TAB_ORDER.includes(next as TabKey)) setTab(next as TabKey);
+              }}
+              onRefreshWorkspace={refreshAll}
+              onError={setError}
+            />
+          </div>
+        ) : tab === "slots" ? (
           <div className="view-scroll flush">
             <SlotsTab account={acc} eventTypes={eventTypes} onError={setError} />
           </div>

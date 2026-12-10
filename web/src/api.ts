@@ -105,6 +105,36 @@ export interface NativeCalendarItem {
   feed_url: string;
 }
 
+export interface CalendarEventAttendee {
+  name: string;
+  email: string;
+  rsvp?: string;
+}
+
+export interface CalendarEventItem {
+  id: string; // occurrence ID (may be "<event_id>_<start_utc>" for recurring)
+  event_id: string; // master event ID in DB
+  calendar_source: "native" | "google" | "microsoft" | string;
+  calendar_id: string;
+  title: string;
+  description?: string;
+  location?: string;
+  meeting_url?: string;
+  start_utc: number;
+  end_utc: number;
+  all_day: boolean;
+  timezone: string;
+  rrule?: string;
+  recurring?: boolean;
+  status: string;
+  busy: "busy" | "free" | string;
+  organizer_name?: string;
+  organizer_email?: string;
+  attendees: CalendarEventAttendee[];
+  rsvp_status: "accepted" | "tentative" | "declined" | "needs_action" | string;
+  booking_id?: string;
+}
+
 export interface CalendarItem {
   id: string;
   connection_id: string;

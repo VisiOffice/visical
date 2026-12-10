@@ -1,0 +1,1837 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@ui-sdk/react/button";
+import {
+  apiFetch,
+  type Account,
+  type CalendarEventItem,
+  type ConnectionItem,
+  type EventType,
+  type NativeCalendarItem,
+} from "../api";
+import { getZonedParts, parseQuickEventInput, zonedWallTimeToUTC } from "../lib/nlpEvent";
+
+type ViewMode = "day" | "week" | "month";
+
+interface CalendarTabProps {
+  account: Account;
+  connections: ConnectionItem[];
+  eventTypes: EventType[];
+  onSwitchTab: (tab: string) => void;
+  onRefreshWorkspace: () => Promise<void>;
+  onError: (msg: string | null) => void;
+}
+
+interface UnifiedCalendarMeta {
+  id: string;
+  source: "native" | "google" | "microsoft";
+  name: string;
+  color: string;
+  writable: boolean;
+}
+
+interface DraftModalState {
+  mode: "create" | "edit";
+  eventId?: string;
+  title: string;
+  calendarId: string;
+  dateStr: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+  allDay: boolean;
+  location: string;
+  meetingUrl: string;
+  description: string;
+  rrule: string;
+  busy: "busy" | "free";
+}
+
+interface DragState {
+  kind: "create" | "move" | "resize";
+  dayIndex: number;
+  startMin: number;
+  currentMin: number;
+  originClientX: number;
+  originClientY: number;
+  moved: boolean;
+  event?: CalendarEventItem;
+  durationMin?: number;
+  offsetMin?: number;
+}
+
+const HOUR_HEIGHT = 56; // px per hour -> 1344px full day
+const HOURS = Array.from({ length: 24 }, (_, i) => i);
+const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const QUICK_PIN_ZONES = [
+  { tz: "America/Los_Angeles", label: "PST · Los Angeles" },
+  { tz: "America/Denver", label: "MST · Denver" },
+  { tz: "America/Chicago", label: "CST · Chicago" },
+  { tz: "America/New_York", label: "EST · New York" },
+  { tz: "UTC", label: "UTC · Universal" },
+  { tz: "Europe/London", label: "GMT · London" },
+  { tz: "Europe/Berlin", label: "CET · Berlin" },
+  { tz: "Asia/Dubai", label: "GST · Dubai" },
+  { tz: "Asia/Singapore", label: "SGT · Singapore" },
+  { tz: "Asia/Tokyo", label: "JST · Tokyo" },
+  { tz: "Australia/Sydney", label: "AEDT · Sydney" },
+];
+
+function shortTZLabel(tz: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      timeZoneName: "short",
+    }).formatToParts(new Date());
+    const name = parts.find((p) => p.type === "timeZoneName")?.value;
+    if (name && name.length <= 5) return name;
+  } catch {
+    // ignore
+  }
+  const seg = tz.split("/").pop() || tz;
+  return seg.slice(0, 4).toUpperCase();
+}
+
+function formatHourInTZ(utcSec: number, tz: string, hour12: boolean): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: tz,
+      hour: "numeric",
+      hour12,
+    })
+      .format(new Date(utcSec * 1000))
+      .replace(" AM", "a")
+      .replace(" PM", "p");
+  } catch {
+    return "";
+  }
+}
+
+function formatClock(utcSec: number, tz: string, hour12: boolean): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: tz,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12,
+    }).format(new Date(utcSec * 1000));
+  } catch {
+    return "";
+  }
+}
+
+function formatDayYMD(year: number, month: number, day: number): string {
+  return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function minToHHMM(min: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 45, min));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function hhmmToMin(s: string): number {
+  const [h, m] = s.split(":").map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 540;
+  return Math.max(0, Math.min(24 * 60, h * 60 + m));
+}
+
+function snap15(min: number): number {
+  return Math.max(0, Math.min(24 * 60, Math.round(min / 15) * 15));
+}
+
+interface PositionedEvent {
+  event: CalendarEventItem;
+  topPx: number;
+  heightPx: number;
+  col: number;
+  totalCols: number;
+}
+
+function layoutDayEvents(
+  dayEvents: CalendarEventItem[],
+  dayStartUTC: number,
+  dayEndUTC: number,
+): PositionedEvent[] {
+  if (dayEvents.length === 0) return [];
+  const sorted = [...dayEvents].sort((a, b) => a.start_utc - b.start_utc || b.end_utc - a.end_utc);
+
+  // Build overlap clusters so non-overlapping events take full width.
+  const clusters: CalendarEventItem[][] = [];
+  let cur: CalendarEventItem[] = [];
+  let clusterEnd = -1;
+  for (const ev of sorted) {
+    const s = Math.max(ev.start_utc, dayStartUTC);
+    const e = Math.min(ev.end_utc, dayEndUTC);
+    if (cur.length === 0) {
+      cur.push(ev);
+      clusterEnd = e;
+    } else if (s < clusterEnd) {
+      cur.push(ev);
+      if (e > clusterEnd) clusterEnd = e;
+    } else {
+      clusters.push(cur);
+      cur = [ev];
+      clusterEnd = e;
+    }
+  }
+  if (cur.length > 0) clusters.push(cur);
+
+  const out: PositionedEvent[] = [];
+  for (const cluster of clusters) {
+    const colEnds: number[] = [];
+    const assigned: Array<{ ev: CalendarEventItem; col: number }> = [];
+    for (const ev of cluster) {
+      const s = Math.max(ev.start_utc, dayStartUTC);
+      const e = Math.min(ev.end_utc, dayEndUTC);
+      let col = colEnds.findIndex((endT) => endT <= s);
+      if (col === -1) {
+        col = colEnds.length;
+        colEnds.push(e);
+      } else {
+        colEnds[col] = e;
+      }
+      assigned.push({ ev, col });
+    }
+    const totalCols = Math.max(1, colEnds.length);
+    for (const { ev, col } of assigned) {
+      const s = Math.max(ev.start_utc, dayStartUTC);
+      const e = Math.min(ev.end_utc, dayEndUTC);
+      const startMin = (s - dayStartUTC) / 60;
+      const durMin = Math.max(18, (e - s) / 60);
+      out.push({
+        event: ev,
+        topPx: (startMin / 60) * HOUR_HEIGHT,
+        heightPx: Math.max(20, (durMin / 60) * HOUR_HEIGHT - 2),
+        col,
+        totalCols,
+      });
+    }
+  }
+  return out;
+}
+
+export function CalendarTab({
+  account,
+  connections,
+  eventTypes,
+  onSwitchTab,
+  onRefreshWorkspace,
+  onError,
+}: CalendarTabProps) {
+  const primaryTZ = account.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const hour12 = account.time_format !== "24h";
+
+  const [view, setView] = useState<ViewMode>("week");
+  const [anchorDate, setAnchorDate] = useState<{ year: number; month: number; day: number }>(() => {
+    const p = getZonedParts(Math.floor(Date.now() / 1000), primaryTZ);
+    return { year: p.year, month: p.month, day: p.day };
+  });
+
+  const [nativeCals, setNativeCals] = useState<NativeCalendarItem[]>([]);
+  const [events, setEvents] = useState<CalendarEventItem[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const [hiddenCalIds, setHiddenCalIds] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("visical-hidden-cals") || "{}");
+    } catch {
+      return {};
+    }
+  });
+  const [pinnedTZs, setPinnedTZs] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("visical-pinned-tzs") || "[]");
+      return Array.isArray(saved) ? saved.slice(0, 2) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [tzMenuOpen, setTzMenuOpen] = useState(false);
+  const [showRail, setShowRail] = useState(true);
+
+  // Slots overlay mode (Vimcal S key!)
+  const [slotsMode, setSlotsMode] = useState(false);
+  const [slotsETId, setSlotsETId] = useState<string>(() => eventTypes[0]?.id || "");
+  const [pickedSlots, setPickedSlots] = useState<Array<{ start_utc: number; end_utc: number }>>([]);
+  const [formattedSnippet, setFormattedSnippet] = useState("");
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
+
+  // Modals: Quick-create (C), Event inspector, Full editor, Command Palette (Cmd+K)
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickText, setQuickText] = useState("");
+  const [quickCalId, setQuickCalId] = useState("");
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState("");
+  const cmdInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [inspected, setInspected] = useState<CalendarEventItem | null>(null);
+  const [draft, setDraft] = useState<DraftModalState | null>(null);
+
+  // Pointer drag state (create / move / resize)
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const gridColsRef = useRef<HTMLDivElement | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+
+  // Live clock for "Now" line & "Up Next" HUD
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    const id = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Auto-scroll to 8:00 AM on first mount or switching into day/week view
+  useEffect(() => {
+    if (view !== "month" && scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = 7.5 * HOUR_HEIGHT;
+    }
+  }, [view]);
+
+  useEffect(() => {
+    if (!slotsETId && eventTypes.length > 0) {
+      setSlotsETId(eventTypes[0].id);
+    }
+  }, [eventTypes, slotsETId]);
+
+  // Unified calendar metadata list (Native + Google + Microsoft)
+  const allCalendars = useMemo<UnifiedCalendarMeta[]>(() => {
+    const list: UnifiedCalendarMeta[] = [];
+    for (const nc of nativeCals) {
+      list.push({
+        id: nc.id,
+        source: "native",
+        name: nc.name,
+        color: nc.color || "#14b8a6",
+        writable: true,
+      });
+    }
+    for (const conn of connections) {
+      const defaultColor = conn.provider === "microsoft" ? "#0ea5e9" : "#6366f1";
+      for (const c of conn.calendars || []) {
+        list.push({
+          id: c.id,
+          source: conn.provider === "microsoft" ? "microsoft" : "google",
+          name: c.name || c.external_id,
+          color: defaultColor,
+          writable: true,
+        });
+      }
+    }
+    return list;
+  }, [nativeCals, connections]);
+
+  const calById = useMemo(() => {
+    const m = new Map<string, UnifiedCalendarMeta>();
+    for (const c of allCalendars) m.set(c.id, c);
+    return m;
+  }, [allCalendars]);
+
+  // Visible days for current view
+  const visibleDays = useMemo(() => {
+    const base = new Date(Date.UTC(anchorDate.year, anchorDate.month, anchorDate.day, 12));
+    if (view === "day") {
+      return [{ year: anchorDate.year, month: anchorDate.month, day: anchorDate.day }];
+    }
+    if (view === "week") {
+      const dow = base.getUTCDay(); // 0=Sun..6=Sat
+      const start = new Date(Date.UTC(anchorDate.year, anchorDate.month, anchorDate.day - dow, 12));
+      return Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(start.getTime() + i * 86400_000);
+        return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+      });
+    }
+    // Month view: 6-week (42-day) grid starting Sunday on or before the 1st of month
+    const first = new Date(Date.UTC(anchorDate.year, anchorDate.month, 1, 12));
+    const lead = first.getUTCDay();
+    const gridStart = new Date(Date.UTC(anchorDate.year, anchorDate.month, 1 - lead, 12));
+    return Array.from({ length: 42 }, (_, i) => {
+      const d = new Date(gridStart.getTime() + i * 86400_000);
+      return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+    });
+  }, [anchorDate, view]);
+
+  const rangeBounds = useMemo(() => {
+    const first = visibleDays[0];
+    const last = visibleDays[visibleDays.length - 1];
+    const startUTC = zonedWallTimeToUTC(first.year, first.month, first.day, 0, 0, primaryTZ) - 86400;
+    const endUTC = zonedWallTimeToUTC(last.year, last.month, last.day, 23, 59, primaryTZ) + 86400;
+    return { startUTC, endUTC };
+  }, [visibleDays, primaryTZ]);
+
+  const loadCalendarData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [ncRes, evRes] = await Promise.all([
+        apiFetch<{ native_calendars: NativeCalendarItem[] }>("/api/v1/native-calendars"),
+        apiFetch<{ events: CalendarEventItem[] }>(
+          `/api/v1/events?start=${rangeBounds.startUTC}&end=${rangeBounds.endUTC}`,
+        ),
+      ]);
+      setNativeCals(ncRes.native_calendars || []);
+      setEvents(evRes.events || []);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not load calendar events.");
+    } finally {
+      setLoading(false);
+    }
+  }, [rangeBounds.startUTC, rangeBounds.endUTC, onError]);
+
+  useEffect(() => {
+    loadCalendarData();
+  }, [loadCalendarData]);
+
+  // Format picked Slots whenever pickedSlots or slotsETId changes
+  useEffect(() => {
+    if (!slotsMode || pickedSlots.length === 0 || !slotsETId) {
+      setFormattedSnippet("");
+      return;
+    }
+    let cancelled = false;
+    apiFetch<{ text: string }>("/api/v1/slots/format", {
+      method: "POST",
+      body: JSON.stringify({
+        event_type_id: slotsETId,
+        timezone: primaryTZ,
+        slots: pickedSlots,
+      }),
+    })
+      .then((res) => {
+        if (!cancelled) setFormattedSnippet(res.text || "");
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [slotsMode, pickedSlots, slotsETId, primaryTZ]);
+
+  const visibleEvents = useMemo(
+    () => events.filter((ev) => !hiddenCalIds[ev.calendar_id]),
+    [events, hiddenCalIds],
+  );
+
+  // Live "Up Next" HUD event (currently running or starting within 12 hours)
+  const upNextEvent = useMemo(() => {
+    const horizon = nowSec + 12 * 3600;
+    return (
+      visibleEvents.find(
+        (ev) => !ev.all_day && ev.end_utc > nowSec && ev.start_utc <= horizon && ev.rsvp_status !== "declined",
+      ) || null
+    );
+  }, [visibleEvents, nowSec]);
+
+  const todayParts = useMemo(() => getZonedParts(nowSec, primaryTZ), [nowSec, primaryTZ]);
+  const todayYMD = formatDayYMD(todayParts.year, todayParts.month, todayParts.day);
+
+  const stepPeriod = useCallback(
+    (delta: number) => {
+      setAnchorDate((cur) => {
+        if (view === "day") {
+          const d = new Date(Date.UTC(cur.year, cur.month, cur.day + delta, 12));
+          return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+        }
+        if (view === "week") {
+          const d = new Date(Date.UTC(cur.year, cur.month, cur.day + delta * 7, 12));
+          return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+        }
+        const d = new Date(Date.UTC(cur.year, cur.month + delta, 1, 12));
+        return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+      });
+    },
+    [view],
+  );
+
+  const jumpToday = useCallback(() => {
+    const p = getZonedParts(Math.floor(Date.now() / 1000), primaryTZ);
+    setAnchorDate({ year: p.year, month: p.month, day: p.day });
+  }, [primaryTZ]);
+
+  function openQuickCreate() {
+    setQuickText("");
+    setQuickCalId(nativeCals[0]?.id || allCalendars[0]?.id || "");
+    setQuickOpen(true);
+    window.setTimeout(() => quickInputRef.current?.focus(), 0);
+  }
+
+  function openDraftForRange(dayIdx: number, startMin: number, endMin: number) {
+    const day = visibleDays[dayIdx] || visibleDays[0];
+    setDraft({
+      mode: "create",
+      title: "",
+      calendarId: nativeCals[0]?.id || allCalendars[0]?.id || "",
+      dateStr: formatDayYMD(day.year, day.month, day.day),
+      startTime: minToHHMM(startMin),
+      endTime: minToHHMM(Math.max(startMin + 15, endMin)),
+      allDay: false,
+      location: "",
+      meetingUrl: "",
+      description: "",
+      rrule: "",
+      busy: "busy",
+    });
+  }
+
+  function openEditDraft(ev: CalendarEventItem) {
+    const sp = getZonedParts(ev.start_utc, primaryTZ);
+    const ep = getZonedParts(ev.end_utc, primaryTZ);
+    setInspected(null);
+    setDraft({
+      mode: "edit",
+      eventId: ev.event_id,
+      title: ev.title,
+      calendarId: ev.calendar_id,
+      dateStr: formatDayYMD(sp.year, sp.month, sp.day),
+      startTime: minToHHMM(sp.hour * 60 + sp.minute),
+      endTime: minToHHMM(ep.hour * 60 + ep.minute),
+      allDay: ev.all_day,
+      location: ev.location || "",
+      meetingUrl: ev.meeting_url || "",
+      description: ev.description || "",
+      rrule: ev.rrule || "",
+      busy: ev.busy === "free" ? "free" : "busy",
+    });
+  }
+
+  // Vimcal keyboard shortcuts (C, T, J/K, D/W/M, S, Cmd+K, Escape)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((o) => {
+          const next = !o;
+          if (next) {
+            setCmdQuery("");
+            window.setTimeout(() => cmdInputRef.current?.focus(), 0);
+          }
+          return next;
+        });
+        return;
+      }
+      if (e.key === "Escape") {
+        setQuickOpen(false);
+        setCmdOpen(false);
+        setInspected(null);
+        setDraft(null);
+        setTzMenuOpen(false);
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (quickOpen || cmdOpen || draft) return;
+
+      switch (e.key.toLowerCase()) {
+        case "c":
+          e.preventDefault();
+          openQuickCreate();
+          break;
+        case "t":
+          e.preventDefault();
+          jumpToday();
+          break;
+        case "j":
+        case "arrowright":
+          e.preventDefault();
+          stepPeriod(1);
+          break;
+        case "k":
+        case "arrowleft":
+          e.preventDefault();
+          stepPeriod(-1);
+          break;
+        case "d":
+          e.preventDefault();
+          setView("day");
+          break;
+        case "w":
+          e.preventDefault();
+          setView("week");
+          break;
+        case "m":
+          e.preventDefault();
+          setView("month");
+          break;
+        case "s":
+          e.preventDefault();
+          setSlotsMode((v) => !v);
+          setShowRail(true);
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [quickOpen, cmdOpen, draft, jumpToday, stepPeriod, nativeCals, allCalendars]);
+
+  // Global pointer tracking for drag-to-create, drag-to-move, drag-to-resize
+  useEffect(() => {
+    if (!drag) return;
+    const onMove = (e: PointerEvent) => {
+      const container = gridColsRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const relY = e.clientY - rect.top;
+      const minAtCursor = snap15((relY / HOUR_HEIGHT) * 60);
+      const colCount = visibleDays.length;
+      const relX = Math.max(0, Math.min(rect.width - 1, e.clientX - rect.left));
+      const dayIdx = Math.max(0, Math.min(colCount - 1, Math.floor((relX / rect.width) * colCount)));
+
+      setDrag((prev) => {
+        if (!prev) return null;
+        const dist = Math.hypot(e.clientX - prev.originClientX, e.clientY - prev.originClientY);
+        const moved = prev.moved || dist > 5;
+        if (prev.kind === "move") {
+          const nextStart = snap15(minAtCursor - (prev.offsetMin || 0));
+          return { ...prev, dayIndex: dayIdx, currentMin: nextStart, moved };
+        }
+        return { ...prev, currentMin: minAtCursor, moved };
+      });
+    };
+
+    const onUp = async () => {
+      const d = drag;
+      setDrag(null);
+      if (!d) return;
+
+      if (d.kind === "create") {
+        const sMin = Math.min(d.startMin, d.currentMin);
+        const eMin = Math.max(d.startMin, d.currentMin);
+        const finalEnd = eMin - sMin < 15 ? sMin + 30 : eMin;
+        const day = visibleDays[d.dayIndex];
+        if (!day) return;
+        const startUTC = zonedWallTimeToUTC(day.year, day.month, day.day, Math.floor(sMin / 60), sMin % 60, primaryTZ);
+        const endUTC = zonedWallTimeToUTC(day.year, day.month, day.day, Math.floor(finalEnd / 60), finalEnd % 60, primaryTZ);
+
+        if (slotsMode) {
+          setPickedSlots((prev) => {
+            if (prev.some((x) => x.start_utc === startUTC && x.end_utc === endUTC)) return prev;
+            return [...prev, { start_utc: startUTC, end_utc: endUTC }].sort((a, b) => a.start_utc - b.start_utc);
+          });
+          setShowRail(true);
+        } else {
+          openDraftForRange(d.dayIndex, sMin, finalEnd);
+        }
+        return;
+      }
+
+      if ((d.kind === "move" || d.kind === "resize") && d.event) {
+        if (!d.moved) {
+          setInspected(d.event);
+          return;
+        }
+        const ev = d.event;
+        const day = visibleDays[d.dayIndex];
+        if (!day) return;
+
+        let newStartUTC = ev.start_utc;
+        let newEndUTC = ev.end_utc;
+        if (d.kind === "move") {
+          const dur = ev.end_utc - ev.start_utc;
+          newStartUTC = zonedWallTimeToUTC(
+            day.year,
+            day.month,
+            day.day,
+            Math.floor(d.currentMin / 60),
+            d.currentMin % 60,
+            primaryTZ,
+          );
+          newEndUTC = newStartUTC + dur;
+        } else {
+          const sp = getZonedParts(ev.start_utc, primaryTZ);
+          const sMin = sp.hour * 60 + sp.minute;
+          const eMin = Math.max(sMin + 15, d.currentMin);
+          newEndUTC = zonedWallTimeToUTC(
+            sp.year,
+            sp.month,
+            sp.day,
+            Math.floor(eMin / 60),
+            eMin % 60,
+            primaryTZ,
+          );
+        }
+        if (newStartUTC === ev.start_utc && newEndUTC === ev.end_utc) return;
+
+        // Optimistic update
+        const snapshot = events;
+        setEvents((prev) =>
+          prev.map((item) =>
+            item.id === ev.id ? { ...item, start_utc: newStartUTC, end_utc: newEndUTC } : item,
+          ),
+        );
+        try {
+          await apiFetch(`/api/v1/events/${ev.event_id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ start_utc: newStartUTC, end_utc: newEndUTC }),
+          });
+          await loadCalendarData();
+        } catch (err) {
+          setEvents(snapshot);
+          onError(err instanceof Error ? err.message : "Could not move event.");
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [drag, visibleDays, primaryTZ, slotsMode, events, loadCalendarData, onError]);
+
+  const parsedQuick = useMemo(
+    () => parseQuickEventInput(quickText || "New event", primaryTZ),
+    [quickText, primaryTZ],
+  );
+
+  async function submitQuickCreate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!quickText.trim()) return;
+    onError(null);
+    try {
+      await apiFetch("/api/v1/events", {
+        method: "POST",
+        body: JSON.stringify({
+          calendar_id: quickCalId || undefined,
+          title: parsedQuick.title,
+          start_utc: parsedQuick.startUTC,
+          end_utc: parsedQuick.endUTC,
+          all_day: parsedQuick.allDay,
+          timezone: primaryTZ,
+          rrule: parsedQuick.rrule || undefined,
+          busy: "busy",
+        }),
+      });
+      setQuickOpen(false);
+      await loadCalendarData();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not create event.");
+    }
+  }
+
+  async function submitDraftModal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!draft || !draft.title.trim()) return;
+    onError(null);
+    const [y, m, d] = draft.dateStr.split("-").map(Number);
+    let startUTC: number;
+    let endUTC: number;
+    if (draft.allDay) {
+      startUTC = Date.UTC(y, m - 1, d, 0, 0, 0) / 1000;
+      endUTC = Date.UTC(y, m - 1, d + 1, 0, 0, 0) / 1000;
+    } else {
+      const sMin = hhmmToMin(draft.startTime);
+      const eMin = Math.max(sMin + 15, hhmmToMin(draft.endTime));
+      startUTC = zonedWallTimeToUTC(y, m - 1, d, Math.floor(sMin / 60), sMin % 60, primaryTZ);
+      endUTC = zonedWallTimeToUTC(y, m - 1, d, Math.floor(eMin / 60), eMin % 60, primaryTZ);
+    }
+    try {
+      if (draft.mode === "create") {
+        await apiFetch("/api/v1/events", {
+          method: "POST",
+          body: JSON.stringify({
+            calendar_id: draft.calendarId || undefined,
+            title: draft.title.trim(),
+            description: draft.description.trim(),
+            location: draft.location.trim(),
+            meeting_url: draft.meetingUrl.trim(),
+            start_utc: startUTC,
+            end_utc: endUTC,
+            all_day: draft.allDay,
+            timezone: primaryTZ,
+            rrule: draft.rrule,
+            busy: draft.busy,
+          }),
+        });
+      } else if (draft.eventId) {
+        await apiFetch(`/api/v1/events/${draft.eventId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            title: draft.title.trim(),
+            description: draft.description.trim(),
+            location: draft.location.trim(),
+            meeting_url: draft.meetingUrl.trim(),
+            start_utc: startUTC,
+            end_utc: endUTC,
+            all_day: draft.allDay,
+            timezone: primaryTZ,
+            rrule: draft.rrule,
+            busy: draft.busy,
+          }),
+        });
+      }
+      setDraft(null);
+      await loadCalendarData();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not save event.");
+    }
+  }
+
+  async function handleRSVP(ev: CalendarEventItem, status: "accepted" | "tentative" | "declined") {
+    onError(null);
+    try {
+      await apiFetch(`/api/v1/events/${ev.event_id}/rsvp`, {
+        method: "POST",
+        body: JSON.stringify({ status }),
+      });
+      setInspected((cur) => (cur ? { ...cur, rsvp_status: status } : null));
+      await loadCalendarData();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "RSVP update failed.");
+    }
+  }
+
+  async function handleDelete(ev: CalendarEventItem, singleOccurrence: boolean) {
+    onError(null);
+    try {
+      const q = singleOccurrence && ev.recurring ? `?occurrence_start=${ev.start_utc}` : "";
+      await apiFetch(`/api/v1/events/${ev.event_id}${q}`, { method: "DELETE" });
+      setInspected(null);
+      await loadCalendarData();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Delete failed.");
+    }
+  }
+
+  function toggleCalVisibility(calId: string) {
+    setHiddenCalIds((prev) => {
+      const next = { ...prev, [calId]: !prev[calId] };
+      localStorage.setItem("visical-hidden-cals", JSON.stringify(next));
+      return next;
+    });
+  }
+
+  function togglePinnedTZ(tz: string) {
+    setPinnedTZs((prev) => {
+      let next: string[];
+      if (prev.includes(tz)) {
+        next = prev.filter((x) => x !== tz);
+      } else {
+        next = [...prev.slice(-1), tz]; // keep at most 2 secondary pinned zones
+      }
+      localStorage.setItem("visical-pinned-tzs", JSON.stringify(next));
+      return next;
+    });
+  }
+
+  // Period header title
+  const periodTitle = useMemo(() => {
+    const first = visibleDays[0];
+    const last = visibleDays[visibleDays.length - 1];
+    if (view === "month") {
+      return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" }).format(
+        new Date(Date.UTC(anchorDate.year, anchorDate.month, 15)),
+      );
+    }
+    if (view === "day") {
+      return new Intl.DateTimeFormat(undefined, {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(new Date(Date.UTC(first.year, first.month, first.day, 12)));
+    }
+    const fStr = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" }).format(
+      new Date(Date.UTC(first.year, first.month, first.day, 12)),
+    );
+    const lStr = new Intl.DateTimeFormat(undefined, {
+      month: first.month === last.month ? undefined : "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(last.year, last.month, last.day, 12)));
+    return `${fStr} – ${lStr}`;
+  }, [visibleDays, view, anchorDate]);
+
+  // Command palette entries
+  const cmdItems = useMemo(() => {
+    const all = [
+      { id: "new", label: "New event (natural language)", kbd: "C", run: () => openQuickCreate() },
+      { id: "slots", label: slotsMode ? "Exit Slots drag mode" : "Enter Slots drag mode (offer times)", kbd: "S", run: () => { setSlotsMode((v) => !v); setShowRail(true); } },
+      { id: "today", label: "Jump to Today", kbd: "T", run: () => jumpToday() },
+      { id: "day", label: "Switch to Day view", kbd: "D", run: () => setView("day") },
+      { id: "week", label: "Switch to Week view", kbd: "W", run: () => setView("week") },
+      { id: "month", label: "Switch to Month view", kbd: "M", run: () => setView("month") },
+      {
+        id: "sync",
+        label: "Sync connected Google / Outlook calendars now",
+        kbd: "",
+        run: async () => {
+          for (const c of connections) {
+            await apiFetch(`/api/v1/connections/${c.id}/sync`, { method: "POST" }).catch(() => {});
+          }
+          await loadCalendarData();
+          await onRefreshWorkspace();
+        },
+      },
+      { id: "nav-et", label: "Go to Event Types", kbd: "2", run: () => onSwitchTab("event-types") },
+      { id: "nav-bk", label: "Go to Bookings", kbd: "4", run: () => onSwitchTab("bookings") },
+      { id: "nav-cal", label: "Go to Calendar Connections", kbd: "5", run: () => onSwitchTab("calendars") },
+      { id: "nav-set", label: "Go to Settings & Branding", kbd: "", run: () => onSwitchTab("settings") },
+    ];
+    const q = cmdQuery.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((item) => item.label.toLowerCase().includes(q));
+  }, [cmdQuery, slotsMode, connections, jumpToday, loadCalendarData, onRefreshWorkspace, onSwitchTab]);
+
+  const gutterZones = useMemo(() => [...pinnedTZs.filter((z) => z !== primaryTZ), primaryTZ], [pinnedTZs, primaryTZ]);
+
+  // Reference UTC midnight for first visible day (used to compute relative hour labels across pinned timezones)
+  const gutterRefDayUTC = useMemo(() => {
+    const d = visibleDays[0];
+    return zonedWallTimeToUTC(d.year, d.month, d.day, 0, 0, primaryTZ);
+  }, [visibleDays, primaryTZ]);
+
+  // Current time line offset in px
+  const nowMinutesToday = todayParts.hour * 60 + todayParts.minute;
+  const nowLineTopPx = (nowMinutesToday / 60) * HOUR_HEIGHT;
+
+  return (
+    <div className="vcal-shell">
+      {/* Top Vimcal toolbar */}
+      <div className="vcal-toolbar">
+        <div className="vcal-tb-left">
+          <Button className="btn btn-sm" onClick={jumpToday} title="Jump to Today (T)">
+            Today
+          </Button>
+          <div className="vcal-steppers">
+            <button type="button" className="vcal-icon-btn" onClick={() => stepPeriod(-1)} title="Previous (K)">
+              ‹
+            </button>
+            <button type="button" className="vcal-icon-btn" onClick={() => stepPeriod(1)} title="Next (J)">
+              ›
+            </button>
+          </div>
+          <h2 className="vcal-period-title">{periodTitle}</h2>
+          {loading && <span className="muted mono" style={{ fontSize: 11 }}>syncing…</span>}
+        </div>
+
+        {/* Live Up Next HUD */}
+        <div className="vcal-tb-center">
+          {upNextEvent && (
+            <div className="vcal-upnext">
+              <span className="status-dot accent" />
+              <span className="vcal-upnext-when">
+                {upNextEvent.start_utc <= nowSec
+                  ? "Now"
+                  : `In ${Math.max(1, Math.round((upNextEvent.start_utc - nowSec) / 60))}m`}
+              </span>
+              <button
+                type="button"
+                className="vcal-upnext-title"
+                onClick={() => setInspected(upNextEvent)}
+              >
+                {upNextEvent.title}
+              </button>
+              {upNextEvent.meeting_url && (
+                <a
+                  href={upNextEvent.meeting_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="vcal-join-pill"
+                >
+                  Join &rarr;
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="vcal-tb-right">
+          <button
+            type="button"
+            className={`btn btn-sm ${slotsMode ? "btn-primary" : ""}`}
+            onClick={() => {
+              setSlotsMode((v) => !v);
+              setShowRail(true);
+            }}
+            title="Drag open times right on your calendar to copy booking links (S)"
+          >
+            {slotsMode ? "Slots ON" : "Slots"} <kbd className="kbd" style={{ marginLeft: 4 }}>S</kbd>
+          </button>
+
+          <div className="segmented">
+            {(["day", "week", "month"] as ViewMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`seg-btn ${view === m ? "active" : ""}`}
+                onClick={() => setView(m)}
+              >
+                {m.charAt(0).toUpperCase() + m.slice(1)}
+              </button>
+            ))}
+          </div>
+
+          <Button className="btn btn-sm btn-primary" onClick={openQuickCreate} title="Quick create (C)">
+            + New
+          </Button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              setCmdQuery("");
+              setCmdOpen(true);
+              window.setTimeout(() => cmdInputRef.current?.focus(), 0);
+            }}
+            title="Command palette (Cmd+K)"
+          >
+            ⌘K
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setShowRail((v) => !v)}
+            title="Toggle calendars sidebar"
+          >
+            {showRail ? "Hide rail" : "Calendars"}
+          </button>
+        </div>
+      </div>
+
+      {/* Main split: Calendar Canvas + Collapsible Right Rail */}
+      <div className="vcal-body">
+        <div className="vcal-canvas">
+          {slotsMode && (
+            <div className="vcal-slots-banner">
+              <span>
+                <strong>Slots mode:</strong> Drag across any open times below to add one-click booking links to your email snippet.
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => setSlotsMode(false)}>
+                Done (S)
+              </button>
+            </div>
+          )}
+
+          {view === "month" ? (
+            <div className="vcal-month-wrap">
+              <div className="vcal-month-weekdays">
+                {WEEKDAY_SHORT.map((wd) => (
+                  <div key={wd} className="vcal-month-wd">{wd}</div>
+                ))}
+              </div>
+              <div className="vcal-month-grid">
+                {visibleDays.map((d) => {
+                  const ymd = formatDayYMD(d.year, d.month, d.day);
+                  const isToday = ymd === todayYMD;
+                  const isCurrentMonth = d.month === anchorDate.month;
+                  const dStart = zonedWallTimeToUTC(d.year, d.month, d.day, 0, 0, primaryTZ);
+                  const dEnd = zonedWallTimeToUTC(d.year, d.month, d.day + 1, 0, 0, primaryTZ);
+                  const dayEvs = visibleEvents.filter((ev) => ev.start_utc < dEnd && ev.end_utc > dStart);
+
+                  return (
+                    <div
+                      key={ymd}
+                      className={`vcal-month-cell ${isCurrentMonth ? "" : "outside"} ${isToday ? "today" : ""}`}
+                      onClick={() => {
+                        setAnchorDate({ year: d.year, month: d.month, day: d.day });
+                        setView("day");
+                      }}
+                    >
+                      <div className="vcal-month-daynum">
+                        <span>{d.day}</span>
+                      </div>
+                      <div className="vcal-month-pills">
+                        {dayEvs.slice(0, 3).map((ev) => {
+                          const color = calById.get(ev.calendar_id)?.color || "#14b8a6";
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              className="vcal-month-pill"
+                              style={{ borderLeftColor: color }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspected(ev);
+                              }}
+                            >
+                              {!ev.all_day && (
+                                <span className="mono" style={{ opacity: 0.72, marginRight: 4 }}>
+                                  {formatClock(ev.start_utc, primaryTZ, hour12)}
+                                </span>
+                              )}
+                              <span>{ev.title}</span>
+                            </button>
+                          );
+                        })}
+                        {dayEvs.length > 3 && (
+                          <div className="vcal-month-more">+{dayEvs.length - 3} more</div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="vcal-timegrid-shell">
+              {/* Day headers + Multi-timezone gutter header */}
+              <div className="vcal-head-row">
+                <div
+                  className="vcal-gutter-head"
+                  style={{ width: gutterZones.length * 54 }}
+                >
+                  {gutterZones.map((tz) => (
+                    <div key={tz} className="vcal-tz-col-head" title={tz}>
+                      {shortTZLabel(tz)}
+                    </div>
+                  ))}
+                  <div className="vcal-tz-add-wrap">
+                    <button
+                      type="button"
+                      className="vcal-tz-add-btn"
+                      title="Pin secondary timezones"
+                      onClick={() => setTzMenuOpen((o) => !o)}
+                    >
+                      +
+                    </button>
+                    {tzMenuOpen && (
+                      <div className="vcal-tz-menu">
+                        <div className="vcal-tz-menu-title">Pin up to 2 extra timezones</div>
+                        {QUICK_PIN_ZONES.filter((z) => z.tz !== primaryTZ).map((z) => {
+                          const active = pinnedTZs.includes(z.tz);
+                          return (
+                            <button
+                              key={z.tz}
+                              type="button"
+                              className={`vcal-tz-menu-item ${active ? "active" : ""}`}
+                              onClick={() => togglePinnedTZ(z.tz)}
+                            >
+                              <span>{z.label}</span>
+                              {active && <span>✓</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="vcal-day-headers"
+                  style={{ gridTemplateColumns: `repeat(${visibleDays.length}, minmax(0, 1fr))` }}
+                >
+                  {visibleDays.map((d) => {
+                    const ymd = formatDayYMD(d.year, d.month, d.day);
+                    const isToday = ymd === todayYMD;
+                    const wd = new Date(Date.UTC(d.year, d.month, d.day, 12)).getUTCDay();
+                    return (
+                      <div key={ymd} className={`vcal-day-head ${isToday ? "today" : ""}`}>
+                        <span className="vcal-day-wd">{WEEKDAY_SHORT[wd]}</span>
+                        <span className="vcal-day-num">{d.day}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* All-day events strip */}
+              <div className="vcal-allday-row">
+                <div
+                  className="vcal-allday-gutter"
+                  style={{ width: gutterZones.length * 54 }}
+                >
+                  all-day
+                </div>
+                <div
+                  className="vcal-allday-cols"
+                  style={{ gridTemplateColumns: `repeat(${visibleDays.length}, minmax(0, 1fr))` }}
+                >
+                  {visibleDays.map((d) => {
+                    const ymd = formatDayYMD(d.year, d.month, d.day);
+                    const dStart = Date.UTC(d.year, d.month, d.day, 0, 0, 0) / 1000;
+                    const dEnd = Date.UTC(d.year, d.month, d.day + 1, 0, 0, 0) / 1000;
+                    const allDayEvs = visibleEvents.filter(
+                      (ev) => ev.all_day && ev.start_utc < dEnd && ev.end_utc > dStart,
+                    );
+                    return (
+                      <div key={ymd} className="vcal-allday-cell">
+                        {allDayEvs.map((ev) => {
+                          const color = calById.get(ev.calendar_id)?.color || "#14b8a6";
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              className="vcal-allday-chip"
+                              style={{ borderLeftColor: color }}
+                              onClick={() => setInspected(ev)}
+                            >
+                              {ev.title}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Scrollable 24-hour time grid */}
+              <div className="vcal-scroll-body" ref={scrollBodyRef}>
+                <div className="vcal-grid-inner" style={{ height: 24 * HOUR_HEIGHT }}>
+                  {/* Multi-timezone hour labels */}
+                  <div className="vcal-gutter" style={{ width: gutterZones.length * 54 }}>
+                    {HOURS.map((h) => (
+                      <div key={h} className="vcal-gutter-row" style={{ height: HOUR_HEIGHT }}>
+                        {gutterZones.map((tz) => (
+                          <span key={tz} className={`vcal-gutter-lbl ${tz === primaryTZ ? "primary" : ""}`}>
+                            {h === 0 ? "" : formatHourInTZ(gutterRefDayUTC + h * 3600, tz, hour12)}
+                          </span>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Interactive day columns */}
+                  <div
+                    ref={gridColsRef}
+                    className="vcal-cols"
+                    style={{ gridTemplateColumns: `repeat(${visibleDays.length}, minmax(0, 1fr))` }}
+                  >
+                    {visibleDays.map((d, dayIdx) => {
+                      const ymd = formatDayYMD(d.year, d.month, d.day);
+                      const isToday = ymd === todayYMD;
+                      const dayStartUTC = zonedWallTimeToUTC(d.year, d.month, d.day, 0, 0, primaryTZ);
+                      const dayEndUTC = zonedWallTimeToUTC(d.year, d.month, d.day + 1, 0, 0, primaryTZ);
+                      const timedEvents = visibleEvents.filter(
+                        (ev) => !ev.all_day && ev.start_utc < dayEndUTC && ev.end_utc > dayStartUTC,
+                      );
+                      const positioned = layoutDayEvents(timedEvents, dayStartUTC, dayEndUTC);
+                      const dayPickedSlots = slotsMode
+                        ? pickedSlots.filter((s) => s.start_utc < dayEndUTC && s.end_utc > dayStartUTC)
+                        : [];
+
+                      return (
+                        <div
+                          key={ymd}
+                          className={`vcal-col ${isToday ? "today" : ""}`}
+                          onPointerDown={(e) => {
+                            if (e.button !== 0) return;
+                            if ((e.target as HTMLElement).closest(".vcal-event")) return;
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const startMin = snap15(((e.clientY - rect.top) / HOUR_HEIGHT) * 60);
+                            setDrag({
+                              kind: "create",
+                              dayIndex: dayIdx,
+                              startMin,
+                              currentMin: startMin + 30,
+                              originClientX: e.clientX,
+                              originClientY: e.clientY,
+                              moved: false,
+                            });
+                          }}
+                        >
+                          {/* Hour grid lines */}
+                          {HOURS.map((h) => (
+                            <div key={h} className="vcal-hour-cell" style={{ height: HOUR_HEIGHT }} />
+                          ))}
+
+                          {/* Live current-time red/teal bar */}
+                          {isToday && (
+                            <div className="vcal-now-line" style={{ top: nowLineTopPx }}>
+                              <span className="vcal-now-dot" />
+                            </div>
+                          )}
+
+                          {/* Picked Slots overlay blocks */}
+                          {dayPickedSlots.map((sl) => {
+                            const sMin = Math.max(0, (sl.start_utc - dayStartUTC) / 60);
+                            const durMin = Math.max(15, (sl.end_utc - sl.start_utc) / 60);
+                            return (
+                              <div
+                                key={`${sl.start_utc}-${sl.end_utc}`}
+                                className="vcal-slot-overlay"
+                                style={{
+                                  top: (sMin / 60) * HOUR_HEIGHT,
+                                  height: (durMin / 60) * HOUR_HEIGHT - 2,
+                                }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPickedSlots((prev) => prev.filter((x) => x.start_utc !== sl.start_utc));
+                                }}
+                                title="Click to remove offered slot"
+                              >
+                                <span>Offered · {formatClock(sl.start_utc, primaryTZ, hour12)}</span>
+                                <span>&times;</span>
+                              </div>
+                            );
+                          })}
+
+                          {/* Drag-to-create preview */}
+                          {drag?.kind === "create" && drag.dayIndex === dayIdx && (
+                            <div
+                              className={`vcal-drag-preview ${slotsMode ? "slots" : ""}`}
+                              style={{
+                                top: (Math.min(drag.startMin, drag.currentMin) / 60) * HOUR_HEIGHT,
+                                height:
+                                  (Math.max(15, Math.abs(drag.currentMin - drag.startMin)) / 60) *
+                                  HOUR_HEIGHT,
+                              }}
+                            >
+                              {minToHHMM(Math.min(drag.startMin, drag.currentMin))} –{" "}
+                              {minToHHMM(
+                                Math.max(
+                                  Math.min(drag.startMin, drag.currentMin) + 15,
+                                  Math.max(drag.startMin, drag.currentMin),
+                                ),
+                              )}
+                            </div>
+                          )}
+
+                          {/* Drag-to-move ghost */}
+                          {drag?.kind === "move" && drag.moved && drag.dayIndex === dayIdx && drag.event && (
+                            <div
+                              className="vcal-drag-preview"
+                              style={{
+                                top: (drag.currentMin / 60) * HOUR_HEIGHT,
+                                height: ((drag.durationMin || 30) / 60) * HOUR_HEIGHT,
+                              }}
+                            >
+                              {drag.event.title}
+                            </div>
+                          )}
+
+                          {/* Rendered calendar event cards */}
+                          {positioned.map(({ event: ev, topPx, heightPx, col, totalCols }) => {
+                            const color = calById.get(ev.calendar_id)?.color || "#14b8a6";
+                            const isResizing = drag?.kind === "resize" && drag.event?.id === ev.id && drag.moved;
+                            let displayHeight = heightPx;
+                            if (isResizing && drag) {
+                              const sp = getZonedParts(ev.start_utc, primaryTZ);
+                              const sMin = sp.hour * 60 + sp.minute;
+                              displayHeight = Math.max(20, ((Math.max(15, drag.currentMin - sMin)) / 60) * HOUR_HEIGHT - 2);
+                            }
+                            const declined = ev.rsvp_status === "declined";
+                            return (
+                              <div
+                                key={ev.id}
+                                className={`vcal-event ${declined ? "declined" : ""} ${ev.busy === "free" ? "free" : ""}`}
+                                style={{
+                                  top: topPx,
+                                  height: displayHeight,
+                                  left: `calc(${(col / totalCols) * 100}% + 2px)`,
+                                  width: `calc(${(1 / totalCols) * 100}% - 4px)`,
+                                  borderLeftColor: color,
+                                  background: `color-mix(in srgb, ${color} 15%, var(--bg-surface))`,
+                                }}
+                                onPointerDown={(e) => {
+                                  if (e.button !== 0) return;
+                                  if ((e.target as HTMLElement).classList.contains("vcal-resize-handle")) return;
+                                  e.stopPropagation();
+                                  const sp = getZonedParts(ev.start_utc, primaryTZ);
+                                  const sMin = sp.hour * 60 + sp.minute;
+                                  const rect = gridColsRef.current?.getBoundingClientRect();
+                                  const cursorMin = rect ? snap15(((e.clientY - rect.top) / HOUR_HEIGHT) * 60) : sMin;
+                                  setDrag({
+                                    kind: "move",
+                                    dayIndex: dayIdx,
+                                    startMin: sMin,
+                                    currentMin: sMin,
+                                    originClientX: e.clientX,
+                                    originClientY: e.clientY,
+                                    moved: false,
+                                    event: ev,
+                                    durationMin: Math.max(15, Math.round((ev.end_utc - ev.start_utc) / 60)),
+                                    offsetMin: Math.max(0, cursorMin - sMin),
+                                  });
+                                }}
+                              >
+                                <div className="vcal-event-title">{ev.title}</div>
+                                {displayHeight >= 34 && (
+                                  <div className="vcal-event-meta">
+                                    <span>
+                                      {formatClock(ev.start_utc, primaryTZ, hour12)}
+                                      {ev.location ? ` · ${ev.location}` : ""}
+                                    </span>
+                                    {ev.meeting_url && <span className="vcal-event-video">Video</span>}
+                                  </div>
+                                )}
+                                <div
+                                  className="vcal-resize-handle"
+                                  onPointerDown={(e) => {
+                                    if (e.button !== 0) return;
+                                    e.stopPropagation();
+                                    const ep = getZonedParts(ev.end_utc, primaryTZ);
+                                    const eMin = ep.hour * 60 + ep.minute;
+                                    setDrag({
+                                      kind: "resize",
+                                      dayIndex: dayIdx,
+                                      startMin: eMin,
+                                      currentMin: eMin,
+                                      originClientX: e.clientX,
+                                      originClientY: e.clientY,
+                                      moved: false,
+                                      event: ev,
+                                    });
+                                  }}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right rail: Slots snippet (when S is ON) + Calendar visibility toggles */}
+        {showRail && (
+          <aside className="vcal-rail">
+            {slotsMode ? (
+              <div className="vcal-rail-section">
+                <div className="vcal-rail-head">
+                  <strong>Email Slots</strong>
+                  {pickedSlots.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setPickedSlots([])}
+                    >
+                      Clear ({pickedSlots.length})
+                    </button>
+                  )}
+                </div>
+                {eventTypes.length > 0 && (
+                  <select
+                    className="input"
+                    value={slotsETId}
+                    onChange={(e) => setSlotsETId(e.target.value)}
+                  >
+                    {eventTypes.map((et) => (
+                      <option key={et.id} value={et.id}>
+                        {et.name} ({et.duration_min}m)
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {pickedSlots.length === 0 ? (
+                  <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+                    Drag across open gaps on your calendar to offer one-click bookable times.
+                  </p>
+                ) : (
+                  <>
+                    <pre className="vcal-snippet-box">{formattedSnippet || "Formatting…"}</pre>
+                    <Button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(formattedSnippet).catch(() => {});
+                        setCopiedSnippet(true);
+                        window.setTimeout(() => setCopiedSnippet(false), 1600);
+                      }}
+                    >
+                      {copiedSnippet ? "Copied snippet!" : "Copy for email"}
+                    </Button>
+                  </>
+                )}
+              </div>
+            ) : null}
+
+            <div className="vcal-rail-section">
+              <div className="vcal-rail-head">
+                <strong>Calendars</strong>
+                <button
+                  type="button"
+                  className="vcal-rail-link"
+                  onClick={() => onSwitchTab("calendars")}
+                >
+                  Manage
+                </button>
+              </div>
+              <div className="vcal-cal-list">
+                {allCalendars.map((c) => {
+                  const visible = !hiddenCalIds[c.id];
+                  return (
+                    <label key={c.id} className="vcal-cal-toggle">
+                      <input
+                        type="checkbox"
+                        checked={visible}
+                        onChange={() => toggleCalVisibility(c.id)}
+                      />
+                      <span className="vcal-cal-swatch" style={{ background: c.color }} />
+                      <span className="vcal-cal-name">{c.name}</span>
+                      <span className="vcal-cal-src">{c.source}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="vcal-rail-section vcal-shortcuts-box">
+              <div className="vcal-rail-head">
+                <strong>Shortcuts</strong>
+              </div>
+              <div className="vcal-kbd-list">
+                <div><span>Quick create</span><kbd className="kbd">C</kbd></div>
+                <div><span>Slots overlay</span><kbd className="kbd">S</kbd></div>
+                <div><span>Today</span><kbd className="kbd">T</kbd></div>
+                <div><span>Prev / Next</span><span><kbd className="kbd">K</kbd> <kbd className="kbd">J</kbd></span></div>
+                <div><span>Day / Week / Month</span><span><kbd className="kbd">D</kbd> <kbd className="kbd">W</kbd> <kbd className="kbd">M</kbd></span></div>
+                <div><span>Command palette</span><kbd className="kbd">⌘K</kbd></div>
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Natural-language Quick Create Modal (C) */}
+      {quickOpen && (
+        <div className="vcal-modal-backdrop" onClick={() => setQuickOpen(false)}>
+          <form className="vcal-modal vcal-quick-modal" onSubmit={submitQuickCreate} onClick={(e) => e.stopPropagation()}>
+            <div className="vcal-modal-head">
+              <strong>Quick create event</strong>
+              <kbd className="kbd">ESC</kbd>
+            </div>
+            <input
+              ref={quickInputRef}
+              className="input vcal-quick-input"
+              placeholder='e.g. "Coffee with Alex tomorrow 2pm 45m" or "Standup Thu 9:30am weekly"'
+              value={quickText}
+              onChange={(e) => setQuickText(e.target.value)}
+            />
+            <div className="vcal-quick-preview">
+              <div>
+                <strong>{parsedQuick.title}</strong>
+              </div>
+              <div className="muted mono" style={{ fontSize: 11.5 }}>
+                {parsedQuick.allDay
+                  ? `All day · ${new Date(parsedQuick.startUTC * 1000).toISOString().slice(0, 10)}`
+                  : `${new Date(parsedQuick.startUTC * 1000).toLocaleString(undefined, {
+                      timeZone: primaryTZ,
+                      weekday: "short",
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                      hour12,
+                    })} – ${formatClock(parsedQuick.endUTC, primaryTZ, hour12)} (${shortTZLabel(primaryTZ)})`}
+                {parsedQuick.rrule ? ` · ${parsedQuick.rrule}` : ""}
+              </div>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <select
+                className="input"
+                style={{ width: 210 }}
+                value={quickCalId}
+                onChange={(e) => setQuickCalId(e.target.value)}
+              >
+                {allCalendars.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.source})
+                  </option>
+                ))}
+              </select>
+              <div style={{ display: "flex", gap: 8 }}>
+                <Button className="btn btn-sm" type="button" onClick={() => setQuickOpen(false)}>
+                  Cancel
+                </Button>
+                <Button className="btn btn-sm btn-primary" type="submit" disabled={!quickText.trim()}>
+                  Create event ↵
+                </Button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Command Palette Modal (Cmd+K) */}
+      {cmdOpen && (
+        <div className="vcal-modal-backdrop" onClick={() => setCmdOpen(false)}>
+          <div className="vcal-modal vcal-cmd-modal" onClick={(e) => e.stopPropagation()}>
+            <input
+              ref={cmdInputRef}
+              className="input vcal-quick-input"
+              placeholder="Type a command…"
+              value={cmdQuery}
+              onChange={(e) => setCmdQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && cmdItems[0]) {
+                  e.preventDefault();
+                  setCmdOpen(false);
+                  cmdItems[0].run();
+                }
+              }}
+            />
+            <div className="vcal-cmd-list">
+              {cmdItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="vcal-cmd-item"
+                  onClick={() => {
+                    setCmdOpen(false);
+                    item.run();
+                  }}
+                >
+                  <span>{item.label}</span>
+                  {item.kbd && <kbd className="kbd">{item.kbd}</kbd>}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Event Inspector Modal */}
+      {inspected && (
+        <div className="vcal-modal-backdrop" onClick={() => setInspected(null)}>
+          <div className="vcal-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="vcal-modal-head">
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <span
+                  className="vcal-cal-swatch"
+                  style={{ background: calById.get(inspected.calendar_id)?.color || "#14b8a6" }}
+                />
+                <strong style={{ fontSize: 15, overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {inspected.title}
+                </strong>
+              </div>
+              <button type="button" className="alert-dismiss" onClick={() => setInspected(null)}>
+                &times;
+              </button>
+            </div>
+
+            <div className="stack" style={{ gap: 8, fontSize: 13 }}>
+              <div className="mono muted" style={{ fontSize: 12 }}>
+                {inspected.all_day
+                  ? `All day · ${new Date(inspected.start_utc * 1000).toISOString().slice(0, 10)}`
+                  : `${new Date(inspected.start_utc * 1000).toLocaleString(undefined, {
+                      timeZone: primaryTZ,
+                      weekday: "short",
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                      hour12,
+                    })} – ${formatClock(inspected.end_utc, primaryTZ, hour12)} (${primaryTZ})`}
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <span className="badge">{calById.get(inspected.calendar_id)?.name || inspected.calendar_source}</span>
+                {inspected.recurring && <span className="badge">Recurring</span>}
+                {inspected.busy === "free" && <span className="badge">Free</span>}
+              </div>
+              {inspected.meeting_url && (
+                <div>
+                  <a
+                    href={inspected.meeting_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-sm btn-primary"
+                    style={{ textDecoration: "none", display: "inline-flex" }}
+                  >
+                    Join video meeting &rarr;
+                  </a>
+                </div>
+              )}
+              {inspected.location && (
+                <div><span className="muted">Location:</span> {inspected.location}</div>
+              )}
+              {inspected.description && (
+                <p style={{ margin: 0, color: "var(--text-secondary)", whiteSpace: "pre-wrap" }}>
+                  {inspected.description}
+                </p>
+              )}
+              {inspected.attendees && inspected.attendees.length > 0 && (
+                <div>
+                  <div className="field-label">Attendees</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {inspected.attendees.map((a) => (
+                      <span key={a.email} className="badge">
+                        {a.name || a.email} {a.rsvp ? `(${a.rsvp})` : ""}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* RSVP controls */}
+              <div style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
+                <span className="muted" style={{ fontSize: 12 }}>Going?</span>
+                {(["accepted", "tentative", "declined"] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`btn btn-sm ${inspected.rsvp_status === st ? "btn-primary" : ""}`}
+                    onClick={() => handleRSVP(inspected, st)}
+                  >
+                    {st === "accepted" ? "Yes" : st === "tentative" ? "Maybe" : "No"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, paddingTop: 12, borderTop: "1px solid var(--border)", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: 6 }}>
+                {inspected.recurring && inspected.calendar_source === "native" && (
+                  <Button className="btn btn-sm btn-danger" onClick={() => handleDelete(inspected, true)}>
+                    Delete this occurrence
+                  </Button>
+                )}
+                <Button className="btn btn-sm btn-danger" onClick={() => handleDelete(inspected, false)}>
+                  {inspected.recurring ? "Delete series" : "Delete"}
+                </Button>
+              </div>
+              <Button className="btn btn-sm" onClick={() => openEditDraft(inspected)}>
+                Edit event
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full Event Create / Edit Modal */}
+      {draft && (
+        <div className="vcal-modal-backdrop" onClick={() => setDraft(null)}>
+          <form className="vcal-modal" onSubmit={submitDraftModal} onClick={(e) => e.stopPropagation()}>
+            <div className="vcal-modal-head">
+              <strong>{draft.mode === "create" ? "New event" : "Edit event"}</strong>
+              <button type="button" className="alert-dismiss" onClick={() => setDraft(null)}>
+                &times;
+              </button>
+            </div>
+            <div className="stack" style={{ gap: 10 }}>
+              <div>
+                <label className="field-label">Title</label>
+                <input
+                  className="input"
+                  required
+                  autoFocus
+                  placeholder="Meeting title"
+                  value={draft.title}
+                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                />
+              </div>
+              <div className="grid-2" style={{ gap: 10 }}>
+                <div>
+                  <label className="field-label">Calendar</label>
+                  <select
+                    className="input"
+                    disabled={draft.mode === "edit"}
+                    value={draft.calendarId}
+                    onChange={(e) => setDraft({ ...draft, calendarId: e.target.value })}
+                  >
+                    {allCalendars.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.source})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="field-label">Date</label>
+                  <input
+                    className="input mono"
+                    type="date"
+                    required
+                    value={draft.dateStr}
+                    onChange={(e) => setDraft({ ...draft, dateStr: e.target.value })}
+                  />
+                </div>
+              </div>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12.5, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={draft.allDay}
+                  onChange={(e) => setDraft({ ...draft, allDay: e.target.checked })}
+                />
+                All-day event
+              </label>
+              {!draft.allDay && (
+                <div className="grid-2" style={{ gap: 10 }}>
+                  <div>
+                    <label className="field-label">Start ({shortTZLabel(primaryTZ)})</label>
+                    <input
+                      className="input mono"
+                      type="time"
+                      value={draft.startTime}
+                      onChange={(e) => setDraft({ ...draft, startTime: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">End ({shortTZLabel(primaryTZ)})</label>
+                    <input
+                      className="input mono"
+                      type="time"
+                      value={draft.endTime}
+                      onChange={(e) => setDraft({ ...draft, endTime: e.target.value })}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="grid-2" style={{ gap: 10 }}>
+                <div>
+                  <label className="field-label">Repeat</label>
+                  <select
+                    className="input"
+                    value={draft.rrule}
+                    onChange={(e) => setDraft({ ...draft, rrule: e.target.value })}
+                  >
+                    <option value="">Does not repeat</option>
+                    <option value="FREQ=DAILY">Daily</option>
+                    <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">Every weekday (Mon–Fri)</option>
+                    <option value="FREQ=WEEKLY">Weekly</option>
+                    <option value="FREQ=MONTHLY">Monthly</option>
+                    <option value="FREQ=YEARLY">Yearly</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="field-label">Show as</label>
+                  <select
+                    className="input"
+                    value={draft.busy}
+                    onChange={(e) => setDraft({ ...draft, busy: e.target.value === "free" ? "free" : "busy" })}
+                  >
+                    <option value="busy">Busy (blocks booking slots)</option>
+                    <option value="free">Free (does not block slots)</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid-2" style={{ gap: 10 }}>
+                <div>
+                  <label className="field-label">Location</label>
+                  <input
+                    className="input"
+                    placeholder="Office, Zoom, or address"
+                    value={draft.location}
+                    onChange={(e) => setDraft({ ...draft, location: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Video link (optional)</label>
+                  <input
+                    className="input mono"
+                    type="url"
+                    placeholder="https://meet.google.com/..."
+                    value={draft.meetingUrl}
+                    onChange={(e) => setDraft({ ...draft, meetingUrl: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="field-label">Description</label>
+                <textarea
+                  className="input"
+                  rows={2}
+                  value={draft.description}
+                  onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                />
+              </div>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 8 }}>
+              <Button className="btn btn-sm" type="button" onClick={() => setDraft(null)}>
+                Cancel
+              </Button>
+              <Button className="btn btn-sm btn-primary" type="submit">
+                {draft.mode === "create" ? "Create event" : "Save changes"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

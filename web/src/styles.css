@@ -1464,3 +1464,821 @@ html[data-theme="light"] .slot-cell {
 .public-back-link:hover {
   color: var(--pub-text);
 }
+
+/* ============================================================
+   Vimcal-Style Keyboard-First Calendar Canvas (CalendarTab)
+   ============================================================ */
+
+.vcal-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-app);
+  user-select: none;
+}
+
+.vcal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-app);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.vcal-tb-left,
+.vcal-tb-center,
+.vcal-tb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vcal-steppers {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.vcal-icon-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vcal-icon-btn:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-period-title {
+  margin: 0 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.vcal-upnext {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.vcal-upnext-when {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.vcal-upnext-title {
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-join-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.vcal-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vcal-canvas {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcal-slots-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent-border);
+  color: var(--text-primary);
+}
+
+.vcal-timegrid-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.vcal-head-row {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+
+.vcal-gutter-head {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-around;
+  padding: 6px 4px;
+  border-right: 1px solid var(--border);
+}
+
+.vcal-tz-col-head {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+}
+
+.vcal-tz-add-wrap {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+}
+
+.vcal-tz-add-btn {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vcal-tz-add-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.vcal-tz-menu {
+  position: absolute;
+  top: 22px;
+  left: 0;
+  width: 210px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  padding: 6px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-tz-menu-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  padding: 4px 6px;
+}
+
+.vcal-tz-menu-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vcal-tz-menu-item:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-tz-menu-item.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.vcal-day-headers {
+  flex: 1;
+  display: grid;
+}
+
+.vcal-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 6px;
+  border-right: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.vcal-day-head:last-child {
+  border-right: none;
+}
+
+.vcal-day-wd {
+  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--text-tertiary);
+  letter-spacing: 0.04em;
+}
+
+.vcal-day-num {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vcal-day-head.today .vcal-day-num {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+}
+
+.vcal-allday-row {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-app);
+  flex-shrink: 0;
+  min-height: 28px;
+}
+
+.vcal-allday-gutter {
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 6px;
+}
+
+.vcal-allday-cols {
+  flex: 1;
+  display: grid;
+}
+
+.vcal-allday-cell {
+  border-right: 1px solid var(--border);
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-allday-cell:last-child {
+  border-right: none;
+}
+
+.vcal-allday-chip {
+  border: none;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-scroll-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  position: relative;
+}
+
+.vcal-grid-inner {
+  display: flex;
+  position: relative;
+}
+
+.vcal-gutter {
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.vcal-gutter-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-around;
+  padding: 0 3px;
+  box-sizing: border-box;
+}
+
+.vcal-gutter-lbl {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  transform: translateY(-7px);
+}
+
+.vcal-gutter-lbl.primary {
+  color: var(--text-secondary);
+}
+
+.vcal-cols {
+  flex: 1;
+  display: grid;
+  position: relative;
+}
+
+.vcal-col {
+  position: relative;
+  border-right: 1px solid var(--border);
+  cursor: crosshair;
+}
+
+.vcal-col:last-child {
+  border-right: none;
+}
+
+.vcal-col.today {
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
+}
+
+.vcal-hour-cell {
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
+}
+
+.vcal-now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #ef4444;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.vcal-now-dot {
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ef4444;
+}
+
+.vcal-event {
+  position: absolute;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  padding: 3px 6px 5px;
+  overflow: hidden;
+  cursor: grab;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  transition: box-shadow 100ms ease, filter 100ms ease;
+}
+
+.vcal-event:hover {
+  z-index: 9;
+  box-shadow: var(--shadow-sm);
+  filter: brightness(1.06);
+}
+
+.vcal-event.declined {
+  opacity: 0.48;
+  text-decoration: line-through;
+}
+
+.vcal-event.free {
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.vcal-event-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-event-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.vcal-event-video {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.vcal-resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.vcal-drag-preview {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border: 1px dashed var(--accent);
+  color: var(--text-primary);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 7px;
+  z-index: 14;
+  pointer-events: none;
+}
+
+.vcal-slot-overlay {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent-solid) 28%, var(--bg-surface));
+  border: 1.5px solid var(--accent);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  cursor: pointer;
+  z-index: 10;
+}
+
+/* Month View */
+.vcal-month-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.vcal-month-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.vcal-month-wd {
+  text-align: center;
+  padding: 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-tertiary);
+}
+
+.vcal-month-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: repeat(6, minmax(96px, 1fr));
+  overflow-y: auto;
+}
+
+.vcal-month-cell {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.vcal-month-cell:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-month-cell.outside {
+  opacity: 0.45;
+}
+
+.vcal-month-daynum {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.vcal-month-cell.today .vcal-month-daynum span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+}
+
+.vcal-month-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vcal-month-pill {
+  border: none;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-month-more {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  padding-left: 4px;
+}
+
+/* Right rail */
+.vcal-rail {
+  width: 252px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+}
+
+.vcal-rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vcal-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.vcal-rail-link {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.vcal-cal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vcal-cal-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 3px 4px;
+  border-radius: 5px;
+}
+
+.vcal-cal-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-cal-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.vcal-cal-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-cal-src {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.vcal-snippet-box {
+  margin: 0;
+  padding: 10px;
+  border-radius: 7px;
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+  max-height: 180px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.vcal-shortcuts-box {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.vcal-kbd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.vcal-kbd-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Modals (Quick create, Command palette, Inspector, Editor) */
+.vcal-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 72px 16px 24px;
+  z-index: 80;
+  user-select: text;
+}
+
+.vcal-modal {
+  width: 100%;
+  max-width: 480px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vcal-quick-modal,
+.vcal-cmd-modal {
+  max-width: 540px;
+}
+
+.vcal-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vcal-quick-input {
+  font-size: 14.5px;
+  padding: 10px 12px;
+}
+
+.vcal-quick-preview {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vcal-cmd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.vcal-cmd-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.vcal-cmd-item:hover {
+  background: var(--bg-hover);
+}
+
+@media (max-width: 900px) {
+  .vcal-rail {
+    display: none;
+  }
+}
