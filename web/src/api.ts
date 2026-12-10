@@ -92,6 +92,19 @@ export interface ResourceItem {
   timezone: string;
 }
 
+export interface NativeCalendarItem {
+  id: string;
+  account_id: string;
+  name: string;
+  color: string;
+  timezone: string;
+  is_default: boolean;
+  visible: boolean;
+  check_conflicts: boolean;
+  feed_token: string;
+  feed_url: string;
+}
+
 export interface CalendarItem {
   id: string;
   connection_id: string;

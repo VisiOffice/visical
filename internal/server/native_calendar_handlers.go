@@ -1,0 +1,701 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/mail"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/VisiOffice/visical/internal/auth"
+	"github.com/VisiOffice/visical/internal/calrrule"
+	"github.com/VisiOffice/visical/internal/core"
+	"github.com/VisiOffice/visical/internal/notify"
+	"github.com/VisiOffice/visical/internal/store"
+)
+
+var hexColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func (s *Server) formatNativeCalendarResp(cal store.NativeCalendar) map[string]any {
+	return map[string]any{
+		"id":              cal.ID,
+		"account_id":      cal.AccountID,
+		"name":            cal.Name,
+		"color":           cal.Color,
+		"timezone":        cal.Timezone,
+		"is_default":      cal.IsDefault,
+		"visible":         cal.Visible,
+		"check_conflicts": cal.CheckConflicts,
+		"feed_token":      cal.FeedToken,
+		"feed_url":        fmt.Sprintf("%s/api/v1/public/feeds/%s.ics", s.cfg.PublicURL, cal.FeedToken),
+		"created_at":      cal.CreatedAt,
+		"updated_at":      cal.UpdatedAt,
+	}
+}
+
+func (s *Server) nativeBusyIntervals(ctx context.Context, accountID string, startUTC, endUTC time.Time) ([]core.Interval, error) {
+	cals, err := s.store.ListNativeCalendars(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	if len(cals) == 0 {
+		return nil, nil
+	}
+	checked := make(map[string]bool, len(cals))
+	for _, c := range cals {
+		if c.CheckConflicts {
+			checked[c.ID] = true
+		}
+	}
+	if len(checked) == 0 {
+		return nil, nil
+	}
+
+	events, err := s.store.ListCalendarEventsInRange(ctx, accountID, "", startUTC.Unix(), endUTC.Unix())
+	if err != nil {
+		return nil, err
+	}
+	var busy []core.Interval
+	for _, ev := range events {
+		if ev.CalendarSource != "native" || !checked[ev.CalendarID] {
+			continue
+		}
+		if ev.Status == "cancelled" || ev.Busy == "free" || ev.RSVPStatus == "declined" {
+			continue
+		}
+		insts, err := calrrule.Expand(ev.StartUTC, ev.EndUTC, ev.Timezone, ev.RRule, ev.ExDates, startUTC.Unix(), endUTC.Unix())
+		if err != nil {
+			continue
+		}
+		for _, inst := range insts {
+			busy = append(busy, core.Interval{StartUTC: inst.StartUTC, EndUTC: inst.EndUTC})
+		}
+	}
+	return busy, nil
+}
+
+func (s *Server) allBusyIntervals(ctx context.Context, ownerType, ownerID string, startUTC, endUTC time.Time) ([]core.Interval, error) {
+	if ownerType != store.OwnerAccount {
+		return nil, nil
+	}
+	var out []core.Interval
+	if s.cal != nil {
+		ext, err := s.cal.FetchBusy(ctx, ownerID, startUTC, endUTC)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ext...)
+	}
+	nativeBusy, err := s.nativeBusyIntervals(ctx, ownerID, startUTC, endUTC)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, nativeBusy...)
+	return out, nil
+}
+
+func (s *Server) handleListNativeCalendars(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	if _, err := s.store.EnsureDefaultNativeCalendar(r.Context(), p.Account.ID, p.Account.Timezone); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	cals, err := s.store.ListNativeCalendars(r.Context(), p.Account.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	items := make([]map[string]any, 0, len(cals))
+	for _, c := range cals {
+		items = append(items, s.formatNativeCalendarResp(c))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"native_calendars": items})
+}
+
+func (s *Server) handleCreateNativeCalendar(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		Name           string `json:"name"`
+		Color          string `json:"color"`
+		Timezone       string `json:"timezone"`
+		Visible        *bool  `json:"visible"`
+		CheckConflicts *bool  `json:"check_conflicts"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "name required")
+		return
+	}
+	tz := strings.TrimSpace(in.Timezone)
+	if tz == "" {
+		tz = p.Account.Timezone
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid timezone")
+		return
+	}
+	color := strings.TrimSpace(in.Color)
+	if color == "" {
+		color = "#14b8a6"
+	} else if !hexColorPattern.MatchString(color) {
+		writeErr(w, http.StatusBadRequest, "color must be a 6-digit hex value")
+		return
+	}
+	vis := true
+	if in.Visible != nil {
+		vis = *in.Visible
+	}
+	chk := true
+	if in.CheckConflicts != nil {
+		chk = *in.CheckConflicts
+	}
+
+	existing, _ := s.store.ListNativeCalendars(r.Context(), p.Account.ID)
+	cal := &store.NativeCalendar{
+		AccountID:      p.Account.ID,
+		Name:           name,
+		Color:          color,
+		Timezone:       tz,
+		IsDefault:      len(existing) == 0,
+		Visible:        vis,
+		CheckConflicts: chk,
+	}
+	if err := s.store.CreateNativeCalendar(r.Context(), cal, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, s.formatNativeCalendarResp(*cal))
+}
+
+func (s *Server) handleUpdateNativeCalendar(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	cal, err := s.store.GetNativeCalendarByID(r.Context(), r.PathValue("id"))
+	if err != nil || cal.AccountID != p.Account.ID {
+		writeErr(w, http.StatusNotFound, "native calendar not found")
+		return
+	}
+	var in struct {
+		Name            *string `json:"name"`
+		Color           *string `json:"color"`
+		Timezone        *string `json:"timezone"`
+		Visible         *bool   `json:"visible"`
+		CheckConflicts  *bool   `json:"check_conflicts"`
+		RotateFeedToken bool    `json:"rotate_feed_token"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.Name != nil {
+		n := strings.TrimSpace(*in.Name)
+		if n == "" {
+			writeErr(w, http.StatusBadRequest, "name cannot be empty")
+			return
+		}
+		cal.Name = n
+	}
+	if in.Color != nil {
+		c := strings.TrimSpace(*in.Color)
+		if !hexColorPattern.MatchString(c) {
+			writeErr(w, http.StatusBadRequest, "color must be a 6-digit hex value")
+			return
+		}
+		cal.Color = c
+	}
+	if in.Timezone != nil {
+		tz := strings.TrimSpace(*in.Timezone)
+		if _, err := time.LoadLocation(tz); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid timezone")
+			return
+		}
+		cal.Timezone = tz
+	}
+	if in.Visible != nil {
+		cal.Visible = *in.Visible
+	}
+	if in.CheckConflicts != nil {
+		cal.CheckConflicts = *in.CheckConflicts
+	}
+	if in.RotateFeedToken {
+		cal.FeedToken = "ics_" + store.NewSecretToken()[:36]
+	}
+	if err := s.store.UpdateNativeCalendar(r.Context(), cal, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.formatNativeCalendarResp(*cal))
+}
+
+func (s *Server) handleDeleteNativeCalendar(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	cal, err := s.store.GetNativeCalendarByID(r.Context(), r.PathValue("id"))
+	if err != nil || cal.AccountID != p.Account.ID {
+		writeErr(w, http.StatusNotFound, "native calendar not found")
+		return
+	}
+	if err := s.store.DeleteNativeCalendar(r.Context(), cal.ID, p.Account.ID, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+type expandedEventResp struct {
+	ID              string                `json:"id"`
+	EventID         string                `json:"event_id"`
+	CalendarSource  string                `json:"calendar_source"`
+	CalendarID      string                `json:"calendar_id"`
+	Title           string                `json:"title"`
+	Description     string                `json:"description,omitempty"`
+	Location        string                `json:"location,omitempty"`
+	MeetingURL      string                `json:"meeting_url,omitempty"`
+	StartUTC        int64                 `json:"start_utc"`
+	EndUTC          int64                 `json:"end_utc"`
+	AllDay          bool                  `json:"all_day"`
+	Timezone        string                `json:"timezone"`
+	RRule           string                `json:"rrule,omitempty"`
+	Recurring       bool                  `json:"recurring"`
+	Status          string                `json:"status"`
+	Busy            string                `json:"busy"`
+	OrganizerName   string                `json:"organizer_name,omitempty"`
+	OrganizerEmail  string                `json:"organizer_email,omitempty"`
+	Attendees       []store.EventAttendee `json:"attendees"`
+	RSVPStatus      string                `json:"rsvp_status"`
+	BookingID       string                `json:"booking_id,omitempty"`
+}
+
+func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	now := s.nowFunc()
+	rangeStart, err := parseTimeParam(r.URL.Query().Get("start"), now.Truncate(24*time.Hour))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid start parameter (RFC3339 or unix seconds)")
+		return
+	}
+	rangeEnd, err := parseTimeParam(r.URL.Query().Get("end"), rangeStart.Add(31*24*time.Hour))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid end parameter (RFC3339 or unix seconds)")
+		return
+	}
+	if !rangeEnd.After(rangeStart) || rangeEnd.Sub(rangeStart) > 366*24*time.Hour {
+		writeErr(w, http.StatusBadRequest, "range must be positive and at most 366 days")
+		return
+	}
+
+	calID := strings.TrimSpace(r.URL.Query().Get("calendar_id"))
+	rawEvents, err := s.store.ListCalendarEventsInRange(r.Context(), p.Account.ID, calID, rangeStart.Unix(), rangeEnd.Unix())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	expanded := make([]expandedEventResp, 0, len(rawEvents))
+	for _, ev := range rawEvents {
+		insts, err := calrrule.Expand(ev.StartUTC, ev.EndUTC, ev.Timezone, ev.RRule, ev.ExDates, rangeStart.Unix(), rangeEnd.Unix())
+		if err != nil {
+			continue
+		}
+		for _, inst := range insts {
+			occID := ev.ID
+			if ev.RRule != "" {
+				occID = fmt.Sprintf("%s_%d", ev.ID, inst.StartUTC)
+			}
+			expanded = append(expanded, expandedEventResp{
+				ID:             occID,
+				EventID:        ev.ID,
+				CalendarSource: ev.CalendarSource,
+				CalendarID:     ev.CalendarID,
+				Title:          ev.Title,
+				Description:    ev.Description,
+				Location:       ev.Location,
+				MeetingURL:     ev.MeetingURL,
+				StartUTC:       inst.StartUTC,
+				EndUTC:         inst.EndUTC,
+				AllDay:         ev.AllDay,
+				Timezone:       ev.Timezone,
+				RRule:          ev.RRule,
+				Recurring:      ev.RRule != "",
+				Status:         ev.Status,
+				Busy:           ev.Busy,
+				OrganizerName:  ev.OrganizerName,
+				OrganizerEmail: ev.OrganizerEmail,
+				Attendees:      ev.Attendees,
+				RSVPStatus:     ev.RSVPStatus,
+				BookingID:      ev.BookingID,
+			})
+		}
+	}
+	sort.Slice(expanded, func(i, j int) bool {
+		if expanded[i].StartUTC != expanded[j].StartUTC {
+			return expanded[i].StartUTC < expanded[j].StartUTC
+		}
+		return expanded[i].EndUTC < expanded[j].EndUTC
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"start_utc": rangeStart.Unix(),
+		"end_utc":   rangeEnd.Unix(),
+		"events":    expanded,
+	})
+}
+
+func validateEventAttendees(raw []store.EventAttendee) ([]store.EventAttendee, error) {
+	if len(raw) > 50 {
+		return nil, errors.New("at most 50 attendees allowed")
+	}
+	out := make([]store.EventAttendee, 0, len(raw))
+	seen := map[string]bool{}
+	for _, a := range raw {
+		addr, err := mail.ParseAddress(strings.TrimSpace(a.Email))
+		if err != nil {
+			return nil, fmt.Errorf("invalid attendee email %q", a.Email)
+		}
+		em := strings.ToLower(strings.TrimSpace(addr.Address))
+		if seen[em] {
+			continue
+		}
+		seen[em] = true
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			name = strings.TrimSpace(addr.Name)
+		}
+		rsvp := strings.ToLower(strings.TrimSpace(a.RSVP))
+		switch rsvp {
+		case "", "needs_action", "accepted", "tentative", "declined":
+			if rsvp == "" {
+				rsvp = "needs_action"
+			}
+		default:
+			return nil, fmt.Errorf("invalid attendee rsvp %q", a.RSVP)
+		}
+		out = append(out, store.EventAttendee{Name: name, Email: em, RSVP: rsvp})
+	}
+	return out, nil
+}
+
+func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	var in struct {
+		CalendarID  string                `json:"calendar_id"`
+		Title       string                `json:"title"`
+		Description string                `json:"description"`
+		Location    string                `json:"location"`
+		MeetingURL  string                `json:"meeting_url"`
+		StartUTC    int64                 `json:"start_utc"`
+		EndUTC      int64                 `json:"end_utc"`
+		AllDay      bool                  `json:"all_day"`
+		Timezone    string                `json:"timezone"`
+		RRule       string                `json:"rrule"`
+		Busy        string                `json:"busy"`
+		Status      string                `json:"status"`
+		Attendees   []store.EventAttendee `json:"attendees"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		writeErr(w, http.StatusBadRequest, "title required")
+		return
+	}
+	if in.StartUTC <= 0 || in.EndUTC <= in.StartUTC {
+		writeErr(w, http.StatusBadRequest, "end_utc must be after start_utc")
+		return
+	}
+	tz := strings.TrimSpace(in.Timezone)
+	if tz == "" {
+		tz = p.Account.Timezone
+	}
+	if tz == "" {
+		tz = "UTC"
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid timezone")
+		return
+	}
+	if err := calrrule.Validate(in.RRule); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	busy := strings.ToLower(strings.TrimSpace(in.Busy))
+	if busy == "" {
+		busy = "busy"
+	}
+	if busy != "busy" && busy != "free" {
+		writeErr(w, http.StatusBadRequest, "busy must be 'busy' or 'free'")
+		return
+	}
+	status := strings.ToLower(strings.TrimSpace(in.Status))
+	if status == "" {
+		status = "confirmed"
+	}
+	if status != "confirmed" && status != "tentative" {
+		writeErr(w, http.StatusBadRequest, "status must be 'confirmed' or 'tentative'")
+		return
+	}
+	atts, err := validateEventAttendees(in.Attendees)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	calID := strings.TrimSpace(in.CalendarID)
+	if calID == "" {
+		defCal, err := s.store.EnsureDefaultNativeCalendar(r.Context(), p.Account.ID, p.Account.Timezone)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		calID = defCal.ID
+	} else {
+		cal, err := s.store.GetNativeCalendarByID(r.Context(), calID)
+		if err != nil || cal.AccountID != p.Account.ID {
+			writeErr(w, http.StatusNotFound, "native calendar not found")
+			return
+		}
+	}
+
+	ev := &store.CalendarEvent{
+		AccountID:      p.Account.ID,
+		CalendarSource: "native",
+		CalendarID:     calID,
+		Title:          title,
+		Description:    strings.TrimSpace(in.Description),
+		Location:       strings.TrimSpace(in.Location),
+		MeetingURL:     strings.TrimSpace(in.MeetingURL),
+		StartUTC:       in.StartUTC,
+		EndUTC:         in.EndUTC,
+		AllDay:         in.AllDay,
+		Timezone:       tz,
+		RRule:          strings.TrimSpace(in.RRule),
+		Status:         status,
+		Busy:           busy,
+		OrganizerName:  p.Account.Name,
+		OrganizerEmail: p.Account.Email,
+		Attendees:      atts,
+		RSVPStatus:     "accepted",
+	}
+	if err := s.store.CreateCalendarEvent(r.Context(), ev, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, ev)
+}
+
+func (s *Server) handleGetEvent(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ev, err := s.store.GetCalendarEventByID(r.Context(), r.PathValue("id"))
+	if err != nil || ev.AccountID != p.Account.ID {
+		writeErr(w, http.StatusNotFound, "event not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, ev)
+}
+
+func (s *Server) handleUpdateEvent(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ev, err := s.store.GetCalendarEventByID(r.Context(), r.PathValue("id"))
+	if err != nil || ev.AccountID != p.Account.ID {
+		writeErr(w, http.StatusNotFound, "event not found")
+		return
+	}
+	var in struct {
+		CalendarID  *string                `json:"calendar_id"`
+		Title       *string                `json:"title"`
+		Description *string                `json:"description"`
+		Location    *string                `json:"location"`
+		MeetingURL  *string                `json:"meeting_url"`
+		StartUTC    *int64                 `json:"start_utc"`
+		EndUTC      *int64                 `json:"end_utc"`
+		AllDay      *bool                  `json:"all_day"`
+		Timezone    *string                `json:"timezone"`
+		RRule       *string                `json:"rrule"`
+		ExDates     *[]int64               `json:"exdates"`
+		Busy        *string                `json:"busy"`
+		Status      *string                `json:"status"`
+		Attendees   *[]store.EventAttendee `json:"attendees"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if in.CalendarID != nil {
+		cal, err := s.store.GetNativeCalendarByID(r.Context(), strings.TrimSpace(*in.CalendarID))
+		if err != nil || cal.AccountID != p.Account.ID {
+			writeErr(w, http.StatusNotFound, "native calendar not found")
+			return
+		}
+		ev.CalendarID = cal.ID
+	}
+	if in.Title != nil {
+		t := strings.TrimSpace(*in.Title)
+		if t == "" {
+			writeErr(w, http.StatusBadRequest, "title cannot be empty")
+			return
+		}
+		ev.Title = t
+	}
+	if in.Description != nil {
+		ev.Description = strings.TrimSpace(*in.Description)
+	}
+	if in.Location != nil {
+		ev.Location = strings.TrimSpace(*in.Location)
+	}
+	if in.MeetingURL != nil {
+		ev.MeetingURL = strings.TrimSpace(*in.MeetingURL)
+	}
+	if in.StartUTC != nil {
+		ev.StartUTC = *in.StartUTC
+	}
+	if in.EndUTC != nil {
+		ev.EndUTC = *in.EndUTC
+	}
+	if ev.EndUTC <= ev.StartUTC {
+		writeErr(w, http.StatusBadRequest, "end_utc must be after start_utc")
+		return
+	}
+	if in.AllDay != nil {
+		ev.AllDay = *in.AllDay
+	}
+	if in.Timezone != nil {
+		tz := strings.TrimSpace(*in.Timezone)
+		if _, err := time.LoadLocation(tz); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid timezone")
+			return
+		}
+		ev.Timezone = tz
+	}
+	if in.RRule != nil {
+		if err := calrrule.Validate(*in.RRule); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		ev.RRule = strings.TrimSpace(*in.RRule)
+	}
+	if in.ExDates != nil {
+		ev.ExDates = *in.ExDates
+	}
+	if in.Busy != nil {
+		b := strings.ToLower(strings.TrimSpace(*in.Busy))
+		if b != "busy" && b != "free" {
+			writeErr(w, http.StatusBadRequest, "busy must be 'busy' or 'free'")
+			return
+		}
+		ev.Busy = b
+	}
+	if in.Status != nil {
+		st := strings.ToLower(strings.TrimSpace(*in.Status))
+		if st != "confirmed" && st != "tentative" && st != "cancelled" {
+			writeErr(w, http.StatusBadRequest, "invalid status")
+			return
+		}
+		ev.Status = st
+	}
+	if in.Attendees != nil {
+		atts, err := validateEventAttendees(*in.Attendees)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		ev.Attendees = atts
+	}
+	if err := s.store.UpdateCalendarEvent(r.Context(), ev, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ev)
+}
+
+func (s *Server) handleDeleteEvent(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ev, err := s.store.GetCalendarEventByID(r.Context(), r.PathValue("id"))
+	if err != nil || ev.AccountID != p.Account.ID {
+		writeErr(w, http.StatusNotFound, "event not found")
+		return
+	}
+	// Optional single-occurrence deletion for recurring events: ?occurrence_start=<unix>
+	if occRaw := strings.TrimSpace(r.URL.Query().Get("occurrence_start")); occRaw != "" && ev.RRule != "" {
+		occStart, err := strconv.ParseInt(occRaw, 10, 64)
+		if err != nil || occStart <= 0 {
+			writeErr(w, http.StatusBadRequest, "invalid occurrence_start")
+			return
+		}
+		already := false
+		for _, ex := range ev.ExDates {
+			if ex == occStart {
+				already = true
+				break
+			}
+		}
+		if !already {
+			ev.ExDates = append(ev.ExDates, occStart)
+		}
+		if err := s.store.UpdateCalendarEvent(r.Context(), ev, p.Actor()); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "excluded_occurrence": occStart})
+		return
+	}
+	if err := s.store.DeleteCalendarEvent(r.Context(), ev.ID, p.Account.ID, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleRSVPEvent(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	ev, err := s.store.GetCalendarEventByID(r.Context(), r.PathValue("id"))
+	if err != nil || ev.AccountID != p.Account.ID {
+		writeErr(w, http.StatusNotFound, "event not found")
+		return
+	}
+	var in struct {
+		Status string `json:"status"` // accepted | tentative | declined
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	st := strings.ToLower(strings.TrimSpace(in.Status))
+	if st != "accepted" && st != "tentative" && st != "declined" {
+		writeErr(w, http.StatusBadRequest, "status must be 'accepted', 'tentative', or 'declined'")
+		return
+	}
+	ev.RSVPStatus = st
+	for i := range ev.Attendees {
+		if strings.EqualFold(ev.Attendees[i].Email, p.Account.Email) {
+			ev.Attendees[i].RSVP = st
+		}
+	}
+	if err := s.store.UpdateCalendarEvent(r.Context(), ev, p.Actor()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ev)
+}
+
+func (s *Server) handleGetPublicCalendarFeed(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSuffix(strings.TrimSpace(r.PathValue("token")), ".ics")
+	if token == "" {
+		http.NotFound(w, r)
+		return
+	}
+	cal, err := s.store.GetNativeCalendarByFeedToken(r.Context(), token)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	events, err := s.store.ListCalendarEventsByCalendar(r.Context(), cal.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ics := notify.BuildCalendarFeed(cal, events, s.nowFunc())
+	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s.ics"`, cal.ID))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(ics))
+}

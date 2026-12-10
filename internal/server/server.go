@@ -248,6 +248,19 @@ func (s *Server) registerAPIRoutes() {
 	s.handleAuthed("POST", "/api/v1/custom-domains", store.ScopeAct, s.handleCreateCustomDomain)
 	s.handleAuthed("DELETE", "/api/v1/custom-domains/{id}", store.ScopeAct, s.handleDeleteCustomDomain)
 
+	// Native calendars, unified events & secret .ics subscription feed
+	s.handleAuthed("GET", "/api/v1/native-calendars", store.ScopeRead, s.handleListNativeCalendars)
+	s.handleAuthed("POST", "/api/v1/native-calendars", store.ScopeAct, s.handleCreateNativeCalendar)
+	s.handleAuthed("PATCH", "/api/v1/native-calendars/{id}", store.ScopeAct, s.handleUpdateNativeCalendar)
+	s.handleAuthed("DELETE", "/api/v1/native-calendars/{id}", store.ScopeAct, s.handleDeleteNativeCalendar)
+	s.handleAuthed("GET", "/api/v1/events", store.ScopeRead, s.handleListEvents)
+	s.handleAuthed("POST", "/api/v1/events", store.ScopeAct, s.handleCreateEvent)
+	s.handleAuthed("GET", "/api/v1/events/{id}", store.ScopeRead, s.handleGetEvent)
+	s.handleAuthed("PATCH", "/api/v1/events/{id}", store.ScopeAct, s.handleUpdateEvent)
+	s.handleAuthed("DELETE", "/api/v1/events/{id}", store.ScopeAct, s.handleDeleteEvent)
+	s.handleAuthed("POST", "/api/v1/events/{id}/rsvp", store.ScopeAct, s.handleRSVPEvent)
+	s.handlePublic("GET", "/api/v1/public/feeds/{token}", s.handleGetPublicCalendarFeed)
+
 	// Calendar connections & push webhooks
 	s.handleAuthed("GET", "/api/v1/connections", store.ScopeRead, s.handleListConnections)
 	s.handleAuthed("POST", "/api/v1/connections/{provider}/start", store.ScopeAct, s.handleStartCalendarConnect)
@@ -1444,13 +1457,10 @@ func (s *Server) handleGetPublicSlots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var externalBusy []core.Interval
-	if s.cal != nil && ownerType == store.OwnerAccount {
-		externalBusy, err = s.cal.FetchBusy(r.Context(), ownerID, rangeStart.Add(-24*time.Hour), rangeEnd.Add(24*time.Hour))
-		if err != nil {
-			writeErr(w, http.StatusServiceUnavailable, "unable to check connected calendar availability: "+err.Error())
-			return
-		}
+	externalBusy, err := s.allBusyIntervals(r.Context(), ownerType, ownerID, rangeStart.Add(-24*time.Hour), rangeEnd.Add(24*time.Hour))
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "unable to check connected calendar availability: "+err.Error())
+		return
 	}
 
 	req := s.buildAvailabilityRequest(r.Context(), et, sch, rangeStart, rangeEnd, now, existing, externalBusy)
@@ -1577,12 +1587,9 @@ func (s *Server) createBookingForEventType(ctx context.Context, et *store.EventT
 	bufBefore := int64(et.BufferBeforeMin) * 60
 	bufAfter := int64(et.BufferAfterMin) * 60
 
-	var externalBusy []core.Interval
-	if s.cal != nil && et.OwnerType == store.OwnerAccount {
-		externalBusy, err = s.cal.FetchBusy(ctx, et.OwnerID, startTime.Add(-24*time.Hour), endTime.Add(24*time.Hour))
-		if err != nil {
-			return nil, http.StatusServiceUnavailable, fmt.Errorf("unable to verify connected calendar availability: %w", err)
-		}
+	externalBusy, err := s.allBusyIntervals(ctx, et.OwnerType, et.OwnerID, startTime.Add(-24*time.Hour), endTime.Add(24*time.Hour))
+	if err != nil {
+		return nil, http.StatusServiceUnavailable, fmt.Errorf("unable to verify connected calendar availability: %w", err)
 	}
 
 	// Re-verify using the exact same Odin WASM core inside the atomic booking transaction.
@@ -1751,12 +1758,11 @@ func (s *Server) rescheduleBooking(ctx context.Context, b *store.Booking, newSta
 	bufBefore := int64(et.BufferBeforeMin) * 60
 	bufAfter := int64(et.BufferAfterMin) * 60
 
-	var externalBusy []core.Interval
-	if s.cal != nil && et.OwnerType == store.OwnerAccount {
-		externalBusy, err = s.cal.FetchBusy(ctx, et.OwnerID, startTime.Add(-24*time.Hour), endTime.Add(24*time.Hour))
-		if err != nil {
-			return nil, http.StatusServiceUnavailable, fmt.Errorf("unable to verify connected calendar availability: %w", err)
-		}
+	externalBusy, err := s.allBusyIntervals(ctx, et.OwnerType, et.OwnerID, startTime.Add(-24*time.Hour), endTime.Add(24*time.Hour))
+	if err != nil {
+		return nil, http.StatusServiceUnavailable, fmt.Errorf("unable to verify connected calendar availability: %w", err)
+	}
+	if len(externalBusy) > 0 {
 		// Exclude the booking's own current event interval so moving partially overlapping itself works.
 		filteredBusy := make([]core.Interval, 0, len(externalBusy))
 		for _, iv := range externalBusy {

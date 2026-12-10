@@ -255,6 +255,55 @@ type AuditEntry struct {
 	CreatedAt  int64  `json:"created_at"`
 }
 
+type NativeCalendar struct {
+	ID             string `json:"id"`
+	AccountID      string `json:"account_id"`
+	Name           string `json:"name"`
+	Color          string `json:"color"`
+	Timezone       string `json:"timezone"`
+	IsDefault      bool   `json:"is_default"`
+	Visible        bool   `json:"visible"`
+	CheckConflicts bool   `json:"check_conflicts"`
+	FeedToken      string `json:"feed_token,omitempty"`
+	CreatedAt      int64  `json:"created_at"`
+	UpdatedAt      int64  `json:"updated_at"`
+}
+
+type EventAttendee struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	RSVP  string `json:"rsvp,omitempty"` // accepted | tentative | declined | needs_action
+}
+
+type CalendarEvent struct {
+	ID              string          `json:"id"`
+	AccountID       string          `json:"account_id"`
+	CalendarSource  string          `json:"calendar_source"` // native | google | microsoft
+	CalendarID      string          `json:"calendar_id"`
+	ExternalEventID string          `json:"external_event_id,omitempty"`
+	ETag            string          `json:"etag,omitempty"`
+	Title           string          `json:"title"`
+	Description     string          `json:"description,omitempty"`
+	Location        string          `json:"location,omitempty"`
+	MeetingURL      string          `json:"meeting_url,omitempty"`
+	StartUTC        int64           `json:"start_utc"`
+	EndUTC          int64           `json:"end_utc"`
+	AllDay          bool            `json:"all_day"`
+	Timezone        string          `json:"timezone"`
+	RRule           string          `json:"rrule,omitempty"`
+	ExDates         []int64         `json:"exdates,omitempty"`
+	RecurrenceID    string          `json:"recurrence_id,omitempty"`
+	Status          string          `json:"status"` // confirmed | tentative | cancelled
+	Busy            string          `json:"busy"`   // busy | free
+	OrganizerName   string          `json:"organizer_name,omitempty"`
+	OrganizerEmail  string          `json:"organizer_email,omitempty"`
+	Attendees       []EventAttendee `json:"attendees"`
+	RSVPStatus      string          `json:"rsvp_status"` // accepted | tentative | declined | needs_action
+	BookingID       string          `json:"booking_id,omitempty"`
+	CreatedAt       int64           `json:"created_at"`
+	UpdatedAt       int64           `json:"updated_at"`
+}
+
 type SingleUseLink struct {
 	ID            string `json:"id"`
 	EventTypeID   string `json:"event_type_id"`
@@ -399,6 +448,22 @@ type Store interface {
 	GetSingleUseLinkByToken(ctx context.Context, token string) (*SingleUseLink, error)
 	ConsumeSingleUseLink(ctx context.Context, token, eventTypeID, bookingID string, nowUTC int64) (bool, error)
 	DeleteSingleUseLink(ctx context.Context, id string, actor Actor) error
+
+	// Native calendars & unified calendar events
+	EnsureDefaultNativeCalendar(ctx context.Context, accountID, timezone string) (*NativeCalendar, error)
+	CreateNativeCalendar(ctx context.Context, cal *NativeCalendar, actor Actor) error
+	ListNativeCalendars(ctx context.Context, accountID string) ([]NativeCalendar, error)
+	GetNativeCalendarByID(ctx context.Context, id string) (*NativeCalendar, error)
+	GetNativeCalendarByFeedToken(ctx context.Context, token string) (*NativeCalendar, error)
+	UpdateNativeCalendar(ctx context.Context, cal *NativeCalendar, actor Actor) error
+	DeleteNativeCalendar(ctx context.Context, id, accountID string, actor Actor) error
+
+	CreateCalendarEvent(ctx context.Context, ev *CalendarEvent, actor Actor) error
+	GetCalendarEventByID(ctx context.Context, id string) (*CalendarEvent, error)
+	ListCalendarEventsInRange(ctx context.Context, accountID, calendarID string, rangeStartUTC, rangeEndUTC int64) ([]CalendarEvent, error)
+	ListCalendarEventsByCalendar(ctx context.Context, calendarID string) ([]CalendarEvent, error)
+	UpdateCalendarEvent(ctx context.Context, ev *CalendarEvent, actor Actor) error
+	DeleteCalendarEvent(ctx context.Context, id, accountID string, actor Actor) error
 
 	// Audit & undo
 	ListAudit(ctx context.Context, accountID string, limit int) ([]AuditEntry, error)

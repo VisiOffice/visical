@@ -288,6 +288,56 @@ paths:
       operationId: delete_custom_domain
       summary: Remove a custom booking domain
       x-scope: act
+  /api/v1/native-calendars:
+    get:
+      operationId: list_native_calendars
+      summary: List native VisiCal calendars (auto-creating a default Personal calendar) and their secret .ics feed URLs
+      x-scope: read
+    post:
+      operationId: create_native_calendar
+      summary: Create a native VisiCal calendar
+      x-scope: act
+  /api/v1/native-calendars/{id}:
+    patch:
+      operationId: update_native_calendar
+      summary: Update a native calendar's name, color, timezone, visibility, conflict checking, or rotate its .ics feed token
+      x-scope: act
+    delete:
+      operationId: delete_native_calendar
+      summary: Delete a native calendar and its events
+      x-scope: act
+  /api/v1/events:
+    get:
+      operationId: list_events
+      summary: List expanded calendar events (including RRULE occurrences) over a UTC date range
+      x-scope: read
+    post:
+      operationId: create_event
+      summary: Create a single or recurring native calendar event
+      x-scope: act
+  /api/v1/events/{id}:
+    get:
+      operationId: get_event
+      summary: Get a calendar event by ID
+      x-scope: read
+    patch:
+      operationId: update_event
+      summary: Update a calendar event or series
+      x-scope: act
+    delete:
+      operationId: delete_event
+      summary: Delete a calendar event (or pass occurrence_start to exclude one recurring occurrence)
+      x-scope: act
+  /api/v1/events/{id}/rsvp:
+    post:
+      operationId: rsvp_event
+      summary: Update RSVP status (accepted, tentative, or declined) on a calendar event
+      x-scope: act
+  /api/v1/public/feeds/{token}:
+    get:
+      operationId: get_public_calendar_feed
+      summary: Fetch an RFC 5545 .ics subscription feed for a native calendar using its secret feed token
+      x-auth: public
   /api/v1/connections:
     get:
       operationId: list_connections
