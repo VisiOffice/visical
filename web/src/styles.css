@@ -3117,6 +3117,70 @@ html[data-theme="light"] .slot-cell {
   color: var(--text-tertiary);
 }
 
+/* Event Templates Picker ("Mod+;") */
+.vcal-tpl-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 7px;
+}
+
+.vcal-tpl-row.active,
+.vcal-tpl-row:hover {
+  background: var(--bg-hover);
+}
+
+.vcal-tpl-main {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 6px 6px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcal-tpl-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.vcal-tpl-dur {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.vcal-tpl-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.vcal-tpl-meta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-tpl-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 900px) {
   .vcal-rail {
     display: none;

@@ -22,6 +22,13 @@ import {
   getAllTravelZones,
   keyLabel,
 } from "../lib/calendarShortcuts";
+import {
+  deleteEventTemplate,
+  eventTypeToTemplate,
+  loadEventTemplates,
+  saveEventTemplate,
+  type EventTemplate,
+} from "../lib/eventTemplates";
 
 const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "color", "file", "image"]);
 
@@ -351,6 +358,40 @@ export function CalendarTab({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [shortcutsQuery, setShortcutsQuery] = useState("");
   const shortcutsInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Event Templates ("Mod+;" / Command Palette) — user-saved templates + existing Event Types
+  const [savedTemplates, setSavedTemplates] = useState<EventTemplate[]>(() => loadEventTemplates());
+  const [templateOpen, setTemplateOpen] = useState(false);
+  const [templateMode, setTemplateMode] = useState<"pick" | "edit">("pick");
+  const [templateQuery, setTemplateQuery] = useState("");
+  const [templateIdx, setTemplateIdx] = useState(0);
+  const templateInputRef = useRef<HTMLInputElement | null>(null);
+  const [tplDraft, setTplDraft] = useState<{
+    id?: string;
+    name: string;
+    title: string;
+    durationMin: number;
+    location: string;
+    conferencing: "" | "google_meet" | "zoom" | "teams" | "custom";
+    meetingUrl: string;
+    attendeesText: string;
+    description: string;
+    rrule: string;
+    busy: "busy" | "free";
+    allDay: boolean;
+  }>({
+    name: "",
+    title: "",
+    durationMin: 30,
+    location: "",
+    conferencing: "",
+    meetingUrl: "",
+    attendeesText: "",
+    description: "",
+    rrule: "",
+    busy: "busy",
+    allDay: false,
+  });
 
   const [pendingChord, setPendingChord] = useState<"g" | "y" | null>(null);
   const chordTimerRef = useRef<number | null>(null);
@@ -1107,6 +1148,7 @@ export function CalendarTab({
     setCmdOpen(false);
     setSearchOpen(false);
     setTravelOpen(false);
+    setTemplateOpen(false);
     setShortcutsQuery("");
     setShortcutsOpen((v) => {
       const next = !v;
@@ -1114,6 +1156,194 @@ export function CalendarTab({
       return next;
     });
   }, []);
+
+  // Event Templates list = user-saved templates + existing VisiCal Event Types
+  const eventTypeTemplates = useMemo(
+    () => eventTypes.map(eventTypeToTemplate),
+    [eventTypes],
+  );
+
+  const filteredTemplates = useMemo(() => {
+    const q = templateQuery.trim().toLowerCase();
+    const all = [...savedTemplates, ...eventTypeTemplates];
+    if (!q) return all;
+    return all.filter((t) =>
+      `${t.name} ${t.title} ${t.location || ""} ${t.description || ""}`.toLowerCase().includes(q),
+    );
+  }, [savedTemplates, eventTypeTemplates, templateQuery]);
+
+  const openTemplatePicker = useCallback(() => {
+    setCmdOpen(false);
+    setSearchOpen(false);
+    setTravelOpen(false);
+    setShortcutsOpen(false);
+    setTemplateMode("pick");
+    setTemplateQuery("");
+    setTemplateIdx(0);
+    setTemplateOpen(true);
+    window.setTimeout(() => templateInputRef.current?.focus(), 0);
+  }, []);
+
+  const openTemplateCreator = useCallback((prefill?: Partial<EventTemplate>) => {
+    setCmdOpen(false);
+    setSearchOpen(false);
+    setTravelOpen(false);
+    setShortcutsOpen(false);
+    setTplDraft({
+      id: prefill?.fromEventType ? undefined : prefill?.id,
+      name: prefill?.name || prefill?.title || "",
+      title: prefill?.title || prefill?.name || "",
+      durationMin: prefill?.durationMin || 30,
+      location: prefill?.location || "",
+      conferencing: prefill?.conferencing || "",
+      meetingUrl: prefill?.meetingUrl || "",
+      attendeesText: (prefill?.attendees || []).map((a) => a.email).join(", "),
+      description: prefill?.description || "",
+      rrule: prefill?.rrule || "",
+      busy: prefill?.busy === "free" ? "free" : "busy",
+      allDay: Boolean(prefill?.allDay),
+    });
+    setTemplateMode("edit");
+    setTemplateOpen(true);
+  }, []);
+
+  const saveTemplateForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const attendees = tplDraft.attendeesText
+      .split(/[,\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.includes("@"))
+      .map((email) => {
+        const known = knownContacts.find((c) => c.email.toLowerCase() === email);
+        return { name: known?.name, email };
+      });
+    const next = saveEventTemplate(savedTemplates, {
+      id: tplDraft.id,
+      name: tplDraft.name || tplDraft.title || "Untitled template",
+      title: tplDraft.title || tplDraft.name || "New event",
+      durationMin: tplDraft.durationMin,
+      location: tplDraft.location,
+      conferencing: tplDraft.conferencing,
+      meetingUrl: tplDraft.meetingUrl,
+      attendees,
+      description: tplDraft.description,
+      rrule: tplDraft.rrule,
+      busy: tplDraft.busy,
+      allDay: tplDraft.allDay,
+    });
+    setSavedTemplates(next);
+    setTemplateMode("pick");
+    setTemplateQuery("");
+    setTemplateIdx(0);
+    flashToast(`Saved template "${tplDraft.name || tplDraft.title}"`);
+  };
+
+  // Non-destructive template application:
+  // - If no draft is open, opens composer with template defaults (keeping date/time unlocked for NLP typing!)
+  // - If a draft IS open, only populates fields the user hasn't modified yet!
+  const applyTemplateToDraft = useCallback(
+    (tpl: EventTemplate) => {
+      setTemplateOpen(false);
+      setInspected(null);
+
+      setDraft((cur) => {
+        if (!cur) {
+          const nowP = getZonedParts(Math.floor(Date.now() / 1000), primaryTZ);
+          const startMin = nowP.minute < 30 ? nowP.hour * 60 + 30 : Math.min(23 * 60, (nowP.hour + 1) * 60);
+          const endMin = Math.min(23 * 60 + 45, startMin + (tpl.durationMin || 30));
+          const baseYMD = formatDayYMD(nowP.year, nowP.month, nowP.day);
+          const locked: DraftInspectorState["locked"] = {};
+          if (tpl.title) locked.title = true;
+          if (tpl.location) locked.location = true;
+          if (tpl.conferencing) locked.conferencing = true;
+          if (tpl.attendees && tpl.attendees.length > 0) locked.attendees = true;
+          if (tpl.rrule) locked.rrule = true;
+          if (tpl.allDay) locked.allDay = true;
+          return {
+            mode: "create",
+            nlpText: "",
+            ignoredTokenIds: [],
+            tokens: [],
+            baseDateYMD: baseYMD,
+            baseStartMin: startMin,
+            baseEndMin: endMin,
+            locked,
+            title: tpl.title,
+            calendarId: tpl.calendarId || nativeCals[0]?.id || allCalendars[0]?.id || "",
+            dateStr: baseYMD,
+            startTime: minToHHMM(startMin),
+            endTime: minToHHMM(endMin),
+            allDay: Boolean(tpl.allDay),
+            timezone: primaryTZ,
+            location: tpl.location || "",
+            conferencing: tpl.conferencing || "",
+            meetingUrl: tpl.meetingUrl || "",
+            attendees: tpl.attendees ? [...tpl.attendees] : [],
+            description: tpl.description || "",
+            rrule: tpl.rrule || "",
+            busy: tpl.busy === "free" ? "free" : "busy",
+          };
+        }
+
+        // Draft already open: only fill unmodified / empty fields!
+        const nextLocked = { ...cur.locked };
+        const nextTitle = !cur.locked.title && !cur.title.trim() ? tpl.title : cur.title;
+        if (!cur.locked.title && !cur.title.trim() && tpl.title) nextLocked.title = true;
+
+        let nextEndTime = cur.endTime;
+        let nextBaseEndMin = cur.baseEndMin;
+        if (!cur.locked.time) {
+          const sMin = hhmmToMin(cur.startTime);
+          const newEnd = Math.min(23 * 60 + 45, sMin + (tpl.durationMin || 30));
+          nextEndTime = minToHHMM(newEnd);
+          nextBaseEndMin = newEnd;
+        }
+
+        const nextLocation = !cur.locked.location && !cur.location.trim() ? tpl.location || "" : cur.location;
+        if (!cur.locked.location && !cur.location.trim() && tpl.location) nextLocked.location = true;
+
+        const nextConf = !cur.locked.conferencing && !cur.conferencing ? tpl.conferencing || "" : cur.conferencing;
+        if (!cur.locked.conferencing && !cur.conferencing && tpl.conferencing) nextLocked.conferencing = true;
+
+        const nextMeetingUrl = !cur.meetingUrl.trim() ? tpl.meetingUrl || "" : cur.meetingUrl;
+        const nextDesc = !cur.description.trim() ? tpl.description || "" : cur.description;
+        const nextRRule = !cur.locked.rrule && !cur.rrule ? tpl.rrule || "" : cur.rrule;
+        const nextAllDay = !cur.locked.allDay && !cur.allDay ? Boolean(tpl.allDay) : cur.allDay;
+        const nextBusy = cur.busy === "busy" && tpl.busy === "free" ? "free" : cur.busy;
+
+        // Merge template attendees without overwriting existing ones.
+        const mergedAttendees = [...cur.attendees];
+        for (const a of tpl.attendees || []) {
+          if (!mergedAttendees.some((x) => x.email.toLowerCase() === a.email.toLowerCase())) {
+            mergedAttendees.push(a);
+          }
+        }
+        if ((tpl.attendees || []).length > 0 && mergedAttendees.length > 0) {
+          nextLocked.attendees = true;
+        }
+
+        return {
+          ...cur,
+          baseEndMin: nextBaseEndMin,
+          locked: nextLocked,
+          title: nextTitle,
+          endTime: nextEndTime,
+          allDay: nextAllDay,
+          location: nextLocation,
+          conferencing: nextConf,
+          meetingUrl: nextMeetingUrl,
+          attendees: mergedAttendees,
+          description: nextDesc,
+          rrule: nextRRule,
+          busy: nextBusy,
+        };
+      });
+
+      flashToast(`Applied template "${tpl.name}"`);
+      window.setTimeout(() => nlpInputRef.current?.focus(), 0);
+    },
+    [primaryTZ, nativeCals, allCalendars, flashToast],
+  );
 
   const copyEventVideo = useCallback(
     (target: CalendarEventItem | null) => {
@@ -1220,6 +1450,7 @@ export function CalendarTab({
         setSearchOpen(false);
         setTravelOpen(false);
         setShortcutsOpen(false);
+        setTemplateOpen(false);
         setCmdOpen((o) => {
           const next = !o;
           if (next) {
@@ -1230,12 +1461,23 @@ export function CalendarTab({
         });
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.key === ";") {
+        e.preventDefault();
+        clearChord();
+        if (templateOpen) {
+          setTemplateOpen(false);
+        } else {
+          openTemplatePicker();
+        }
+        return;
+      }
       if (e.key === "Escape") {
         clearChord();
         setCmdOpen(false);
         setSearchOpen(false);
         setTravelOpen(false);
         setShortcutsOpen(false);
+        setTemplateOpen(false);
         setInspected(null);
         setDraft(null);
         setTzMenuOpen(false);
@@ -1243,7 +1485,7 @@ export function CalendarTab({
       }
       if (isTypingTarget(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (cmdOpen || searchOpen || travelOpen || shortcutsOpen) return;
+      if (cmdOpen || searchOpen || travelOpen || shortcutsOpen || templateOpen) return;
 
       const lower = e.key.toLowerCase();
 
@@ -1435,6 +1677,7 @@ export function CalendarTab({
     searchOpen,
     travelOpen,
     shortcutsOpen,
+    templateOpen,
     pendingChord,
     inspected,
     upNextEvent,
@@ -1443,6 +1686,7 @@ export function CalendarTab({
     openQuickCreate,
     openTimeTravel,
     openShortcutsDrawer,
+    openTemplatePicker,
     toggleTravelHome,
     toggleFocusMode,
     joinNextMeeting,
@@ -1733,6 +1977,8 @@ export function CalendarTab({
   const cmdItems = useMemo(() => {
     const all = [
       { id: "new", label: "New event (natural language)", kbd: "C", run: () => openQuickCreate() },
+      { id: "use-template", label: "Use event template (or Event Type)", kbd: `${keyLabel("Mod")};`, run: () => openTemplatePicker() },
+      { id: "create-template", label: "Create event template", kbd: "", run: () => openTemplateCreator() },
       { id: "travel", label: travelTZ ? `Local Time (currently ${travelTZ})` : "View in another Local Time", kbd: "Z", run: () => openTimeTravel() },
       ...(travelTZ
         ? [{ id: "travel-home", label: `Return to home timezone (${homeTZ})`, kbd: "'", run: () => selectTravelTZ(null) }]
@@ -1774,6 +2020,8 @@ export function CalendarTab({
     homeTZ,
     connections,
     openQuickCreate,
+    openTemplatePicker,
+    openTemplateCreator,
     openTimeTravel,
     selectTravelTZ,
     openSearch,
@@ -2786,17 +3034,54 @@ export function CalendarTab({
                 </div>
               </div>
 
-              <div className="vcal-inspector-foot">
-                <Button className="btn btn-sm" type="button" onClick={() => setDraft(null)}>
-                  Cancel
-                </Button>
-                <Button className="btn btn-sm btn-primary" type="submit" disabled={savingDraft}>
-                  {savingDraft
-                    ? "Saving…"
-                    : draft.mode === "create"
-                      ? "Create event ↵"
-                      : "Save changes ↵"}
-                </Button>
+              <div className="vcal-inspector-foot" style={{ justifyContent: "space-between" }}>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {draft.mode === "create" && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      title={`Apply event template (${keyLabel("Mod")};)`}
+                      onClick={openTemplatePicker}
+                    >
+                      Templates
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title="Save these details as a reusable template"
+                    onClick={() => {
+                      const dur = Math.max(15, hhmmToMin(draft.endTime) - hhmmToMin(draft.startTime));
+                      openTemplateCreator({
+                        name: draft.title.trim() || "New template",
+                        title: draft.title.trim(),
+                        durationMin: dur,
+                        location: draft.location,
+                        conferencing: draft.conferencing,
+                        meetingUrl: draft.meetingUrl,
+                        attendees: draft.attendees,
+                        description: draft.description,
+                        rrule: draft.rrule,
+                        busy: draft.busy,
+                        allDay: draft.allDay,
+                      });
+                    }}
+                  >
+                    Save template
+                  </button>
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <Button className="btn btn-sm" type="button" onClick={() => setDraft(null)}>
+                    Cancel
+                  </Button>
+                  <Button className="btn btn-sm btn-primary" type="submit" disabled={savingDraft}>
+                    {savingDraft
+                      ? "Saving…"
+                      : draft.mode === "create"
+                        ? "Create event ↵"
+                        : "Save changes ↵"}
+                  </Button>
+                </div>
               </div>
             </form>
           </aside>
@@ -3409,6 +3694,264 @@ export function CalendarTab({
                 );
               })}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Event Templates Picker & Creator Modal ("Mod+;") */}
+      {templateOpen && (
+        <div className="vcal-modal-backdrop" onClick={() => setTemplateOpen(false)}>
+          <div className="vcal-modal vcal-cmd-modal" onClick={(e) => e.stopPropagation()}>
+            {templateMode === "pick" ? (
+              <>
+                <div className="vcal-modal-head">
+                  <strong>Event Templates</strong>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => openTemplateCreator()}
+                    >
+                      + New template
+                    </button>
+                    <button
+                      type="button"
+                      className="vcal-inspector-close"
+                      title="Close (Esc)"
+                      onClick={() => setTemplateOpen(false)}
+                    >
+                      &times;
+                    </button>
+                  </div>
+                </div>
+                <input
+                  ref={templateInputRef}
+                  className="input vcal-quick-input"
+                  placeholder="Search templates & Event Types…"
+                  value={templateQuery}
+                  onChange={(e) => {
+                    setTemplateQuery(e.target.value);
+                    setTemplateIdx(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setTemplateIdx((i) => Math.min(Math.max(0, filteredTemplates.length - 1), i + 1));
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setTemplateIdx((i) => Math.max(0, i - 1));
+                    } else if (e.key === "Enter" && filteredTemplates[templateIdx]) {
+                      e.preventDefault();
+                      applyTemplateToDraft(filteredTemplates[templateIdx]);
+                    }
+                  }}
+                />
+                {draft && (
+                  <div className="muted" style={{ fontSize: 11.5 }}>
+                    Applying a template will only fill fields you haven&apos;t modified yet.
+                  </div>
+                )}
+                <div className="vcal-cmd-list">
+                  {filteredTemplates.length === 0 ? (
+                    <div className="muted" style={{ padding: "12px 10px", fontSize: 12.5 }}>
+                      No templates yet. Click <strong>+ New template</strong> to save recurring event details like Coffee Chat, Workout, or Interview.
+                    </div>
+                  ) : (
+                    filteredTemplates.map((tpl, idx) => (
+                      <div
+                        key={tpl.id}
+                        className={`vcal-tpl-row ${idx === templateIdx ? "active" : ""}`}
+                        onMouseEnter={() => setTemplateIdx(idx)}
+                      >
+                        <button
+                          type="button"
+                          className="vcal-tpl-main"
+                          onClick={() => applyTemplateToDraft(tpl)}
+                        >
+                          <div className="vcal-tpl-title">
+                            <strong>{tpl.name}</strong>
+                            <span className="vcal-tpl-dur mono">{tpl.allDay ? "All day" : `${tpl.durationMin}m`}</span>
+                            {tpl.fromEventType && <span className="vcal-tpl-badge">Event Type</span>}
+                          </div>
+                          <div className="vcal-tpl-meta">
+                            {[
+                              tpl.location,
+                              tpl.conferencing === "google_meet"
+                                ? "Google Meet"
+                                : tpl.conferencing === "zoom"
+                                  ? "Zoom"
+                                  : tpl.conferencing === "teams"
+                                    ? "Teams"
+                                    : "",
+                              tpl.attendees && tpl.attendees.length > 0
+                                ? `${tpl.attendees.length} guest${tpl.attendees.length === 1 ? "" : "s"}`
+                                : "",
+                              tpl.busy === "free" ? "Free" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ") || tpl.title}
+                          </div>
+                        </button>
+                        {!tpl.fromEventType && (
+                          <div className="vcal-tpl-actions">
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              title="Edit template"
+                              onClick={() => openTemplateCreator(tpl)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="vcal-inspector-close"
+                              title="Delete template"
+                              onClick={() => {
+                                setSavedTemplates((cur) => deleteEventTemplate(cur, tpl.id));
+                                flashToast(`Deleted template "${tpl.name}"`);
+                              }}
+                            >
+                              &times;
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            ) : (
+              <form className="stack" style={{ gap: 10 }} onSubmit={saveTemplateForm}>
+                <div className="vcal-modal-head">
+                  <strong>{tplDraft.id ? "Edit event template" : "Create event template"}</strong>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setTemplateMode("pick")}
+                  >
+                    ← Back
+                  </button>
+                </div>
+                <div className="grid-2" style={{ gap: 8 }}>
+                  <div>
+                    <label className="field-label">Template name</label>
+                    <input
+                      className="input"
+                      required
+                      autoFocus
+                      placeholder="e.g. Coffee Chat"
+                      value={tplDraft.name}
+                      onChange={(e) => setTplDraft({ ...tplDraft, name: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Default event title</label>
+                    <input
+                      className="input"
+                      placeholder="Same as template name"
+                      value={tplDraft.title}
+                      onChange={(e) => setTplDraft({ ...tplDraft, title: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="grid-2" style={{ gap: 8 }}>
+                  <div>
+                    <label className="field-label">Duration (minutes)</label>
+                    <input
+                      className="input mono"
+                      type="number"
+                      min={15}
+                      max={720}
+                      step={5}
+                      value={tplDraft.durationMin}
+                      onChange={(e) => setTplDraft({ ...tplDraft, durationMin: Number(e.target.value) || 30 })}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Show as</label>
+                    <select
+                      className="input"
+                      value={tplDraft.busy}
+                      onChange={(e) =>
+                        setTplDraft({ ...tplDraft, busy: e.target.value === "free" ? "free" : "busy" })
+                      }
+                    >
+                      <option value="busy">Busy (blocks slots)</option>
+                      <option value="free">Free</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid-2" style={{ gap: 8 }}>
+                  <div>
+                    <label className="field-label">Location</label>
+                    <input
+                      className="input"
+                      placeholder="e.g. Blue Bottle Coffee"
+                      value={tplDraft.location}
+                      onChange={(e) => setTplDraft({ ...tplDraft, location: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Conferencing</label>
+                    <select
+                      className="input"
+                      value={tplDraft.conferencing}
+                      onChange={(e) =>
+                        setTplDraft({
+                          ...tplDraft,
+                          conferencing: e.target.value as EventTemplate["conferencing"] & string,
+                        })
+                      }
+                    >
+                      <option value="">No conferencing</option>
+                      <option value="google_meet">Google Meet</option>
+                      <option value="zoom">Zoom</option>
+                      <option value="teams">Microsoft Teams</option>
+                      <option value="custom">Custom video URL</option>
+                    </select>
+                  </div>
+                </div>
+                {tplDraft.conferencing !== "" && (
+                  <div>
+                    <label className="field-label">Default video link (optional)</label>
+                    <input
+                      className="input mono"
+                      type="url"
+                      placeholder="https://..."
+                      value={tplDraft.meetingUrl}
+                      onChange={(e) => setTplDraft({ ...tplDraft, meetingUrl: e.target.value })}
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className="field-label">Default attendees (comma-separated emails)</label>
+                  <input
+                    className="input"
+                    placeholder="alex@acme.com, sarah@partner.io"
+                    value={tplDraft.attendeesText}
+                    onChange={(e) => setTplDraft({ ...tplDraft, attendeesText: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Description / agenda</label>
+                  <textarea
+                    className="input"
+                    rows={2}
+                    placeholder="Notes or agenda pre-filled every time you use this template"
+                    value={tplDraft.description}
+                    onChange={(e) => setTplDraft({ ...tplDraft, description: e.target.value })}
+                  />
+                </div>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 4 }}>
+                  <Button className="btn btn-sm" type="button" onClick={() => setTemplateMode("pick")}>
+                    Cancel
+                  </Button>
+                  <Button className="btn btn-sm btn-primary" type="submit">
+                    Save template
+                  </Button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
