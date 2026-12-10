@@ -44,14 +44,15 @@ export default {
 
     const asset = await env.ASSETS.fetch(request);
     const res = new Response(asset.body, asset);
-    res.headers.set("Referrer-Policy", "no-referrer");
+    // Cloudflare Turnstile requires origin referrer so challenges.cloudflare.com can verify the allowed hostname.
+    res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     res.headers.set("X-Content-Type-Options", "nosniff");
 
     // Allow iframe embedding exclusively on /embed/* routes; lock down the host app.
     const frameAncestors = url.pathname.startsWith("/embed/") ? "*" : "'none'";
     res.headers.set(
       "Content-Security-Policy",
-      `default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; object-src 'none'; base-uri 'none'; frame-ancestors ${frameAncestors}; form-action 'self'`,
+      `default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; object-src 'none'; base-uri 'none'; frame-ancestors ${frameAncestors}; form-action 'self'`,
     );
     if (url.pathname === "/" || url.pathname === "/index.html") {
       res.headers.set("Cache-Control", "no-store");

@@ -9,9 +9,10 @@ declare global {
         el: HTMLElement,
         opts: {
           sitekey: string;
+          theme?: "light" | "dark" | "auto";
           callback: (token: string) => void;
           "expired-callback"?: () => void;
-          "error-callback"?: () => void;
+          "error-callback"?: (errorCode?: string | number) => void;
         },
       ) => string;
       reset: (widgetId?: string) => void;
@@ -33,10 +34,12 @@ type TrustedView = "login" | "mfa" | "register" | "forgot" | "reset" | "unverifi
 function TurnstileWidget({
   siteKey,
   onToken,
+  onErrorCode,
   resetSignal,
 }: {
   siteKey: string;
   onToken: (tok: string) => void;
+  onErrorCode?: (code: string) => void;
   resetSignal: number;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -54,11 +57,22 @@ function TurnstileWidget({
         } catch {}
         widgetIdRef.current = null;
       }
+      const theme =
+        document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
       widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey: siteKey,
-        callback: (token) => onToken(token),
+        theme,
+        callback: (token) => {
+          onErrorCode?.("");
+          onToken(token);
+        },
         "expired-callback": () => onToken(""),
-        "error-callback": () => onToken(""),
+        "error-callback": (code) => {
+          onToken("");
+          const c = code !== undefined ? String(code) : "unknown";
+          console.error("[VisiCal] Cloudflare Turnstile error:", c, "host:", window.location.hostname);
+          onErrorCode?.(c);
+        },
       });
     }
 
@@ -121,6 +135,7 @@ export function AuthScreen({
   const [mfaCode, setMfaCode] = useState("");
   const [resetToken, setResetToken] = useState(initialToken);
   const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileError, setTurnstileError] = useState("");
   const [turnstileReset, setTurnstileReset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(initialError || null);
@@ -357,7 +372,13 @@ export function AuthScreen({
             <input className="input" autoComplete="name" placeholder="Full name" required value={name} onChange={(e) => setName(e.target.value)} />
             <input className="input" type="email" autoComplete="email" placeholder="Email" required value={email} onChange={(e) => setEmail(e.target.value)} />
             <input className="input" type="password" autoComplete="new-password" placeholder="Password (8+ characters)" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} />
-            {turnstileSiteKey && <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} resetSignal={turnstileReset} />}
+            {turnstileSiteKey && <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} onErrorCode={setTurnstileError} resetSignal={turnstileReset} />}
+            {turnstileError && (
+              <div className="muted" style={{ fontSize: 11.5 }}>
+                Turnstile error code: <code>{turnstileError}</code>
+                {turnstileError === "110200" ? ` — ${window.location.hostname} is not authorized on this Turnstile widget.` : ""}
+              </div>
+            )}
             <Button className="btn btn-primary" type="submit" disabled={busy}>
               {busy ? "Creating account…" : "Create account"}
             </Button>
@@ -370,7 +391,13 @@ export function AuthScreen({
             <p className="muted" style={{ margin: 0 }}>
               Open the confirmation link we sent to <strong>{email}</strong> to finish setting up your account, then sign in.
             </p>
-            {turnstileSiteKey && <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} resetSignal={turnstileReset} />}
+            {turnstileSiteKey && <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} onErrorCode={setTurnstileError} resetSignal={turnstileReset} />}
+            {turnstileError && (
+              <div className="muted" style={{ fontSize: 11.5 }}>
+                Turnstile error code: <code>{turnstileError}</code>
+                {turnstileError === "110200" ? ` — ${window.location.hostname} is not authorized on this Turnstile widget.` : ""}
+              </div>
+            )}
             <Button className="btn btn-primary" type="submit" disabled={busy}>
               {busy ? "Sending…" : "Send confirmation email again"}
             </Button>
@@ -384,7 +411,13 @@ export function AuthScreen({
               Enter your email and we’ll send a password reset link.
             </p>
             <input className="input" type="email" autoComplete="username" placeholder="Email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-            {turnstileSiteKey && <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} resetSignal={turnstileReset} />}
+            {turnstileSiteKey && <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} onErrorCode={setTurnstileError} resetSignal={turnstileReset} />}
+            {turnstileError && (
+              <div className="muted" style={{ fontSize: 11.5 }}>
+                Turnstile error code: <code>{turnstileError}</code>
+                {turnstileError === "110200" ? ` — ${window.location.hostname} is not authorized on this Turnstile widget.` : ""}
+              </div>
+            )}
             <Button className="btn btn-primary" type="submit" disabled={busy}>
               {busy ? "Sending…" : "Send reset link"}
             </Button>
@@ -408,7 +441,13 @@ export function AuthScreen({
             <p className="muted" style={{ margin: 0 }}>Sign in with your Visi Office account.</p>
             <input className="input" type="email" autoComplete="username" placeholder="Email" required value={email} onChange={(e) => setEmail(e.target.value)} />
             <input className="input" type="password" autoComplete="current-password" placeholder="Password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-            {turnstileSiteKey && <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} resetSignal={turnstileReset} />}
+            {turnstileSiteKey && <TurnstileWidget siteKey={turnstileSiteKey} onToken={setTurnstileToken} onErrorCode={setTurnstileError} resetSignal={turnstileReset} />}
+            {turnstileError && (
+              <div className="muted" style={{ fontSize: 11.5 }}>
+                Turnstile error code: <code>{turnstileError}</code>
+                {turnstileError === "110200" ? ` — ${window.location.hostname} is not authorized on this Turnstile widget.` : ""}
+              </div>
+            )}
             <Button className="btn btn-primary" type="submit" disabled={busy}>
               {busy ? "Signing in…" : "Sign in"}
             </Button>
