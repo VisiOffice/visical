@@ -269,3 +269,44 @@ func TestRemoteOAuthMCPEndToEnd(t *testing.T) {
 		t.Fatalf("revoked OAuth token must get 401 invalid_token on /mcp, got %d header=%q", afterRev.StatusCode, afterRev.Header.Get("WWW-Authenticate"))
 	}
 }
+
+func TestDynamicClientRegistrationConfidentialBasicForClaude(t *testing.T) {
+	env := newOAuthTestEnv(t, true)
+	defer env.stop()
+
+	claudeCB := "https://claude.ai/api/mcp/auth_callback"
+	regPayload, _ := json.Marshal(map[string]any{
+		"client_name":                "Claude",
+		"redirect_uris":              []string{claudeCB},
+		"token_endpoint_auth_method": "client_secret_basic",
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"response_types":             []string{"code"},
+	})
+	regResp, err := http.Post(env.ts.URL+"/oauth/register", "application/json", bytes.NewReader(regPayload))
+	if err != nil || regResp.StatusCode != http.StatusCreated {
+		t.Fatalf("confidential dynamic registration failed: err=%v resp=%v", err, regResp)
+	}
+	var regOut map[string]any
+	_ = json.NewDecoder(regResp.Body).Decode(&regOut)
+	regResp.Body.Close()
+
+	cid, _ := regOut["client_id"].(string)
+	csec, _ := regOut["client_secret"].(string)
+	if !strings.HasPrefix(cid, "vco_") || !strings.HasPrefix(csec, "vcs_") || regOut["token_endpoint_auth_method"] != "client_secret_basic" {
+		t.Fatalf("unexpected confidential registration response: %+v", regOut)
+	}
+
+	// Authorize without passing explicit scope (defaults to allowed scopes) and exchange via Basic auth!
+	env.clientID = cid
+	env.clientSec = csec
+	env.redirectURI = claudeCB
+	verifier := "claude-confidential-pkce-verifier-0123456789abcdefghijklmnopq"
+	code, shown, _ := env.authorizeAndApprove("", "st-claude-1", verifier)
+	if !shown || code == "" {
+		t.Fatalf("expected consent and code when scope omitted")
+	}
+	tokResp, tokOut := env.exchangeCode(code, verifier)
+	if tokResp.StatusCode != http.StatusOK || tokOut["access_token"] == "" {
+		t.Fatalf("Claude Basic-auth token exchange failed: %d %+v", tokResp.StatusCode, tokOut)
+	}
+}

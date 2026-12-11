@@ -419,6 +419,19 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		name = name[:80]
 	}
 
+	authMethod := strings.TrimSpace(in.TokenEndpointAuthMethod)
+	if authMethod == "" {
+		authMethod = "none"
+	}
+	// RFC 7591 §3.2.1: if a client sends client_secret_post, negotiate down to our supported client_secret_basic.
+	if authMethod == "client_secret_post" {
+		authMethod = "client_secret_basic"
+	}
+	if authMethod != "none" && authMethod != "client_secret_basic" {
+		writeOAuthErr(w, http.StatusBadRequest, "invalid_client_metadata", "supported token_endpoint_auth_method values: client_secret_basic, none")
+		return
+	}
+
 	if len(in.RedirectURIs) == 0 || len(in.RedirectURIs) > 10 {
 		writeOAuthErr(w, http.StatusBadRequest, "invalid_redirect_uri", "between 1 and 10 redirect_uris are required")
 		return
@@ -427,23 +440,20 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	cleanURIs := make([]string, 0, len(in.RedirectURIs))
 	for _, rawURI := range in.RedirectURIs {
 		u := strings.TrimSpace(rawURI)
-		if err := ValidatePublicOAuthRedirectURI(u); err != nil {
-			writeOAuthErr(w, http.StatusBadRequest, "invalid_redirect_uri", err.Error())
+		var vErr error
+		if authMethod == "none" {
+			vErr = ValidatePublicOAuthRedirectURI(u)
+		} else {
+			vErr = ValidateOAuthRedirectURI(u, s.cfg.Production)
+		}
+		if vErr != nil {
+			writeOAuthErr(w, http.StatusBadRequest, "invalid_redirect_uri", vErr.Error())
 			return
 		}
 		if !seenURI[u] {
 			seenURI[u] = true
 			cleanURIs = append(cleanURIs, u)
 		}
-	}
-
-	authMethod := strings.TrimSpace(in.TokenEndpointAuthMethod)
-	if authMethod == "" {
-		authMethod = "none"
-	}
-	if authMethod != "none" {
-		writeOAuthErr(w, http.StatusBadRequest, "invalid_client_metadata", "dynamic registration only supports public PKCE clients (token_endpoint_auth_method=none)")
-		return
 	}
 
 	if len(in.GrantTypes) > 0 {
@@ -473,10 +483,16 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		allowedScopes = strings.Join(parsed, " ")
 	}
 
+	var rawSecret, secretHash string
+	if authMethod == "client_secret_basic" {
+		rawSecret = randomOAuthToken("vcs_")
+		secretHash = auth.HashToken(rawSecret)
+	}
+
 	now := s.nowFunc().Unix()
 	cli := &store.OAuthClient{
 		Name:             name,
-		ClientSecretHash: "", // empty hash => public PKCE client (no client_secret)
+		ClientSecretHash: secretHash,
 		RedirectURIs:     cleanURIs,
 		AllowedScopes:    allowedScopes,
 		CreatedAt:        now,
@@ -486,16 +502,21 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]any{
+	resp := map[string]any{
 		"client_id":                  cli.ClientID,
 		"client_id_issued_at":        cli.CreatedAt,
 		"client_name":                cli.Name,
 		"redirect_uris":              cli.RedirectURIs,
 		"grant_types":                []string{"authorization_code", "refresh_token"},
 		"response_types":             []string{"code"},
-		"token_endpoint_auth_method": "none",
+		"token_endpoint_auth_method": authMethod,
 		"scope":                      cli.AllowedScopes,
-	})
+	}
+	if rawSecret != "" {
+		resp["client_secret"] = rawSecret
+		resp["client_secret_expires_at"] = 0
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 // --- GET /oauth/authorize ---
@@ -541,6 +562,9 @@ func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request)
 	if codeChallengeMethod != "S256" {
 		s.redirectOAuthError(w, r, redirectURI, state, "invalid_request", "code_challenge_method must be S256")
 		return
+	}
+	if scopeRaw == "" && cli.AllowedScopes != "" {
+		scopeRaw = cli.AllowedScopes
 	}
 	scopes, err := parseAndValidateOAuthScopes(scopeRaw, cli.AllowedScopes)
 	if err != nil {
@@ -764,6 +788,9 @@ func (s *Server) handleOAuthAuthorizePost(w http.ResponseWriter, r *http.Request
 	if codeChallenge == "" || codeChallengeMethod != "S256" {
 		s.redirectOAuthError(w, r, redirectURI, state, "invalid_request", "PKCE S256 is required")
 		return
+	}
+	if scopeRaw == "" && cli.AllowedScopes != "" {
+		scopeRaw = cli.AllowedScopes
 	}
 	scopes, err := parseAndValidateOAuthScopes(scopeRaw, cli.AllowedScopes)
 	if err != nil {
