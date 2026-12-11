@@ -581,13 +581,14 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		Email          string `json:"email"`
 		Password       string `json:"password"`
 		TurnstileToken string `json:"turnstile_token"`
+		Timezone       string `json:"timezone"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if s.auth.Mode() == "trusted" {
-		s.handleTrustedLogin(w, r, in.Email, in.Password, in.TurnstileToken)
+		s.handleTrustedLogin(w, r, in.Email, in.Password, in.TurnstileToken, in.Timezone)
 		return
 	}
 	if s.auth.Mode() != "local" {
@@ -653,6 +654,7 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, p *auth.
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	oldTimezone := p.Account.Timezone
 	acc := *p.Account
 	if in.Slug != nil {
 		slug := strings.ToLower(strings.TrimSpace(*in.Slug))
@@ -726,6 +728,28 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, p *auth.
 		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// When the host updates their default timezone, also keep schedules and native calendars
+	// that still followed the previous timezone (or untouched UTC default) in sync.
+	if in.Timezone != nil && acc.Timezone != "" {
+		if schedules, err := s.store.ListSchedules(r.Context(), store.OwnerAccount, acc.ID); err == nil {
+			for i := range schedules {
+				sch := schedules[i]
+				if sch.Timezone != acc.Timezone && (sch.Timezone == oldTimezone || (sch.IsDefault && sch.Timezone == "UTC")) {
+					sch.Timezone = acc.Timezone
+					_ = s.store.UpdateSchedule(r.Context(), &sch, p.Actor())
+				}
+			}
+		}
+		if cals, err := s.store.ListNativeCalendars(r.Context(), acc.ID); err == nil {
+			for i := range cals {
+				cal := cals[i]
+				if cal.Timezone != acc.Timezone && (cal.Timezone == oldTimezone || (cal.IsDefault && cal.Timezone == "UTC")) {
+					cal.Timezone = acc.Timezone
+					_ = s.store.UpdateNativeCalendar(r.Context(), &cal, p.Actor())
+				}
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, acc)
 }

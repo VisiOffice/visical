@@ -185,7 +185,12 @@ export function AuthScreen({
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, turnstile_token: turnstileToken }),
+        body: JSON.stringify({
+          email,
+          password,
+          turnstile_token: turnstileToken,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+        }),
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.status === 202 && data.mfa_required) {
@@ -218,7 +223,10 @@ export function AuthScreen({
     try {
       await apiFetch("/api/v1/auth/mfa", {
         method: "POST",
-        body: JSON.stringify({ code: mfaCode }),
+        body: JSON.stringify({
+          code: mfaCode,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+        }),
       });
       await onAuthenticated();
     } catch (err) {

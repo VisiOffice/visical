@@ -203,6 +203,16 @@ export function SchedulesTab({ schedules, defaultTimezone, onRefresh, onError }:
                   onChange={(e) => setTimezone(e.target.value)}
                   aria-label="Schedule timezone"
                 />
+                {defaultTimezone && timezone !== defaultTimezone && (
+                  <Button
+                    className="btn btn-sm"
+                    type="button"
+                    onClick={() => setTimezone(defaultTimezone)}
+                    title={`Use account default timezone (${defaultTimezone})`}
+                  >
+                    Use {defaultTimezone}
+                  </Button>
+                )}
               </div>
               <Button className="btn btn-primary" onClick={saveSchedule}>
                 {savedNotice ? "Saved" : "Save schedule"}

@@ -140,7 +140,7 @@ func TestTrustedHeadlessAuthFlow(t *testing.T) {
 	mfaCookies := res.Cookies()
 	res.Body.Close()
 
-	mfaReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/auth/mfa", bytes.NewBufferString(`{"code":"654321"}`))
+	mfaReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/auth/mfa", bytes.NewBufferString(`{"code":"654321","timezone":"America/Chicago"}`))
 	mfaReq.Header.Set("Content-Type", "application/json")
 	for _, c := range mfaCookies {
 		mfaReq.AddCookie(c)
@@ -149,5 +149,62 @@ func TestTrustedHeadlessAuthFlow(t *testing.T) {
 	if err != nil || mfaRes.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 MFA completion, got %v %v", mfaRes, err)
 	}
+	mfaSessionCookies := mfaRes.Cookies()
+	var mfaBody struct {
+		Account struct {
+			Timezone string `json:"timezone"`
+		} `json:"account"`
+	}
+	_ = json.NewDecoder(mfaRes.Body).Decode(&mfaBody)
 	mfaRes.Body.Close()
+	if mfaBody.Account.Timezone != "America/Chicago" {
+		t.Fatalf("expected newly provisioned MFA account timezone America/Chicago, got %q", mfaBody.Account.Timezone)
+	}
+
+	// Default schedule should start in America/Chicago, and PATCH /api/v1/me should sync it to America/New_York.
+	schedReq, _ := http.NewRequest("GET", ts.URL+"/api/v1/schedules", nil)
+	for _, c := range mfaSessionCookies {
+		schedReq.AddCookie(c)
+	}
+	schedRes, err := http.DefaultClient.Do(schedReq)
+	if err != nil || schedRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/schedules failed: %v %v", schedRes, err)
+	}
+	var schedList struct {
+		Schedules []struct {
+			Timezone string `json:"timezone"`
+		} `json:"schedules"`
+	}
+	_ = json.NewDecoder(schedRes.Body).Decode(&schedList)
+	schedRes.Body.Close()
+	if len(schedList.Schedules) == 0 || schedList.Schedules[0].Timezone != "America/Chicago" {
+		t.Fatalf("expected starter schedule timezone America/Chicago, got %+v", schedList.Schedules)
+	}
+
+	patchReq, _ := http.NewRequest("PATCH", ts.URL+"/api/v1/me", bytes.NewBufferString(`{"timezone":"America/New_York"}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	for _, c := range mfaSessionCookies {
+		patchReq.AddCookie(c)
+	}
+	patchRes, err := http.DefaultClient.Do(patchReq)
+	if err != nil || patchRes.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH /api/v1/me failed: %v %v", patchRes, err)
+	}
+	patchRes.Body.Close()
+
+	schedReq2, _ := http.NewRequest("GET", ts.URL+"/api/v1/schedules", nil)
+	for _, c := range mfaSessionCookies {
+		schedReq2.AddCookie(c)
+	}
+	schedRes2, _ := http.DefaultClient.Do(schedReq2)
+	var schedList2 struct {
+		Schedules []struct {
+			Timezone string `json:"timezone"`
+		} `json:"schedules"`
+	}
+	_ = json.NewDecoder(schedRes2.Body).Decode(&schedList2)
+	schedRes2.Body.Close()
+	if len(schedList2.Schedules) == 0 || schedList2.Schedules[0].Timezone != "America/New_York" {
+		t.Fatalf("expected schedule timezone synced to America/New_York after PATCH /api/v1/me, got %+v", schedList2.Schedules)
+	}
 }

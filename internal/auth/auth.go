@@ -204,9 +204,22 @@ func (m *Manager) MFAChallenge(r *http.Request) string {
 // FindOrProvisionAccount resolves an existing account by (issuer, subject) or
 // creates one with a default Mon-Fri 9:00-17:00 schedule and starter 30min event type.
 func (m *Manager) FindOrProvisionAccount(ctx context.Context, issuer, subject, email, name string) (*store.Account, error) {
+	return m.FindOrProvisionAccountWithTZ(ctx, issuer, subject, email, name, "UTC")
+}
+
+// FindOrProvisionAccountWithTZ is like FindOrProvisionAccount but initializes a newly
+// provisioned account (and its starter default schedule) in the supplied IANA timezone
+// when valid, falling back to UTC.
+func (m *Manager) FindOrProvisionAccountWithTZ(ctx context.Context, issuer, subject, email, name, timezone string) (*store.Account, error) {
 	acc, err := m.store.GetAccountByIssuerSubject(ctx, issuer, subject)
 	if !errors.Is(err, store.ErrNotFound) {
 		return acc, err
+	}
+	tz := strings.TrimSpace(timezone)
+	if tz == "" {
+		tz = "UTC"
+	} else if _, tzErr := time.LoadLocation(tz); tzErr != nil {
+		tz = "UTC"
 	}
 	slug := defaultSlugFromEmail(email)
 	if name == "" {
@@ -218,7 +231,7 @@ func (m *Manager) FindOrProvisionAccount(ctx context.Context, issuer, subject, e
 		Slug:     slug,
 		Email:    email,
 		Name:     name,
-		Timezone: "UTC",
+		Timezone: tz,
 	}
 	if err := m.store.CreateAccount(ctx, acc); err != nil {
 		acc.Slug = slug + "-" + store.NewID("u")[2:8]

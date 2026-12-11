@@ -234,6 +234,7 @@ kbd,
   font-weight: 500;
   cursor: pointer;
   text-align: left;
+  text-decoration: none;
   transition: background 100ms ease, color 100ms ease;
 }
 
@@ -1041,6 +1042,7 @@ html[data-theme="light"] .slot-cell {
   color: var(--text-secondary);
   cursor: pointer;
   text-align: left;
+  text-decoration: none;
   transition: background 100ms ease, color 100ms ease;
 }
 

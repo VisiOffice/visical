@@ -41,24 +41,68 @@ const TAB_ORDER: TabKey[] = [
   "settings",
 ];
 
+const TAB_PATHS: Record<TabKey, string> = {
+  calendar: "/calendar",
+  "event-types": "/event-types",
+  slots: "/slots",
+  bookings: "/bookings",
+  workflows: "/workflows",
+  calendars: "/calendars",
+  schedules: "/schedules",
+  resources: "/resources",
+  agents: "/developers",
+  settings: "/settings",
+};
+
+const PATH_TO_TAB: Record<string, TabKey> = {
+  "/": "calendar",
+  "/calendar": "calendar",
+  "/event-types": "event-types",
+  "/slots": "slots",
+  "/bookings": "bookings",
+  "/workflows": "workflows",
+  "/calendars": "calendars",
+  "/schedules": "schedules",
+  "/resources": "resources",
+  "/developers": "agents",
+  "/agents": "agents",
+  "/settings": "settings",
+};
+
+function parseWorkspaceTab(pathname: string, search: string): TabKey {
+  const clean = pathname.replace(/\/+$/, "") || "/";
+  if (PATH_TO_TAB[clean]) return PATH_TO_TAB[clean];
+  const q = new URLSearchParams(search).get("tab");
+  if (q && TAB_ORDER.includes(q as TabKey)) return q as TabKey;
+  return "calendar";
+}
+
 const RESERVED_PUBLIC_FIRST_SEGMENTS = new Set([
   "admin",
+  "agents",
   "api",
   "app",
   "assets",
   "auth",
   "bookings",
+  "calendar",
+  "calendars",
   "dashboard",
+  "developers",
   "embed",
+  "event-types",
   "login",
   "logout",
   "oauth",
+  "resources",
   "route",
+  "schedules",
   "settings",
   "setup",
   "signin",
   "signup",
   "slots",
+  "workflows",
 ]);
 
 function parsePublicRoute(pathname: string) {
@@ -241,10 +285,29 @@ function HostApp() {
     return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
   });
 
-  const [tab, setTab] = useState<TabKey>(() => {
-    const q = new URLSearchParams(window.location.search).get("tab");
-    return q && TAB_ORDER.includes(q as TabKey) ? (q as TabKey) : "calendar";
-  });
+  const [tab, setTab] = useState<TabKey>(() =>
+    parseWorkspaceTab(window.location.pathname, window.location.search),
+  );
+
+  function navigateTab(next: TabKey, replace = false) {
+    setTab(next);
+    const targetPath = TAB_PATHS[next];
+    if (window.location.pathname !== targetPath || window.location.search !== "") {
+      if (replace) {
+        window.history.replaceState(null, "", targetPath);
+      } else {
+        window.history.pushState(null, "", targetPath);
+      }
+    }
+  }
+
+  useEffect(() => {
+    const onPopState = () => {
+      setTab(parseWorkspaceTab(window.location.pathname, window.location.search));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   const [eventTypes, setEventTypes] = useState<EventType[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
@@ -321,6 +384,24 @@ function HostApp() {
         window.location.assign(nextParam);
         return;
       }
+      // Auto-detect browser timezone once if the account is still on the default UTC.
+      if (status.account && status.account.timezone === "UTC") {
+        const syncKey = `visical-tz-synced:${status.account.id}`;
+        try {
+          const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          if (detected && detected !== "UTC" && !localStorage.getItem(syncKey)) {
+            localStorage.setItem(syncKey, "1");
+            const updated = await apiFetch<Account>("/api/v1/me", {
+              method: "PATCH",
+              body: JSON.stringify({ timezone: detected }),
+            });
+            status.account = updated;
+            setAuthStatus({ ...status, account: updated });
+          }
+        } catch {
+          // keep current timezone if detection or update fails
+        }
+      }
       const [ets, schs, conns, bks, rss, toks, doms, whs, aud] = await Promise.all([
         apiFetch<{ event_types: EventType[] }>("/api/v1/event-types"),
         apiFetch<{ schedules: ScheduleItem[] }>("/api/v1/schedules"),
@@ -352,13 +433,12 @@ function HostApp() {
     const connectError = params.get("connect_error");
     if (connected) {
       setNotice(`Connected ${connected === "microsoft" ? "Microsoft 365 / Outlook" : "Google Calendar"}.`);
-      setTab("calendars");
+      navigateTab("calendars", true);
     } else if (connectError) {
       setError(`Calendar connection failed: ${connectError}`);
-      setTab("calendars");
-    }
-    if (connected || connectError || params.has("tab")) {
-      window.history.replaceState({}, "", window.location.pathname);
+      navigateTab("calendars", true);
+    } else if (params.has("tab")) {
+      navigateTab(parseWorkspaceTab(window.location.pathname, window.location.search), true);
     }
     refreshAll();
   }, []);
@@ -404,7 +484,7 @@ function HostApp() {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
-        setTab("settings");
+        navigateTab("settings");
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -418,7 +498,7 @@ function HostApp() {
       if (tab === "calendar" && (e.key === "4" || e.key === "7")) return;
       const idx = Number(e.key) - 1;
       if (idx >= 0 && idx < TAB_ORDER.length) {
-        setTab(TAB_ORDER[idx]);
+        navigateTab(TAB_ORDER[idx]);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -579,27 +659,35 @@ function HostApp() {
               {(
                 [
                   ["calendar", "Calendar", null, false, "1"],
-                  ["event-types", "Event Types", eventTypes.length, false, "2"],
+                  ["event-types", "Event Types", null, false, "2"],
                   ["slots", "Slots", null, false, "3"],
-                  ["bookings", "Bookings", pendingCount > 0 ? pendingCount : bookings.length, pendingCount > 0, "4"],
+                  ["bookings", "Bookings", pendingCount > 0 ? pendingCount : null, pendingCount > 0, "4"],
                   ["workflows", "Workflows", null, false, "5"],
                 ] as Array<[TabKey, string, number | null, boolean, string]>
               ).map(([key, label, count, warn, shortcut]) => (
-                <button
+                <a
                   key={key}
-                  type="button"
+                  href={TAB_PATHS[key]}
                   className={`nav-item ${tab === key ? "active" : ""}`}
-                  onClick={() => setTab(key)}
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                      e.preventDefault();
+                      navigateTab(key);
+                    }
+                  }}
                 >
                   <span className="nav-item-left">
                     <NavIcon name={key} />
                     <span>{label}</span>
                   </span>
                   <span className="nav-item-right">
-                    {count !== null && count > 0 && <span className={`nav-count ${warn ? "warn" : ""}`}>{count}</span>}
-                    <kbd className="kbd">{shortcut}</kbd>
+                    {count !== null && count > 0 ? (
+                      <span className={`nav-count ${warn ? "warn" : ""}`}>{count}</span>
+                    ) : (
+                      <kbd className="kbd">{shortcut}</kbd>
+                    )}
                   </span>
-                </button>
+                </a>
               ))}
             </div>
           </div>
@@ -609,27 +697,31 @@ function HostApp() {
             <div className="nav-list">
               {(
                 [
-                  ["calendars", "Calendars", connections.length, "6"],
-                  ["schedules", "Schedules", null, "7"],
-                  ["resources", "Resources", resources.length || null, "8"],
-                  ["agents", "Developers", null, "9"],
-                ] as Array<[TabKey, string, number | null, string]>
-              ).map(([key, label, count, shortcut]) => (
-                <button
+                  ["calendars", "Calendars", "6"],
+                  ["schedules", "Schedules", "7"],
+                  ["resources", "Resources", "8"],
+                  ["agents", "Developers", "9"],
+                ] as Array<[TabKey, string, string]>
+              ).map(([key, label, shortcut]) => (
+                <a
                   key={key}
-                  type="button"
+                  href={TAB_PATHS[key]}
                   className={`nav-item ${tab === key ? "active" : ""}`}
-                  onClick={() => setTab(key)}
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                      e.preventDefault();
+                      navigateTab(key);
+                    }
+                  }}
                 >
                   <span className="nav-item-left">
                     <NavIcon name={key} />
                     <span>{label}</span>
                   </span>
                   <span className="nav-item-right">
-                    {count !== null && <span className="nav-count">{count}</span>}
                     <kbd className="kbd">{shortcut}</kbd>
                   </span>
-                </button>
+                </a>
               ))}
             </div>
           </div>
@@ -671,7 +763,7 @@ function HostApp() {
                   className="account-menu-item"
                   role="menuitem"
                   onClick={() => {
-                    setTab("settings");
+                    navigateTab("settings");
                     setAccountMenuOpen(false);
                   }}
                 >
@@ -803,7 +895,7 @@ function HostApp() {
               sidebarCollapsed={sidebarCollapsed}
               onSetSidebarCollapsed={setSidebarCollapsed}
               onSwitchTab={(next) => {
-                if (TAB_ORDER.includes(next as TabKey)) setTab(next as TabKey);
+                if (TAB_ORDER.includes(next as TabKey)) navigateTab(next as TabKey);
               }}
               onRefreshWorkspace={refreshAll}
               onError={setError}

@@ -8,15 +8,16 @@ import (
 	"github.com/VisiOffice/visical/internal/auth"
 )
 
-func (s *Server) finishTrustedIdentity(w http.ResponseWriter, r *http.Request, reply auth.TrustedReply, email string) {
+func (s *Server) finishTrustedIdentity(w http.ResponseWriter, r *http.Request, reply auth.TrustedReply, email, timezone string) {
 	switch {
 	case reply.Status == http.StatusOK && reply.Identity != nil:
-		acc, err := s.auth.FindOrProvisionAccount(
+		acc, err := s.auth.FindOrProvisionAccountWithTZ(
 			r.Context(),
 			s.auth.Issuer(),
 			reply.Identity.Sub,
 			reply.Identity.Email,
 			reply.Identity.Name,
+			timezone,
 		)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "could not load account")
@@ -50,7 +51,7 @@ func (s *Server) finishTrustedIdentity(w http.ResponseWriter, r *http.Request, r
 	}
 }
 
-func (s *Server) handleTrustedLogin(w http.ResponseWriter, r *http.Request, email, password, turnstile string) {
+func (s *Server) handleTrustedLogin(w http.ResponseWriter, r *http.Request, email, password, turnstile, timezone string) {
 	tc := s.auth.Trusted()
 	if tc == nil {
 		writeErr(w, http.StatusServiceUnavailable, "headless sign-in is not configured")
@@ -61,7 +62,7 @@ func (s *Server) handleTrustedLogin(w http.ResponseWriter, r *http.Request, emai
 		"email":    email,
 		"password": password,
 	}, turnstile)
-	s.finishTrustedIdentity(w, r, reply, email)
+	s.finishTrustedIdentity(w, r, reply, email, timezone)
 }
 
 func (s *Server) handleAuthMFA(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +76,8 @@ func (s *Server) handleAuthMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Code string `json:"code"`
+		Code     string `json:"code"`
+		Timezone string `json:"timezone"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -86,7 +88,7 @@ func (s *Server) handleAuthMFA(w http.ResponseWriter, r *http.Request) {
 		"code":         strings.TrimSpace(in.Code),
 	}, "")
 	if reply.Status == http.StatusOK && reply.Identity != nil {
-		s.finishTrustedIdentity(w, r, reply, "")
+		s.finishTrustedIdentity(w, r, reply, "", in.Timezone)
 		return
 	}
 	if code, msg, ok := reply.Problem(); ok {

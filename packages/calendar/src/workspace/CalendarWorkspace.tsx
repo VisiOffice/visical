@@ -2139,6 +2139,8 @@ export function CalendarWorkspace({
   }, [pinnedTZs, primaryTZ, travelTZ, homeTZ]);
 
   // Reference UTC midnight for first visible day (used to compute relative hour labels across pinned timezones)
+  const gutterWidth = gutterZones.length === 1 ? 68 : gutterZones.length * 56 + 18;
+
   const gutterRefDayUTC = useMemo(() => {
     const d = visibleDays[0];
     return zonedWallTimeToUTC(d.year, d.month, d.day, 0, 0, primaryTZ);
@@ -2411,18 +2413,21 @@ export function CalendarWorkspace({
               <div className="vcal-head-row">
                 <div
                   className="vcal-gutter-head"
-                  style={{ width: gutterZones.length * 54 }}
+                  style={{ width: gutterWidth }}
                 >
-                  {gutterZones.map((tz) => (
-                    <div key={tz} className="vcal-tz-col-head" title={tz}>
-                      {shortTZLabel(tz)}
-                    </div>
-                  ))}
+                  <div className="vcal-tz-cols">
+                    {gutterZones.map((tz) => (
+                      <div key={tz} className="vcal-tz-col-head" title={tz}>
+                        {shortTZLabel(tz)}
+                      </div>
+                    ))}
+                  </div>
                   <div className="vcal-tz-add-wrap">
                     <button
                       type="button"
                       className="vcal-tz-add-btn"
                       title="Pin secondary timezones"
+                      aria-label="Pin secondary timezones"
                       onClick={() => setTzMenuOpen((o) => !o)}
                     >
                       +
@@ -2471,7 +2476,7 @@ export function CalendarWorkspace({
               <div className="vcal-allday-row">
                 <div
                   className="vcal-allday-gutter"
-                  style={{ width: gutterZones.length * 54 }}
+                  style={{ width: gutterWidth }}
                 >
                   all-day
                 </div>
@@ -2521,7 +2526,7 @@ export function CalendarWorkspace({
               <div className="vcal-scroll-body" ref={scrollBodyRef}>
                 <div className="vcal-grid-inner" style={{ height: 24 * HOUR_HEIGHT }}>
                   {/* Multi-timezone hour labels */}
-                  <div className="vcal-gutter" style={{ width: gutterZones.length * 54 }}>
+                  <div className="vcal-gutter" style={{ width: gutterWidth }}>
                     {HOURS.map((h) => (
                       <div key={h} className="vcal-gutter-row" style={{ height: HOUR_HEIGHT }}>
                         {gutterZones.map((tz) => (
