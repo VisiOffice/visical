@@ -60,11 +60,16 @@ test("cal.visioffice.app serves SPA assets with CSP allowing Mail embedding and 
   assert.match(embedRes.headers.get("Content-Security-Policy") || "", /frame-ancestors \*/);
 });
 
-test("cal.visioffice.app forwards /api/*, /oauth/*, and /.well-known/* to api.visical.app", async () => {
+test("cal.visioffice.app forwards /api/*, /oauth/*, and /.well-known/* to api.visical.app including Origin and Sec-Fetch-Site", async () => {
   const origFetch = globalThis.fetch;
   const seen = [];
   globalThis.fetch = async (url, init) => {
-    seen.push({ url: String(url), method: init?.method });
+    seen.push({
+      url: String(url),
+      method: init?.method,
+      origin: init?.headers?.get("Origin"),
+      secFetchSite: init?.headers?.get("Sec-Fetch-Site"),
+    });
     return new Response("ok", { status: 200 });
   };
   try {
@@ -74,7 +79,15 @@ test("cal.visioffice.app forwards /api/*, /oauth/*, and /.well-known/* to api.vi
       "/.well-known/oauth-authorization-server",
       "/openapi.yaml",
     ]) {
-      const res = await worker.fetch(new Request(`https://cal.visioffice.app${p}`), fakeEnv);
+      const res = await worker.fetch(
+        new Request(`https://cal.visioffice.app${p}`, {
+          headers: {
+            Origin: "https://cal.visioffice.app",
+            "Sec-Fetch-Site": "same-origin",
+          },
+        }),
+        fakeEnv,
+      );
       assert.equal(res.status, 200);
     }
     assert.deepEqual(
@@ -86,6 +99,10 @@ test("cal.visioffice.app forwards /api/*, /oauth/*, and /.well-known/* to api.vi
         "https://api.visical.app/openapi.yaml",
       ],
     );
+    for (const entry of seen) {
+      assert.equal(entry.origin, "https://cal.visioffice.app");
+      assert.equal(entry.secFetchSite, "same-origin");
+    }
   } finally {
     globalThis.fetch = origFetch;
   }

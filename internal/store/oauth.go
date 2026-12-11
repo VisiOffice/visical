@@ -45,6 +45,21 @@ func AllOAuthScopes() []string {
 	}
 }
 
+// DefaultOAuthScopes returns the safe default scope set granted when an OAuth / MCP
+// client omits the scope parameter. High-privilege write scopes (automations:write,
+// scheduling:write, bookings:write) are excluded unless explicitly requested by name.
+func DefaultOAuthScopes() []string {
+	return []string{
+		OAuthScopeProfileRead,
+		OAuthScopeCalendarRead,
+		OAuthScopeBookingsRead,
+		OAuthScopeSchedulingRead,
+		OAuthScopeAutomationsRead,
+		OAuthScopeCalendarWrite,
+		OAuthScopeBookingsPropose,
+	}
+}
+
 // IsValidOAuthScope reports whether scope is one of VisiCal's supported OAuth 2.0 scopes.
 func IsValidOAuthScope(scope string) bool {
 	for _, s := range AllOAuthScopes() {

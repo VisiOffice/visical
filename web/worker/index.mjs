@@ -12,6 +12,7 @@ function forwardToBackend(request, path, search = "") {
     "Cookie",
     "Authorization",
     "Origin",
+    "Sec-Fetch-Site",
     "Content-Type",
     "Accept",
     "X-Goog-Channel-ID",

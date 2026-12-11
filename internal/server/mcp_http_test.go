@@ -310,3 +310,243 @@ func TestDynamicClientRegistrationConfidentialBasicForClaude(t *testing.T) {
 		t.Fatalf("Claude Basic-auth token exchange failed: %d %+v", tokResp.StatusCode, tokOut)
 	}
 }
+
+func TestMCPRejectsBrowserSessionCookieAndFiltersToolsList(t *testing.T) {
+	env := newOAuthTestEnv(t, true)
+	defer env.stop()
+
+	// Sanity check: the browser session cookie IS valid and authenticates GET /api/v1/me.
+	meResp, err := env.browser.Get(env.ts.URL + "/api/v1/me")
+	if err != nil || meResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected valid browser session on /api/v1/me, got err=%v resp=%v", err, meResp)
+	}
+	meResp.Body.Close()
+
+	// 1. A valid browser session cookie MUST be refused on POST /mcp with 401 pointing at OAuth.
+	cookieReq, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	cookieReq.Header.Set("Content-Type", "application/json")
+	cookieReq.Header.Set("Origin", "https://app.visical.app")
+	cookieResp, err := env.browser.Do(cookieReq)
+	if err != nil {
+		t.Fatalf("cookie POST /mcp: %v", err)
+	}
+	cookieResp.Body.Close()
+	if cookieResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for browser session cookie on POST /mcp, got %d", cookieResp.StatusCode)
+	}
+	wwwAuth := cookieResp.Header.Get("WWW-Authenticate")
+	if !strings.Contains(wwwAuth, `resource_metadata="`) || !strings.Contains(wwwAuth, `/.well-known/oauth-protected-resource"`) {
+		t.Fatalf("expected WWW-Authenticate pointing at OAuth resource_metadata, got %q", wwwAuth)
+	}
+
+	// 2. A personal vcal_ API token IS accepted on POST /mcp and has tools/list filtered to its scope ("read").
+	tokReq, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/api/v1/tokens", strings.NewReader(`{"name":"MCP Read Key","scope":"read"}`))
+	tokReq.Header.Set("Content-Type", "application/json")
+	tokReq.Header.Set("Origin", "https://app.visical.app")
+	tokResp, err := env.browser.Do(tokReq)
+	if err != nil || tokResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create personal API token failed: err=%v resp=%v", err, tokResp)
+	}
+	var tokOut map[string]any
+	_ = json.NewDecoder(tokResp.Body).Decode(&tokOut)
+	tokResp.Body.Close()
+	rawAPIKey := tokOut["raw_token"].(string)
+
+	apiMCPReq, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	apiMCPReq.Header.Set("Content-Type", "application/json")
+	apiMCPReq.Header.Set("Authorization", "Bearer "+rawAPIKey)
+	apiMCPResp, err := http.DefaultClient.Do(apiMCPReq)
+	if err != nil || apiMCPResp.StatusCode != http.StatusOK {
+		t.Fatalf("vcal_ API token POST /mcp failed: err=%v resp=%v", err, apiMCPResp)
+	}
+	var apiMCPOut map[string]any
+	_ = json.NewDecoder(apiMCPResp.Body).Decode(&apiMCPOut)
+	apiMCPResp.Body.Close()
+	readKeyTools := map[string]bool{}
+	for _, item := range apiMCPOut["result"].(map[string]any)["tools"].([]any) {
+		readKeyTools[item.(map[string]any)["name"].(string)] = true
+	}
+	if !readKeyTools["list_events"] {
+		t.Fatalf("expected list_events in read API token tools/list")
+	}
+	if readKeyTools["create_event"] || readKeyTools["create_webhook"] {
+		t.Fatalf("read-only vcal_ token tools/list must omit write tools (create_event=%v create_webhook=%v)", readKeyTools["create_event"], readKeyTools["create_webhook"])
+	}
+
+	// 3. An OAuth token with ONLY calendar:read sees calendar:read tools and hides write/other-domain/host-only tools.
+	verifier := "mcp-filter-pkce-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
+	code, shown, _ := env.authorizeAndApprove("calendar:read", "st-filter", verifier)
+	if !shown || code == "" {
+		t.Fatalf("expected consent and code for calendar:read")
+	}
+	exResp, exOut := env.exchangeCode(code, verifier)
+	if exResp.StatusCode != http.StatusOK {
+		t.Fatalf("token exchange failed: %d %+v", exResp.StatusCode, exOut)
+	}
+	oauthAT := exOut["access_token"].(string)
+
+	oauthMCPReq, _ := http.NewRequest(http.MethodPost, env.ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`))
+	oauthMCPReq.Header.Set("Content-Type", "application/json")
+	oauthMCPReq.Header.Set("Authorization", "Bearer "+oauthAT)
+	oauthMCPResp, err := http.DefaultClient.Do(oauthMCPReq)
+	if err != nil || oauthMCPResp.StatusCode != http.StatusOK {
+		t.Fatalf("OAuth POST /mcp tools/list failed: err=%v resp=%v", err, oauthMCPResp)
+	}
+	var oauthMCPOut map[string]any
+	_ = json.NewDecoder(oauthMCPResp.Body).Decode(&oauthMCPOut)
+	oauthMCPResp.Body.Close()
+	oauthTools := map[string]bool{}
+	for _, item := range oauthMCPOut["result"].(map[string]any)["tools"].([]any) {
+		oauthTools[item.(map[string]any)["name"].(string)] = true
+	}
+	if !oauthTools["list_events"] || !oauthTools["list_calendars"] {
+		t.Fatalf("expected calendar:read tools in tools/list, got list_events=%v list_calendars=%v", oauthTools["list_events"], oauthTools["list_calendars"])
+	}
+	for _, forbidden := range []string{"create_event", "delete_event", "create_webhook", "list_bookings", "list_tokens", "update_me"} {
+		if oauthTools[forbidden] {
+			t.Fatalf("calendar:read token tools/list must hide %q", forbidden)
+		}
+	}
+}
+
+func TestOAuthDefaultScopesExcludeHighPrivilegeWrites(t *testing.T) {
+	env := newOAuthTestEnv(t, true)
+	defer env.stop()
+
+	cb := "https://claude.ai/api/mcp/auth_callback"
+	regPayload, _ := json.Marshal(map[string]any{
+		"client_name":                "Claude MCP",
+		"redirect_uris":              []string{cb},
+		"token_endpoint_auth_method": "client_secret_basic",
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"response_types":             []string{"code"},
+	})
+	regResp, err := http.Post(env.ts.URL+"/oauth/register", "application/json", bytes.NewReader(regPayload))
+	if err != nil || regResp.StatusCode != http.StatusCreated {
+		t.Fatalf("dynamic registration failed: err=%v resp=%v", err, regResp)
+	}
+	var regOut map[string]any
+	_ = json.NewDecoder(regResp.Body).Decode(&regOut)
+	regResp.Body.Close()
+
+	// Case 1: Omitting scope on /oauth/register returns ONLY the 7 safe default scopes.
+	regScopeSet := map[string]bool{}
+	for _, s := range strings.Fields(regOut["scope"].(string)) {
+		regScopeSet[s] = true
+	}
+	for _, want := range []string{
+		store.OAuthScopeProfileRead,
+		store.OAuthScopeCalendarRead,
+		store.OAuthScopeBookingsRead,
+		store.OAuthScopeSchedulingRead,
+		store.OAuthScopeAutomationsRead,
+		store.OAuthScopeCalendarWrite,
+		store.OAuthScopeBookingsPropose,
+	} {
+		if !regScopeSet[want] {
+			t.Fatalf("expected default registration scope to include %q, got %q", want, regOut["scope"])
+		}
+	}
+	for _, highPriv := range []string{
+		store.OAuthScopeAutomationsWrite,
+		store.OAuthScopeSchedulingWrite,
+		store.OAuthScopeBookingsWrite,
+	} {
+		if regScopeSet[highPriv] {
+			t.Fatalf("default registration scope must NOT include %q, got %q", highPriv, regOut["scope"])
+		}
+	}
+
+	env.clientID = regOut["client_id"].(string)
+	env.clientSec = regOut["client_secret"].(string)
+	env.redirectURI = cb
+
+	// Authorizing with empty scope grants ONLY those 7 safe scopes (never automations:write, scheduling:write, bookings:write).
+	verifier1 := "default-scope-pkce-verifier-0123456789abcdefghijklmnopqrstuv"
+	code1, shown1, _ := env.authorizeAndApprove("", "st-default-1", verifier1)
+	if !shown1 || code1 == "" {
+		t.Fatalf("expected consent and code for omitted scope")
+	}
+	tokResp1, tokOut1 := env.exchangeCode(code1, verifier1)
+	if tokResp1.StatusCode != http.StatusOK {
+		t.Fatalf("token exchange failed: %d %+v", tokResp1.StatusCode, tokOut1)
+	}
+	granted1 := map[string]bool{}
+	for _, s := range strings.Fields(tokOut1["scope"].(string)) {
+		granted1[s] = true
+	}
+	if len(granted1) != 7 {
+		t.Fatalf("expected exactly 7 default scopes, got %d (%q)", len(granted1), tokOut1["scope"])
+	}
+	for _, highPriv := range []string{
+		store.OAuthScopeAutomationsWrite,
+		store.OAuthScopeSchedulingWrite,
+		store.OAuthScopeBookingsWrite,
+	} {
+		if granted1[highPriv] {
+			t.Fatalf("default grant must NOT include %q, got %q", highPriv, tokOut1["scope"])
+		}
+	}
+
+	// Default token must be denied creating a webhook (requires automations:write).
+	whResp, whOut := env.apiCall(http.MethodPost, "/api/v1/webhooks", tokOut1["access_token"].(string), map[string]any{
+		"url": "https://example.com/hook",
+	})
+	if whResp.StatusCode != http.StatusForbidden || whOut["error"] != "insufficient_scope" {
+		t.Fatalf("default-scope token must get 403 insufficient_scope on webhook creation, got %d %+v", whResp.StatusCode, whOut)
+	}
+
+	// Case 2: Explicitly asking for automations:write, scheduling:write, and bookings:write by name
+	// shows them on the consent screen and grants them once approved.
+	explicitScopes := "calendar:read automations:write scheduling:write bookings:write"
+	verifier2 := "explicit-scope-pkce-verifier-0123456789abcdefghijklmnopqrstu"
+	_, ch2 := pkcePair(verifier2)
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {env.clientID},
+		"redirect_uri":          {env.redirectURI},
+		"scope":                 {explicitScopes},
+		"state":                 {"st-explicit-1"},
+		"code_challenge":        {ch2},
+		"code_challenge_method": {"S256"},
+	}
+	consentResp, err := env.browser.Get(env.ts.URL + "/oauth/authorize?" + q.Encode())
+	if err != nil || consentResp.StatusCode != http.StatusOK {
+		t.Fatalf("consent GET for explicit scopes failed: err=%v resp=%v", err, consentResp)
+	}
+	consentRaw, _ := io.ReadAll(consentResp.Body)
+	consentResp.Body.Close()
+	consentHTML := string(consentRaw)
+	for _, mustShow := range []string{
+		"automations:write",
+		"scheduling:write",
+		"bookings:write",
+		"webhooks",
+	} {
+		if !strings.Contains(consentHTML, mustShow) {
+			t.Fatalf("consent screen must display %q when explicitly requested", mustShow)
+		}
+	}
+
+	code2, shown2, _ := env.authorizeAndApprove(explicitScopes, "st-explicit-2", verifier2)
+	if !shown2 || code2 == "" {
+		t.Fatalf("expected consent and code for explicit high-privilege scopes")
+	}
+	tokResp2, tokOut2 := env.exchangeCode(code2, verifier2)
+	if tokResp2.StatusCode != http.StatusOK {
+		t.Fatalf("explicit token exchange failed: %d %+v", tokResp2.StatusCode, tokOut2)
+	}
+	granted2 := map[string]bool{}
+	for _, s := range strings.Fields(tokOut2["scope"].(string)) {
+		granted2[s] = true
+	}
+	for _, want := range []string{
+		store.OAuthScopeAutomationsWrite,
+		store.OAuthScopeSchedulingWrite,
+		store.OAuthScopeBookingsWrite,
+	} {
+		if !granted2[want] {
+			t.Fatalf("expected explicitly requested scope %q to be granted, got %q", want, tokOut2["scope"])
+		}
+	}
+}

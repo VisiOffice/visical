@@ -166,6 +166,26 @@ func parseAndValidateOAuthScopes(raw, allowedRaw string) ([]string, error) {
 	return out, nil
 }
 
+// defaultRequestedOAuthScopes intersects store.DefaultOAuthScopes() with the client's
+// allowed scopes when the client omits the scope parameter. High-privilege write scopes
+// (automations:write, scheduling:write, bookings:write) are never granted by default.
+func defaultRequestedOAuthScopes(allowedRaw string) string {
+	allowedSet := map[string]bool{}
+	for _, a := range strings.Fields(allowedRaw) {
+		allowedSet[a] = true
+	}
+	var out []string
+	for _, sc := range store.DefaultOAuthScopes() {
+		if len(allowedSet) == 0 || allowedSet[sc] {
+			out = append(out, sc)
+		}
+	}
+	if len(out) == 0 {
+		return allowedRaw
+	}
+	return strings.Join(out, " ")
+}
+
 func scopesSubset(requested []string, grantedRaw string) bool {
 	granted := map[string]bool{}
 	for _, g := range strings.Fields(grantedRaw) {
@@ -474,6 +494,7 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	allowedScopes := strings.Join(store.AllOAuthScopes(), " ")
+	responseScope := strings.Join(store.DefaultOAuthScopes(), " ")
 	if strings.TrimSpace(in.Scope) != "" {
 		parsed, err := parseAndValidateOAuthScopes(in.Scope, allowedScopes)
 		if err != nil {
@@ -481,6 +502,7 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		allowedScopes = strings.Join(parsed, " ")
+		responseScope = allowedScopes
 	}
 
 	var rawSecret, secretHash string
@@ -510,7 +532,7 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		"grant_types":                []string{"authorization_code", "refresh_token"},
 		"response_types":             []string{"code"},
 		"token_endpoint_auth_method": authMethod,
-		"scope":                      cli.AllowedScopes,
+		"scope":                      responseScope,
 	}
 	if rawSecret != "" {
 		resp["client_secret"] = rawSecret
@@ -564,7 +586,7 @@ func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if scopeRaw == "" && cli.AllowedScopes != "" {
-		scopeRaw = cli.AllowedScopes
+		scopeRaw = defaultRequestedOAuthScopes(cli.AllowedScopes)
 	}
 	scopes, err := parseAndValidateOAuthScopes(scopeRaw, cli.AllowedScopes)
 	if err != nil {
@@ -790,7 +812,7 @@ func (s *Server) handleOAuthAuthorizePost(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if scopeRaw == "" && cli.AllowedScopes != "" {
-		scopeRaw = cli.AllowedScopes
+		scopeRaw = defaultRequestedOAuthScopes(cli.AllowedScopes)
 	}
 	scopes, err := parseAndValidateOAuthScopes(scopeRaw, cli.AllowedScopes)
 	if err != nil {

@@ -146,4 +146,18 @@ func TestProductionBrowserWritesRequireAppOrigin(t *testing.T) {
 	if rec := doBody(http.MethodDelete, "/api/v1/events/"+evID, "", map[string]string{"Origin": app, "Sec-Fetch-Site": "same-origin"}); rec.Code != http.StatusOK {
 		t.Fatalf("own Origin DELETE /api/v1/events/{id} = %d %s, want 200", rec.Code, rec.Body.String())
 	}
+
+	// POST /api/v1/auth/logout must also require VisiCal's own Origin (prevent cross-site logout CSRF).
+	if rec := doBody(http.MethodPost, "/api/v1/auth/logout", "", map[string]string{"Origin": "https://drive.visioffice.app"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("sibling Origin POST /api/v1/auth/logout = %d, want 403", rec.Code)
+	}
+	if code := do(http.MethodGet, "/api/v1/me", nil); code != http.StatusOK {
+		t.Fatalf("session should still be valid after refused cross-origin logout, got %d", code)
+	}
+	if rec := doBody(http.MethodPost, "/api/v1/auth/logout", "", map[string]string{"Origin": app, "Sec-Fetch-Site": "same-origin"}); rec.Code != http.StatusOK {
+		t.Fatalf("own Origin POST /api/v1/auth/logout = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if code := do(http.MethodGet, "/api/v1/me", nil); code != http.StatusUnauthorized {
+		t.Fatalf("session should be revoked after valid logout, got %d", code)
+	}
 }

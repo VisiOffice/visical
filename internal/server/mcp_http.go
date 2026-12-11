@@ -47,10 +47,38 @@ func (s *Server) handleMCPDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func filterMCPToolsForPrincipal(tools []mcp.Tool, p *auth.Principal) []mcp.Tool {
+	if p == nil {
+		return []mcp.Tool{}
+	}
+	visible := make([]mcp.Tool, 0, len(tools))
+	for _, t := range tools {
+		op := t.Operation
+		isPublic := strings.HasPrefix(op.Path, "/api/v1/public/") || op.Path == "/api/v1/health"
+		switch p.ActorType {
+		case "oauth":
+			if isPublic || (op.OAuthScope != "" && p.HasOAuthScope(op.OAuthScope)) {
+				visible = append(visible, t)
+			}
+		case "token":
+			if isPublic || op.Scope == "" || p.AllowsScope(op.Scope) {
+				visible = append(visible, t)
+			}
+		}
+	}
+	return visible
+}
+
 func (s *Server) handleMCPPost(w http.ResponseWriter, r *http.Request) {
-	_, err := s.auth.Authenticate(r)
+	// /mcp is strictly for agents (OAuth 2.0 Bearer tokens and personal vcal_ API tokens).
+	// Browser session cookies and other non-agent credentials are refused with 401 pointing at OAuth.
+	p, err := s.auth.Authenticate(r)
 	if err != nil {
 		s.writeMCPUnauthorized(w, errors.Is(err, auth.ErrInvalidToken))
+		return
+	}
+	if p.ActorType != "oauth" && p.ActorType != "token" {
+		s.writeMCPUnauthorized(w, false)
 		return
 	}
 
@@ -71,25 +99,22 @@ func (s *Server) handleMCPPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tools, err := mcp.PublicTools()
+	allTools, err := mcp.PublicTools()
 	if err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "internal_error", "failed to load MCP tools")
 		return
 	}
+	visibleTools := filterMCPToolsForPrincipal(allTools, p)
 
-	// Preserve caller's Authorization / Cookie headers for in-process API dispatch so
-	// every OAuth scope check, bookings:propose rule, rate limit, and audit log applies identically.
+	// Pass ONLY the agent's Authorization header (never browser cookies) into internal API dispatch
+	// so every OAuth scope check, bookings:propose rule, rate limit, and audit log applies identically.
 	authHeader := r.Header.Get("Authorization")
-	cookieHeader := r.Header.Get("Cookie")
 	apiHandler := s.Handler()
 
-	dispatcher := mcp.NewDispatcher(tools, func(ctx context.Context, op api.Operation, args map[string]any) (string, bool) {
+	dispatcher := mcp.NewScopedDispatcher(allTools, visibleTools, func(ctx context.Context, op api.Operation, args map[string]any) (string, bool) {
 		subReq, buildErr := mcp.BuildHTTPRequest(ctx, s.cfg.PublicURL, authHeader, op, args)
 		if buildErr != nil {
 			return buildErr.Error(), true
-		}
-		if cookieHeader != "" {
-			subReq.Header.Set("Cookie", cookieHeader)
 		}
 		rec := httptest.NewRecorder()
 		apiHandler.ServeHTTP(rec, subReq)
