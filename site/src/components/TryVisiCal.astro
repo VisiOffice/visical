@@ -1,17 +1,19 @@
 ---
 /**
- * Usable interactive scheduling playground right in the foreground of the homepage.
- * Lets visitors try BOTH halves of VisiCal with zero signup:
- *   1. Drag across open times ("Slots") to copy one-click bookable email text
- *   2. Switch to the live Booking Page over the exact same availability state, book a slot,
- *      see buffers + secondary-calendar conflicts + double-booking rejection + MCP call live.
+ * Usable interactive calendar & scheduling playground right in the foreground of the homepage.
+ * Lets visitors try VisiCal with zero signup across 4 connected tabs sharing one live state:
+ *   1. Calendar + NLP: type natural language ("Design review Tue 11am @Zoom") to preview live
+ *      parsed chips & a ghost conflict block, press Enter to save directly into the week grid.
+ *   2. Drag Slots → Email: drag across open times to copy one-click bookable email text.
+ *   3. Booking Page: live invitee booking flow over the exact same calendar + buffer state.
+ *   4. CLI / MCP: live OpenAPI-generated CLI commands & MCP JSON-RPC calls.
  */
 ---
 <div
   id="try-visical"
   class="rounded-2xl border border-slate-200 dark:border-slate-800/90 bg-white dark:bg-slate-950/90 shadow-xl shadow-slate-900/10 dark:shadow-2xl dark:shadow-black/40 overflow-hidden"
 >
-  <!-- Window chrome (Strata / VisiGrid desktop feel) -->
+  <!-- Window chrome -->
   <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800/90 bg-slate-50 dark:bg-slate-900/75">
     <div class="flex items-center gap-3">
       <div class="flex items-center gap-1.5" aria-hidden="true">
@@ -19,11 +21,14 @@
         <span class="w-3 h-3 rounded-full bg-amber-400/80"></span>
         <span class="w-3 h-3 rounded-full bg-emerald-400/80"></span>
       </div>
-      <span class="font-mono text-xs text-slate-500 dark:text-slate-400 hidden sm:inline">visical.app/alex/30min</span>
+      <span id="demo-url-bar" class="font-mono text-xs text-slate-500 dark:text-slate-400 hidden lg:inline">app.visical.app</span>
     </div>
 
-    <div class="flex items-center gap-1 p-1 rounded-lg bg-slate-200/75 dark:bg-slate-950/80 border border-slate-300/80 dark:border-slate-800 text-xs font-medium" role="tablist">
-      <button type="button" data-mode="slots" class="demo-mode-btn px-3 py-1.5 rounded-md bg-teal-500 text-slate-950 font-semibold transition-colors">
+    <div class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/75 dark:bg-slate-950/80 border border-slate-300/80 dark:border-slate-800 text-xs font-medium" role="tablist">
+      <button type="button" data-mode="calendar" class="demo-mode-btn px-3 py-1.5 rounded-md bg-teal-500 text-slate-950 font-semibold transition-colors">
+        Calendar + NLP
+      </button>
+      <button type="button" data-mode="slots" class="demo-mode-btn px-3 py-1.5 rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors">
         Drag Slots → Email
       </button>
       <button type="button" data-mode="book" class="demo-mode-btn px-3 py-1.5 rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors">
@@ -34,7 +39,7 @@
       </button>
     </div>
 
-    <div class="flex items-center gap-3 text-xs font-mono text-slate-600 dark:text-slate-400">
+    <div class="flex flex-wrap items-center gap-3 text-xs font-mono text-slate-600 dark:text-slate-400">
       <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
         <input id="demo-secondary" type="checkbox" checked class="accent-teal-600 dark:accent-teal-400 rounded" />
         <span>Secondary cal</span>
@@ -43,7 +48,7 @@
         <input id="demo-buffers" type="checkbox" checked class="accent-teal-600 dark:accent-teal-400 rounded" />
         <span>15m buffers</span>
       </label>
-      <select id="demo-tz" aria-label="Timezone" class="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 text-xs text-slate-800 dark:text-slate-200">
+      <select id="demo-tz" aria-label="Local Time timezone" class="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 text-xs text-slate-800 dark:text-slate-200">
         <option value="America/Chicago">America/Chicago</option>
         <option value="America/New_York">America/New_York</option>
         <option value="Europe/London">Europe/London</option>
@@ -52,8 +57,73 @@
     </div>
   </div>
 
-  <!-- Mode 1: Slots drag-to-paste week grid -->
-  <div id="demo-panel-slots" class="grid lg:grid-cols-[1fr_320px] divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800/80">
+  <!-- Mode 1: Keyboard-first Calendar + 0ms Live NLP Composer -->
+  <div id="demo-panel-calendar" class="grid lg:grid-cols-[1fr_320px] divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800/80">
+    <div class="p-4 sm:p-5 bg-white dark:bg-transparent">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="text-xs text-slate-600 dark:text-slate-400">
+          <span class="text-teal-600 dark:text-teal-400 font-semibold">Live ghost preview:</span> type in the NLP bar or click any open slot—saved events instantly block Slots &amp; Booking links.
+        </div>
+        <span class="text-[11px] font-mono text-slate-400 hidden sm:inline">Z Local Time · V Join · ? Shortcuts</span>
+      </div>
+      <div id="demo-cal-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 select-none"></div>
+    </div>
+
+    <div class="p-4 sm:p-5 bg-slate-50 dark:bg-slate-900/40 flex flex-col justify-between gap-4">
+      <div class="space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">Live NLP Inspector</span>
+          <span class="text-[11px] font-mono text-teal-600 dark:text-teal-400">0ms local parse</span>
+        </div>
+
+        <form id="demo-nlp-form" class="space-y-2.5">
+          <input
+            id="demo-nlp-input"
+            type="text"
+            aria-label="Quick create event in natural language"
+            value="Product sync day 2 11:30am google meet"
+            placeholder="e.g. Coffee with Maya day 1 1pm @Blue Bottle"
+            class="w-full rounded-lg bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-teal-500 focus:outline-none px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+          />
+
+          <div id="demo-nlp-chips" class="flex flex-wrap gap-1.5 min-h-[26px]"></div>
+
+          <div id="demo-nlp-conflict" class="hidden rounded-lg border border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-300"></div>
+
+          <div class="flex items-center gap-2 pt-1">
+            <button type="submit" class="btn btn-primary flex-1 py-2 text-xs">
+              Add to calendar
+            </button>
+            <button id="demo-cal-to-slots" type="button" class="btn btn-secondary py-2 px-3 text-xs">
+              Slots →
+            </button>
+          </div>
+        </form>
+
+        <div class="pt-2 border-t border-slate-200 dark:border-slate-800/80">
+          <div class="text-[11px] font-mono text-slate-500 dark:text-slate-400 mb-1.5">Try a preset:</div>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-nlp-preset="Coffee with Maya day 1 1pm @Blue Bottle" class="demo-nlp-preset px-2 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-[11px] font-mono text-slate-600 dark:text-slate-300 hover:border-teal-500 transition-colors">
+              Coffee @Blue Bottle
+            </button>
+            <button type="button" data-nlp-preset="Client demo day 2 11am teams" class="demo-nlp-preset px-2 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-[11px] font-mono text-slate-600 dark:text-slate-300 hover:border-teal-500 transition-colors">
+              Conflict check
+            </button>
+            <button type="button" data-nlp-preset="1:1 with Alex day 3 12pm google meet" class="demo-nlp-preset px-2 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-[11px] font-mono text-slate-600 dark:text-slate-300 hover:border-teal-500 transition-colors">
+              1:1 Google Meet
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="demo-cal-toast" class="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+        Two-way sync: Google (syncToken) · Outlook (deltaLink) · Native .ics
+      </div>
+    </div>
+  </div>
+
+  <!-- Mode 2: Slots drag-to-paste week grid -->
+  <div id="demo-panel-slots" class="hidden grid lg:grid-cols-[1fr_320px] divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800/80">
     <div class="p-4 sm:p-5 bg-white dark:bg-transparent">
       <div class="flex items-center justify-between mb-3">
         <div class="text-xs text-slate-600 dark:text-slate-400">
@@ -79,20 +149,20 @@
           Copy for email
         </button>
         <button id="demo-try-book-btn" type="button" class="btn btn-secondary py-2 px-3 text-xs">
-          Open booking view →
+          Booking view →
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Mode 2: Live Invitee Booking Page -->
+  <!-- Mode 3: Live Invitee Booking Page -->
   <div id="demo-panel-book" class="hidden grid md:grid-cols-[260px_1fr] divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800/80">
     <div class="p-5 bg-slate-50 dark:bg-slate-900/40 flex flex-col gap-2">
       <div class="text-xs font-mono font-medium text-teal-600 dark:text-teal-400">visical.app/alex/30min</div>
       <div class="text-lg font-bold text-slate-900 dark:text-white">30 Minute Chat</div>
-      <div class="text-xs text-slate-600 dark:text-slate-400">Alex Rivera · 30 min · Google Meet</div>
+      <div class="text-xs text-slate-600 dark:text-slate-400">Alex Rivera · 30 min · Auto Google Meet</div>
       <p class="text-xs text-slate-600 dark:text-slate-400 mt-2 leading-relaxed">
-        Reads Google Primary, Outlook Work, and your Secondary Calendar toggle in real time. Booking here locks the slot immediately.
+        Checks Native, Google Primary, Outlook Work, and your Secondary Calendar toggle in real time. Booking locks the slot atomically and runs reminders &amp; workflows.
       </p>
       <div id="demo-booked-banner" class="hidden mt-3 rounded-lg border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-300"></div>
     </div>
@@ -108,7 +178,7 @@
     </div>
   </div>
 
-  <!-- Mode 3: CLI & MCP live mirror -->
+  <!-- Mode 4: CLI & MCP live mirror -->
   <div id="demo-panel-mcp" class="hidden p-5 grid md:grid-cols-2 gap-4 bg-slate-50 dark:bg-slate-950/70">
     <div>
       <div class="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">Terminal CLI (generated from OpenAPI)</div>
@@ -129,7 +199,7 @@
 
 <script is:inline>
   (() => {
-    // Build 4 upcoming weekdays relative to tomorrow at 09:00-15:00 in America/Chicago (base UTC offsets).
+    // Build 4 upcoming weekdays relative to tomorrow at 09:00-14:00 in America/Chicago (base UTC offsets).
     const baseDay = new Date();
     baseDay.setUTCHours(0, 0, 0, 0);
     baseDay.setUTCDate(baseDay.getUTCDate() + 1);
@@ -142,22 +212,23 @@
       baseDay.setUTCDate(baseDay.getUTCDate() + 1);
     }
 
-    // Slot hours in UTC (15:00Z = 9:00 AM CST .. 20:30Z = 2:30 PM CST)
+    // Slot hours in UTC (15:00Z = 9:00 AM CST .. 19:30Z = 1:30 PM CST)
     const slotOffsetsMin = [15*60, 15*60+30, 16*60, 16*60+30, 17*60, 17*60+30, 18*60, 18*60+30, 19*60, 19*60+30];
 
     const primaryBusy = [
-      { dayIdx: 0, startMin: 15*60+30, endMin: 16*60, label: 'Standup · Google' },
-      { dayIdx: 1, startMin: 17*60, endMin: 18*60, label: 'Client Sync · Outlook' },
-      { dayIdx: 2, startMin: 16*60, endMin: 16*60+30, label: 'Design Review · Google' },
-      { dayIdx: 3, startMin: 18*60, endMin: 18*60+30, label: '1:1 · Outlook' },
+      { dayIdx: 0, startMin: 15*60+30, endMin: 16*60, label: 'Standup · Google', kind: 'google' },
+      { dayIdx: 1, startMin: 17*60, endMin: 18*60, label: 'Client Sync · Outlook', kind: 'outlook' },
+      { dayIdx: 2, startMin: 16*60, endMin: 16*60+30, label: 'Design Review · Google', kind: 'google' },
+      { dayIdx: 3, startMin: 18*60, endMin: 18*60+30, label: '1:1 · Outlook', kind: 'outlook' },
     ];
     const secondaryBusy = [
-      { dayIdx: 0, startMin: 18*60, endMin: 18*60+30, label: 'Dentist · Secondary' },
-      { dayIdx: 2, startMin: 18*60+30, endMin: 19*60, label: 'School Pickup · Secondary' },
+      { dayIdx: 0, startMin: 18*60, endMin: 18*60+30, label: 'Dentist · Secondary', kind: 'secondary' },
+      { dayIdx: 2, startMin: 18*60+30, endMin: 19*60, label: 'School Pickup · Secondary', kind: 'secondary' },
     ];
+    const nativeEvents = []; // { dayIdx, startMin, endMin, label }
     const bookedSlots = []; // { startUTC, label }
 
-    let mode = 'slots';
+    let mode = 'calendar';
     let useSecondary = true;
     let useBuffers = true;
     let tz = 'America/Chicago';
@@ -194,6 +265,127 @@
       return new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(new Date(utcSec * 1000));
     }
 
+    function getLocalHourMin(utcSec) {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+      }).formatToParts(new Date(utcSec * 1000));
+      const h = parseInt(parts.find((p) => p.type === 'hour')?.value || '9', 10) % 24;
+      const m = parseInt(parts.find((p) => p.type === 'minute')?.value || '0', 10);
+      return h * 60 + m;
+    }
+
+    function closestSlotForLocalTime(dayIdx, targetHour, targetMin) {
+      const target = targetHour * 60 + targetMin;
+      let best = slotOffsetsMin[0];
+      let bestDiff = Infinity;
+      for (const m of slotOffsetsMin) {
+        const lm = getLocalHourMin(slotUTC(dayIdx, m));
+        const diff = Math.abs(lm - target);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          best = m;
+        }
+      }
+      return best;
+    }
+
+    function parseNLP(raw) {
+      let text = (raw || '').trim();
+      let dayIdx = 0;
+      let timeMatched = null;
+      let location = null;
+      let conf = null;
+
+      // Match "day 1".."day 4" or weekday names
+      const dayNum = text.match(/\bday\s*([1-4])\b/i);
+      if (dayNum) {
+        dayIdx = parseInt(dayNum[1], 10) - 1;
+        text = text.replace(dayNum[0], ' ');
+      } else {
+        const wdNames = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+        for (let i = 0; i < days.length; i++) {
+          const shortWd = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' })
+            .format(days[i])
+            .toLowerCase()
+            .slice(0, 3);
+          const re = new RegExp(`\\b${shortWd}(?:day|sday|nesday|rsday|iday)?\\b`, 'i');
+          if (re.test(text)) {
+            dayIdx = i;
+            text = text.replace(re, ' ');
+            break;
+          }
+        }
+        if (/\btomorrow\b/i.test(text)) {
+          dayIdx = 0;
+          text = text.replace(/\btomorrow\b/i, ' ');
+        }
+        void wdNames;
+      }
+
+      // Match conferencing
+      if (/\bgoogle\s*meet\b/i.test(text)) {
+        conf = 'Google Meet';
+        text = text.replace(/\bgoogle\s*meet\b/i, ' ');
+      } else if (/\bteams\b/i.test(text)) {
+        conf = 'Microsoft Teams';
+        text = text.replace(/\bteams\b/i, ' ');
+      } else if (/\bzoom\b/i.test(text)) {
+        conf = 'Zoom';
+        text = text.replace(/\bzoom\b/i, ' ');
+      }
+
+      // Match @Location
+      const locMatch = text.match(/@([A-Za-z0-9][A-Za-z0-9\s-]{1,24})/);
+      if (locMatch) {
+        location = locMatch[1].trim();
+        text = text.replace(locMatch[0], ' ');
+      }
+
+      // Match time like 11:30am, 1pm, 10am
+      const tMatch = text.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+      let startMin = slotOffsetsMin[3];
+      if (tMatch) {
+        let h = parseInt(tMatch[1], 10);
+        const mm = tMatch[2] ? parseInt(tMatch[2], 10) : 0;
+        const ap = tMatch[3].toLowerCase();
+        if (ap === 'pm' && h < 12) h += 12;
+        if (ap === 'am' && h === 12) h = 0;
+        startMin = closestSlotForLocalTime(dayIdx, h, mm);
+        timeMatched = fmtTime(slotUTC(dayIdx, startMin));
+        text = text.replace(tMatch[0], ' ');
+      } else {
+        timeMatched = fmtTime(slotUTC(dayIdx, startMin));
+      }
+
+      const title = text.replace(/\s+/g, ' ').trim() || 'Untitled event';
+      return { title, dayIdx, startMin, timeLabel: timeMatched, location, conf };
+    }
+
+    function directEventAt(dayIdx, min) {
+      const s = slotUTC(dayIdx, min);
+      const e = s + 1800;
+      for (const bk of bookedSlots) {
+        if (bk.startUTC === s) return { label: bk.label, kind: 'booked' };
+      }
+      for (const ev of nativeEvents) {
+        if (ev.dayIdx !== dayIdx) continue;
+        const es = slotUTC(ev.dayIdx, ev.startMin);
+        const ee = slotUTC(ev.dayIdx, ev.endMin);
+        if (s < ee && e > es) return { label: ev.label, kind: 'native' };
+      }
+      const list = useSecondary ? [...primaryBusy, ...secondaryBusy] : primaryBusy;
+      for (const b of list) {
+        if (b.dayIdx !== dayIdx) continue;
+        const bs = slotUTC(b.dayIdx, b.startMin);
+        const be = slotUTC(b.dayIdx, b.endMin);
+        if (s < be && e > bs) return { label: b.label, kind: b.kind };
+      }
+      return null;
+    }
+
     function busyReason(dayIdx, min) {
       const s = slotUTC(dayIdx, min);
       const e = s + 1800;
@@ -203,7 +395,11 @@
           return bk.startUTC === s ? bk.label : 'Buffer · VisiCal';
         }
       }
-      const list = useSecondary ? [...primaryBusy, ...secondaryBusy] : primaryBusy;
+      const list = [
+        ...primaryBusy,
+        ...(useSecondary ? secondaryBusy : []),
+        ...nativeEvents,
+      ];
       for (const b of list) {
         if (b.dayIdx !== dayIdx) continue;
         const bs = slotUTC(b.dayIdx, b.startMin);
@@ -220,11 +416,107 @@
     }
 
     function render() {
+      const nlpVal = document.getElementById('demo-nlp-input')?.value || '';
+      const parsed = parseNLP(nlpVal);
+      const ghostConflict = directEventAt(parsed.dayIdx, parsed.startMin);
+
+      // Update NLP parsed token chips
+      const chipsEl = document.getElementById('demo-nlp-chips');
+      if (chipsEl) {
+        const chips = [
+          { k: 'Title', v: parsed.title, cls: 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200' },
+          { k: 'When', v: `${fmtDay(parsed.dayIdx)} · ${parsed.timeLabel}`, cls: 'border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-300' },
+        ];
+        if (parsed.conf) {
+          chips.push({ k: 'Video', v: parsed.conf, cls: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300' });
+        }
+        if (parsed.location) {
+          chips.push({ k: 'Where', v: parsed.location, cls: 'border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300' });
+        }
+        chipsEl.innerHTML = chips
+          .map(
+            (c) =>
+              `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono ${c.cls}"><span class="opacity-65">${c.k}:</span> ${c.v.replace(/</g, '&lt;')}</span>`,
+          )
+          .join('');
+      }
+
+      const conflictEl = document.getElementById('demo-nlp-conflict');
+      if (conflictEl) {
+        if (ghostConflict) {
+          conflictEl.classList.remove('hidden');
+          conflictEl.textContent = `Conflict detected with "${ghostConflict.label}" — pick another time or adjust in the bar.`;
+        } else {
+          conflictEl.classList.add('hidden');
+        }
+      }
+
+      // Render Mode 1: Calendar grid with ghost block
+      const calGrid = document.getElementById('demo-cal-grid');
+      if (calGrid) {
+        calGrid.innerHTML = '';
+        days.forEach((_, dayIdx) => {
+          const col = document.createElement('div');
+          col.className = 'rounded-xl border border-slate-200 dark:border-slate-800/80 bg-slate-50 dark:bg-slate-900/40 overflow-hidden';
+          const head = document.createElement('div');
+          head.className = 'px-2.5 py-2 text-xs font-semibold text-center border-b border-slate-200 dark:border-slate-800/80 text-slate-800 dark:text-slate-200';
+          head.textContent = fmtDay(dayIdx);
+          col.appendChild(head);
+
+          const body = document.createElement('div');
+          body.className = 'p-1.5 flex flex-col gap-1';
+
+          slotOffsetsMin.forEach((min) => {
+            const u = slotUTC(dayIdx, min);
+            const ev = directEventAt(dayIdx, min);
+            const isGhost = nlpVal.trim().length > 0 && parsed.dayIdx === dayIdx && parsed.startMin === min;
+            const el = document.createElement('button');
+            el.type = 'button';
+
+            if (isGhost) {
+              el.className = ghostConflict
+                ? 'w-full text-left px-2 py-1.5 rounded text-[11px] font-mono border border-dashed border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-200 truncate cursor-pointer'
+                : 'w-full text-left px-2 py-1.5 rounded text-[11px] font-mono border border-dashed border-teal-500 bg-teal-500/15 text-teal-800 dark:text-teal-200 truncate cursor-pointer';
+              el.textContent = ghostConflict
+                ? `${fmtTime(u)} · ⚠ ${parsed.title}`
+                : `${fmtTime(u)} · + ${parsed.title}`;
+              el.onclick = () => {
+                document.getElementById('demo-nlp-form')?.requestSubmit();
+              };
+            } else if (ev) {
+              const kindCls =
+                ev.kind === 'outlook'
+                  ? 'bg-sky-500/15 border-l-2 border-sky-500 text-sky-900 dark:text-sky-200'
+                  : ev.kind === 'native' || ev.kind === 'booked'
+                    ? 'bg-violet-500/15 border-l-2 border-violet-500 text-violet-900 dark:text-violet-200'
+                    : 'bg-slate-200/80 dark:bg-slate-800/75 border-l-2 border-slate-400 text-slate-700 dark:text-slate-300';
+              el.disabled = true;
+              el.className = `w-full text-left px-2 py-1.5 rounded text-[11px] font-mono truncate cursor-default ${kindCls}`;
+              el.textContent = `${fmtTime(u)} · ${ev.label}`;
+            } else {
+              el.className = 'w-full text-left px-2 py-1.5 rounded text-[11px] font-mono bg-white dark:bg-transparent border border-slate-200/80 dark:border-slate-800/80 text-slate-400 dark:text-slate-500 hover:border-teal-500 hover:text-teal-600 dark:hover:text-teal-300 transition-colors cursor-pointer';
+              el.textContent = fmtTime(u);
+              el.onclick = () => {
+                const input = document.getElementById('demo-nlp-input');
+                if (input) {
+                  input.value = `${parsed.title} day ${dayIdx + 1} ${fmtTime(u).toLowerCase()}${parsed.conf ? ' ' + parsed.conf.toLowerCase() : ''}`;
+                  render();
+                }
+              };
+            }
+            body.appendChild(el);
+          });
+
+          col.appendChild(body);
+          calGrid.appendChild(col);
+        });
+      }
+
+      // Render Mode 2: Slots drag-to-paste week grid
       const grid = document.getElementById('demo-week-grid');
       grid.innerHTML = '';
       let openCount = 0;
 
-      // Prune any selected slot that became busy due to toggles or bookings.
       const validOpen = new Set();
 
       days.forEach((_, dayIdx) => {
@@ -326,8 +618,7 @@
       // Render CLI & MCP mirror
       const sampleSlot = bookSlotUTC || sortedSel[0] || slotUTC(0, 16*60+30);
       document.getElementById('demo-cli-output').textContent =
-`$ visical cli get-public-slots \\
-  --owner-slug alex --event-slug 30min
+`$ visical cli list-events --from 2026-12-11 --to 2026-12-18
 
 $ visical cli create-booking --body '{
   "event_type_id": "evt_30min",
@@ -354,10 +645,42 @@ $ visical cli create-booking --body '{
       }, null, 2);
 
       document.getElementById('demo-engine-status').textContent =
-        `Core: ${openCount} open slots · ${useSecondary ? '3' : '2'} calendars checked · ${useBuffers ? '15m buffers' : 'no buffers'} · ${bookedSlots.length} booked`;
+        `Core: ${openCount} open slots · ${useSecondary ? '4' : '3'} calendars checked · ${useBuffers ? '15m buffers' : 'no buffers'} · ${nativeEvents.length} added · ${bookedSlots.length} booked`;
     }
 
     window.addEventListener('pointerup', () => { dragging = false; });
+
+    document.getElementById('demo-nlp-input')?.addEventListener('input', () => render());
+
+    document.querySelectorAll('.demo-nlp-preset').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const input = document.getElementById('demo-nlp-input');
+        if (input) {
+          input.value = btn.dataset.nlpPreset || '';
+          input.focus();
+          render();
+        }
+      });
+    });
+
+    document.getElementById('demo-nlp-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('demo-nlp-input');
+      const parsed = parseNLP(input?.value || '');
+      const suffix = parsed.conf ? ` · ${parsed.conf}` : parsed.location ? ` · ${parsed.location}` : ' · Native';
+      nativeEvents.push({
+        dayIdx: parsed.dayIdx,
+        startMin: parsed.startMin,
+        endMin: parsed.startMin + 30,
+        label: `${parsed.title}${suffix}`,
+      });
+      const toast = document.getElementById('demo-cal-toast');
+      if (toast) {
+        toast.textContent = `Saved "${parsed.title}" (${fmtDay(parsed.dayIdx)} ${parsed.timeLabel}) — now blocked across Slots & Booking.`;
+      }
+      if (input) input.value = '';
+      render();
+    });
 
     document.querySelectorAll('.demo-mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -368,14 +691,27 @@ $ visical cli create-booking --body '{
             ? 'demo-mode-btn px-3 py-1.5 rounded-md bg-teal-500 text-slate-950 font-semibold transition-colors'
             : 'demo-mode-btn px-3 py-1.5 rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors';
         });
+        document.getElementById('demo-panel-calendar').classList.toggle('hidden', mode !== 'calendar');
         document.getElementById('demo-panel-slots').classList.toggle('hidden', mode !== 'slots');
         document.getElementById('demo-panel-book').classList.toggle('hidden', mode !== 'book');
         document.getElementById('demo-panel-mcp').classList.toggle('hidden', mode !== 'mcp');
+        const urlBar = document.getElementById('demo-url-bar');
+        if (urlBar) {
+          urlBar.textContent =
+            mode === 'book'
+              ? 'visical.app/alex/30min'
+              : mode === 'mcp'
+                ? 'api.visical.app/openapi.yaml'
+                : 'app.visical.app';
+        }
       });
     });
 
-    document.getElementById('demo-try-book-btn').addEventListener('click', () => {
-      document.querySelector('.demo-mode-btn[data-mode="book"]').click();
+    document.getElementById('demo-cal-to-slots')?.addEventListener('click', () => {
+      document.querySelector('.demo-mode-btn[data-mode="slots"]')?.click();
+    });
+    document.getElementById('demo-try-book-btn')?.addEventListener('click', () => {
+      document.querySelector('.demo-mode-btn[data-mode="book"]')?.click();
     });
 
     document.getElementById('demo-secondary').addEventListener('change', (e) => {
@@ -409,7 +745,7 @@ $ visical cli create-booking --body '{
       bookedSlots.push({ startUTC: bookSlotUTC, label: `Booked · ${name}` });
       const banner = document.getElementById('demo-booked-banner');
       banner.classList.remove('hidden');
-      banner.innerHTML = `<strong>Confirmed!</strong> ${fmtTime(bookSlotUTC)} locked against double-booking &amp; invite.ics generated. Switch back to <em>Drag Slots</em> to see it blocked.`;
+      banner.innerHTML = `<strong>Confirmed!</strong> ${fmtTime(bookSlotUTC)} locked atomically, Meet link &amp; invite.ics generated. Check <em>Calendar + NLP</em> or <em>Drag Slots</em> to see it live.`;
       bookSlotUTC = null;
       render();
     });

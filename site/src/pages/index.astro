@@ -5,7 +5,7 @@ import TryVisiCal from '../components/TryVisiCal.astro';
 import VisiOfficeTooltip from '../components/VisiOfficeTooltip.astro';
 
 const badges = [
-  'AGPL-3.0 · No CLA',
+  'AGPL-3.0 · Apache-2.0 SDKs · No CLA',
   '13 KB Odin WASM core',
   'Single Go binary + SQLite',
   'API · CLI · MCP parity',
@@ -13,33 +13,33 @@ const badges = [
 
 const features = [
   {
-    title: 'A shown slot is always bookable',
-    body: 'Slot display and booking confirmation run the exact same 13 KB Odin WebAssembly engine across primary and secondary calendars—and fail closed inside an atomic lock so stale pages never double-book.',
-    tag: 'Correctness',
+    title: 'Keyboard-first calendar workspace',
+    body: 'Week, 4-day, Day, and Month views with 0ms live NLP quick-create, ghost conflict blocks, Z Local Time timezone shifting, Mod+; Event Templates, V instant join, / search, and Cmd+K.',
+    tag: 'Calendar',
   },
   {
-    title: 'Bookings follow your calendar',
-    body: 'Move or delete a booked meeting directly in Google Calendar or Microsoft Outlook and VisiCal updates or cancels the booking, dispatches signed webhooks, and sends an updated .ics to your invitee.',
-    tag: 'Two-way awareness',
+    title: 'Full two-way Google & Outlook sync',
+    body: 'Incremental sync via Google syncToken and Microsoft Graph deltaLink across primary and secondary calendars—plus standalone native calendars with RRULE recurrence and secret .ics feeds.',
+    tag: 'Two-way sync',
+  },
+  {
+    title: 'A shown slot is always bookable',
+    body: 'Slot display and atomic booking confirmation run the exact same 13 KB Odin WASM engine. Includes auto Google Meet & Teams links, guests, intake questions, single-use links, custom branding, and visical.app/you host profiles.',
+    tag: 'Scheduling',
   },
   {
     title: 'Offer times, not only a link',
-    body: 'Sometimes dropping a scheduling link feels impersonal. Drag across open times in Slots to paste clean, one-click bookable times straight into your email.',
+    body: 'Sometimes dropping a scheduling link feels impersonal. Drag across open times in Slots right on your calendar to paste clean, one-click bookable times straight into email—formatted in your recipient’s timezone.',
     tag: 'Slots',
   },
   {
-    title: 'First-class Microsoft 365 & Google',
-    body: 'Microsoft Graph is tested as hard as Google—checking primary and secondary Outlook calendars via calendarView instead of primary-only shortcuts.',
-    tag: 'Google + Outlook',
-  },
-  {
-    title: 'Embeddable in any product',
-    body: 'Drop <Booking /> into React or embed via iframe. Model non-person bookable resources—rental units, rooms, delivery windows—without fake Google accounts, backed by HMAC-signed replayable webhooks.',
-    tag: '@visioffice/booking',
+    title: 'Routing forms, workflows & SMS',
+    body: 'Qualify visitors with conditional /route/you/form intake rules and trigger Email, BYO encrypted Twilio SMS, or HMAC-signed webhooks on booking, reminders, follow-ups, cancellations, and no-shows.',
+    tag: 'Automations',
   },
   {
     title: 'Open source meant for production',
-    body: 'No contributor agreement that lets us relicense later. One small binary, site address configured at runtime, SQLite out of the box or Postgres at scale, and zero feature paywalls in the codebase.',
+    body: 'Server and web app under AGPL-3.0 with no CLA; React SDKs under Apache-2.0. One static Go binary, runtime URL config, SQLite built in or Postgres at scale, and zero feature paywalls.',
     tag: 'No bait-and-switch',
   },
 ];
@@ -47,25 +47,30 @@ const features = [
 const faqs = [
   {
     q: 'Can VisiCal ever be relicensed closed source like Cal.com?',
-    a: 'No. VisiCal is licensed under AGPL-3.0 with no Contributor License Agreement (CLA). Contributors keep their copyright, so there is no legal mechanism to pull the codebase closed later.',
+    a: 'No. The VisiCal server, Odin WASM core, CLI/MCP, and web dashboard are licensed under AGPL-3.0 with no Contributor License Agreement (CLA)—contributors keep their copyright, so there is no legal mechanism to pull the codebase closed later. The embeddable React SDKs (@visioffice/booking and @visioffice/calendar) are licensed under Apache-2.0 so apps can embed them without copyleft restrictions.',
   },
   {
-    q: 'How do root booking links work on visical.app?',
-    a: 'Your host dashboard lives at app.visical.app, while every link you share is short and clean on the root domain: visical.app/yourname/30min. You can also connect your own custom domain with zero VisiCal branding.',
+    q: 'Does VisiCal replace my calendar app or sit on top of it?',
+    a: 'Either. VisiCal now includes a full keyboard-first calendar workspace with native calendars, DST-aware recurrence, secret .ics feeds, and full two-way incremental sync with Google Calendar (syncToken) and Microsoft 365 (deltaLink). Use it as your daily calendar client or purely as a scheduling layer on top of Google and Outlook.',
   },
   {
-    q: 'Does VisiCal replace my calendar app?',
-    a: 'No. VisiCal sits cleanly on top of the Google Calendar or Microsoft 365 calendar you already use. It reads busy blocks for conflicts, writes booked events back with your invitee as a guest, and watches only its own booked events for moves or cancellations.',
+    q: 'How do root booking links and routing forms work on visical.app?',
+    a: 'Your host workspace lives at app.visical.app, while every link you share stays clean on the root domain: visical.app/yourname for your host profile, visical.app/yourname/30min for event types, and visical.app/route/yourname/intake for conditional routing forms. You can also generate single-use links or connect a custom domain with zero VisiCal branding.',
+  },
+  {
+    q: 'Do routing forms, reminders, and SMS workflows work when self-hosting?',
+    a: 'Yes. Every feature—conditional routing forms, scheduled workflow automations, reminders, follow-ups, auto Meet/Teams links, and custom booking branding—is unlocked in the open codebase with zero paywalls. Connect Resend or AWS SES for email and your own Twilio account (stored with AES-GCM encryption) for SMS.',
   },
   {
     q: 'How hard is it to self-host?',
-    a: 'One static binary or Docker container, pure-Go SQLite by default (zero external database required), built-in owner sign-in if you do not run an OIDC server, and Resend API for email. No 4 GB JavaScript builds and no URLs baked in at build time.',
+    a: 'One static binary or ~8 MB Docker image, pure-Go SQLite by default (zero external database required), built-in owner sign-in if you do not run an OIDC server, and Resend or SES for email. No 4 GB JavaScript builds and no URLs baked in at build time.',
   },
   {
     q: 'How is the hosted version priced?',
     a: 'Hosted VisiCal is included in the Visi Office bundle—spreadsheets (VisiGrid), docs (VisiWrite), decks (VisiDeck), Drive, e-sign (VisiSign), and VisiCal—for $3.50/user/month billed annually ($42/year) or $5/user/month. No separate team tier upsell, one-click cancellation, and an email reminder before renewal.',
   },
 ];
+
 const jsonLd = [
   {
     '@context': 'https://schema.org',
@@ -76,7 +81,7 @@ const jsonLd = [
     url: 'https://visical.app',
     license: 'https://www.gnu.org/licenses/agpl-3.0.en.html',
     description:
-      'Open-source scheduling engine with clean root booking links, drag-to-paste email Slots, Google & Microsoft 365 sync, React embedding, and full API/CLI/MCP parity.',
+      'Open-source keyboard-first calendar and scheduling engine with two-way Google & Microsoft 365 sync, clean root booking links, drag-to-paste email Slots, routing forms, workflow automations & SMS, Apache-2.0 React SDKs, and full API/CLI/MCP parity.',
     offers: [
       {
         '@type': 'Offer',
@@ -108,8 +113,8 @@ const jsonLd = [
 ---
 
 <BaseLayout
-  title="VisiCal — Open-Source Scheduling Built for Real Sync"
-  description="Open-source Calendly alternative under AGPL-3.0 with no CLA. Clean visical.app/you/30min links, drag-to-paste email Slots, Google & Outlook sync, and API/CLI/MCP parity."
+  title="VisiCal — Open-Source Calendar & Scheduling Built for Real Sync"
+  description="Open-source keyboard-first calendar and Calendly alternative under AGPL-3.0 with Apache-2.0 SDKs and no CLA. Two-way Google & Outlook sync, visical.app/you/30min links, Slots, routing forms, workflows & SMS, and API/CLI/MCP parity."
   jsonLd={jsonLd}
 >
   <!-- HERO -->
@@ -122,14 +127,14 @@ const jsonLd = [
           id="hero-heading"
           class="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-balance text-slate-900 dark:text-white leading-[1.08]"
         >
-          Open-source scheduling<br />
+          Open-source calendar &amp; scheduling<br />
           <span class="bg-clip-text text-transparent bg-gradient-to-r from-teal-600 via-sky-600 to-violet-600 dark:from-teal-400 dark:via-sky-400 dark:to-violet-400">
             built for real sync.
           </span>
         </h1>
 
-        <p class="mt-5 max-w-xl mx-auto text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
-          Share <code class="font-mono text-teal-600 dark:text-teal-400 text-sm sm:text-base">visical.app/you/30min</code>, drag open times straight into email, or let an agent book over API and MCP.
+        <p class="mt-5 max-w-2xl mx-auto text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
+          A keyboard-first calendar with two-way Google &amp; Outlook sync, clean <code class="font-mono text-teal-600 dark:text-teal-400 text-sm sm:text-base">visical.app/you/30min</code> links, drag-to-paste Slots, routing &amp; SMS workflows, and full API/CLI/MCP parity.
         </p>
 
         <div class="mt-7 flex flex-wrap justify-center gap-3">
@@ -158,12 +163,12 @@ const jsonLd = [
   <section id="features" class="section border-t border-slate-200 dark:border-slate-800/70">
     <div class="container-wide">
       <div class="max-w-2xl">
-        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Built from real scheduling pain</span>
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Built from real calendar &amp; scheduling pain</span>
         <h2 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
           Fast, predictable, and impossible to pull closed.
         </h2>
         <p class="mt-3 text-slate-600 dark:text-slate-400">
-          Every design decision comes from what actually breaks in Calendly and Cal.com: ghost conflicts, broken Outlook sync, runaway per-seat paywalls, and unrunnable self-host builds.
+          Everything you need for daily calendar flow and booking automation—without ghost conflicts, flaky Outlook sync, runaway per-seat paywalls, or unrunnable self-host builds.
         </p>
       </div>
 
@@ -185,14 +190,14 @@ const jsonLd = [
   <section id="agents" class="section border-t border-slate-200 dark:border-slate-800/70">
     <div class="container-wide grid lg:grid-cols-2 gap-8 items-start">
       <div>
-        <span class="text-xs font-mono uppercase tracking-wider text-violet-400">Agent Parity &amp; Product Embedding</span>
+        <span class="text-xs font-mono uppercase tracking-wider text-violet-400">Agent Parity &amp; Apache-2.0 Embeds</span>
         <h2 class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
           Everything a person can do, an agent or product can do.
         </h2>
         <p class="mt-4 text-slate-600 dark:text-slate-400 leading-relaxed">
-          VisiCal is built around a single <a href="/openapi.yaml" class="text-teal-400 underline">OpenAPI 3.1</a> contract. The web app, <code class="font-mono text-xs">visical cli</code>, and <code class="font-mono text-xs">visical mcp</code> are all clients of the exact same routes—enforced by an automated parity test on every build.
+          VisiCal is built around a single <a href="/openapi.yaml" class="text-teal-400 underline">OpenAPI 3.1</a> contract covering events, invites, routing forms, workflows, and bookings. The web app, <code class="font-mono text-xs">visical cli</code>, and <code class="font-mono text-xs">visical mcp</code> are all clients of the exact same routes—enforced by an automated parity test on every build.
         </p>
-        <ul class="mt-6 space-y-3 text-sm text-slate-600 dark:text-slate-300">
+        <ul class="mt-6 space-y-3.5 text-sm text-slate-600 dark:text-slate-300">
           <li class="flex gap-2.5">
             <span class="text-teal-400 font-mono">01</span>
             <span><strong>Scoped agent tokens:</strong> issue <code class="font-mono text-xs">read</code>, <code class="font-mono text-xs">propose</code> (lands in host approval), or <code class="font-mono text-xs">act</code> tokens optionally locked to specific event types.</span>
@@ -203,7 +208,11 @@ const jsonLd = [
           </li>
           <li class="flex gap-2.5">
             <span class="text-teal-400 font-mono">03</span>
-            <span><strong>Drop-in React &amp; iframe embed:</strong> embed <code class="font-mono text-xs">@visioffice/booking</code> (19 KB gzipped, built on <code class="font-mono text-xs">@ui-sdk/react</code>) into your own app with your CSS tokens.</span>
+            <span><strong>Booking SDK (Apache-2.0):</strong> embed <code class="font-mono text-xs">@visioffice/booking</code> (~25 KB gzipped, built on <code class="font-mono text-xs">@ui-sdk/react</code>) or an iframe for person or resource scheduling with HMAC-signed replayable webhooks.</span>
+          </li>
+          <li class="flex gap-2.5">
+            <span class="text-teal-400 font-mono">04</span>
+            <span><strong>Calendar SDK &amp; .ics API (Apache-2.0):</strong> embed <code class="font-mono text-xs">@visioffice/calendar</code> (~5 KB gzipped <code class="font-mono text-xs">&lt;InviteCard&gt;</code>, <code class="font-mono text-xs">&lt;AgendaDrawer&gt;</code>, <code class="font-mono text-xs">&lt;SlotsPicker&gt;</code>) or lazy-load the full <code class="font-mono text-xs">&lt;CalendarWorkspace /&gt;</code> (~32 KB gzipped), backed by RFC 5545 <code class="font-mono text-xs">.ics</code> invite ingestion and <code class="font-mono text-xs">METHOD:REPLY</code>.</span>
           </li>
         </ul>
       </div>
@@ -211,8 +220,8 @@ const jsonLd = [
       <div class="space-y-4">
         <div class="surface-card p-0 overflow-hidden">
           <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800/80 text-xs font-mono text-slate-600 dark:text-slate-400 flex justify-between">
-            <span>Embed in React (@visioffice/booking)</span>
-            <span class="text-teal-600 dark:text-teal-400">19 KB gzip</span>
+            <span>Embed booking (@visioffice/booking)</span>
+            <span class="text-teal-600 dark:text-teal-400">Apache-2.0 · 25 KB gzip</span>
           </div>
           <pre class="p-4 text-xs font-mono text-slate-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`import { Booking } from "@visioffice/booking";
 
@@ -227,6 +236,16 @@ export function TourBooking({ unitSlug, leaseId }) {
     />
   );
 }`}</code></pre>
+        </div>
+
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800/80 text-xs font-mono text-slate-600 dark:text-slate-400 flex justify-between">
+            <span>Embed calendar &amp; invites (@visioffice/calendar)</span>
+            <span class="text-sky-600 dark:text-sky-400">Apache-2.0 · 5 KB / 32 KB gzip</span>
+          </div>
+          <pre class="p-4 text-xs font-mono text-sky-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`import { InviteCard, AgendaDrawer } from "@visioffice/calendar";
+// Or lazy-load the full keyboard-first workspace:
+const { CalendarWorkspace } = await import("@visioffice/calendar/workspace");`}</code></pre>
         </div>
 
         <div class="surface-card p-0 overflow-hidden">
@@ -316,14 +335,14 @@ visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
               <span class="text-sm text-slate-400">forever · AGPL-3.0</span>
             </div>
             <p class="mt-3 text-sm text-slate-600 dark:text-slate-400">
-              Run VisiCal on your own server with every feature unlocked, including embedding and team scheduling.
+              Run VisiCal on your own server with every calendar, booking, routing, and automation feature unlocked.
             </p>
             <ul class="mt-6 space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
-              <li>✓ Unlimited event types &amp; bookable resources</li>
-              <li>✓ Google Calendar &amp; Microsoft 365 sync</li>
-              <li>✓ React &amp; iframe embedding + signed webhooks</li>
-              <li>✓ API, CLI, and MCP server</li>
-              <li>✓ Built-in owner login or your OIDC provider</li>
+              <li>✓ Keyboard-first calendar + native &amp; two-way Google/Outlook sync</li>
+              <li>✓ Unlimited event types, single-use links &amp; bookable resources</li>
+              <li>✓ Conditional routing forms &amp; workflow automations (email, BYO Twilio SMS, webhooks)</li>
+              <li>✓ Apache-2.0 React SDKs (<code class="font-mono text-xs">@visioffice/booking</code> &amp; <code class="font-mono text-xs">@visioffice/calendar</code>)</li>
+              <li>✓ API, CLI, and MCP server + built-in login or OIDC</li>
               <li>✓ SQLite out of the box or PostgreSQL</li>
             </ul>
           </div>
@@ -343,8 +362,8 @@ visical mcp   # exposes every OpenAPI route as an MCP tool`}</code></pre>
             <ul class="mt-6 space-y-2.5 text-sm text-slate-600 dark:text-slate-200">
               <li>✓ Everything in Self-Hosted, managed on <code class="font-mono text-xs">visical.app</code></li>
               <li>✓ Includes spreadsheets, docs, decks, drive &amp; e-sign (<VisiOfficeTooltip align="left" />)</li>
-              <li>✓ Custom domain &amp; zero VisiCal branding included</li>
-              <li>✓ Managed AWS SES email &amp; verified OAuth apps</li>
+              <li>✓ Custom domain, booking page branding &amp; zero VisiCal badge included</li>
+              <li>✓ Managed AWS SES email, verified Google/Microsoft OAuth &amp; SMS support</li>
               <li>✓ No team tier upcharge (vs. $12–$16/seat elsewhere)</li>
               <li>✓ One-click cancel &amp; pre-renewal reminder email</li>
             </ul>
