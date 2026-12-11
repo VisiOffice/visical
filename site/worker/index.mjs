@@ -41,6 +41,7 @@ const RESERVED_FIRST_SEGMENTS = new Set([
   "og-image.png",
   "open-source",
   "openapi.yaml",
+  "openings",
   "pricing",
   "privacy",
   "public",

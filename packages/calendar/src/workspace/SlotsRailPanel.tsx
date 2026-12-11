@@ -192,7 +192,7 @@ function buildLocalPreview(
 
   if (linkStyle !== "plaintext_only" && bookingURL) {
     lines.push("");
-    lines.push("If it's easier, you can click on a slot below to book:");
+    lines.push("If it's easier, you can click on a time below to book:");
     lines.push(bookingURL);
   }
 
@@ -367,7 +367,7 @@ export function SlotsRailPanel({
         prefs.linkStyle === "hyperlinked" ? lastCreatedResult.html : undefined,
       );
       setCopiedState(true);
-      onToast("Copied Slots to clipboard!");
+      onToast("Copied Openings to clipboard!");
       window.setTimeout(() => setCopiedState(false), 1800);
       return;
     }
@@ -426,15 +426,15 @@ export function SlotsRailPanel({
 
       if (res.holds_created > 0) {
         onToast(
-          `Copied Slots & created ${res.holds_created} hold${res.holds_created === 1 ? "" : "s"}!`,
+          `Copied Openings & created ${res.holds_created} hold${res.holds_created === 1 ? "" : "s"}!`,
         );
         await onRefreshEvents();
       } else {
-        onToast("Copied Slots & booking link to clipboard!");
+        onToast("Copied Openings & booking link to clipboard!");
       }
       await loadActiveOffers();
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Could not create Slots offer.");
+      onError(err instanceof Error ? err.message : "Could not create Openings link.");
     } finally {
       setCopying(false);
     }
@@ -492,10 +492,10 @@ export function SlotsRailPanel({
         await onRefreshEvents();
         onToast(`Released ${res.holds_released} calendar hold${res.holds_released === 1 ? "" : "s"}.`);
       } else {
-        onToast("Slot offer released.");
+        onToast("Opening link expired.");
       }
     } catch (err) {
-      onError(err instanceof Error ? err.message : "Could not release slot offer.");
+      onError(err instanceof Error ? err.message : "Could not release opening.");
     } finally {
       setReleasingId(null);
     }
@@ -518,7 +518,7 @@ export function SlotsRailPanel({
     <aside className="vcal-rail vcal-slots-rail">
       <div className="vcal-slots-header">
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <strong>Slots</strong>
+          <strong>Openings</strong>
           {pickedSlots.length > 0 && (
             <span className="badge">{pickedSlots.length}</span>
           )}
@@ -533,7 +533,7 @@ export function SlotsRailPanel({
             type="button"
             className="btn btn-sm"
             onClick={onExitSlotsMode}
-            title="Exit Slots mode (S or Esc)"
+            title="Exit Openings mode (A or Esc)"
           >
             Done
           </button>
@@ -614,10 +614,10 @@ export function SlotsRailPanel({
                   checked={prefs.createHolds}
                   onChange={(e) => patchPrefs({ createHolds: e.target.checked })}
                 />
-                <span>Create Holds for Slots</span>
+                <span>Create Holds for Openings</span>
               </label>
               <p className="vcal-slots-hint">
-                Auto-create calendar holds from dragged slots. Unused holds are released automatically when booked.
+                Auto-create calendar holds from dragged openings. Unused holds are released automatically when booked.
               </p>
 
               <div className={`vcal-slots-subfields${prefs.createHolds ? "" : " disabled"}`}>
@@ -970,7 +970,7 @@ export function SlotsRailPanel({
               className="vcal-slots-group-head"
               onClick={() => setOpenActiveOffers((v) => !v)}
             >
-              <span>Active offers ({activeOffers.length})</span>
+              <span>Active openings ({activeOffers.length})</span>
               <span className="vcal-slots-chev">{openActiveOffers ? "⌃" : "⌄"}</span>
             </button>
             {openActiveOffers && (

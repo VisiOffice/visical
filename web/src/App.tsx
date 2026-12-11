@@ -63,7 +63,7 @@ const TAB_ORDER: TabKey[] = [
 const TAB_PATHS: Record<TabKey, string> = {
   calendar: "/calendar",
   "event-types": "/event-types",
-  slots: "/slots",
+  slots: "/openings",
   bookings: "/bookings",
   workflows: "/workflows",
   calendars: "/calendars",
@@ -77,6 +77,7 @@ const PATH_TO_TAB: Record<string, TabKey> = {
   "/": "calendar",
   "/calendar": "calendar",
   "/event-types": "event-types",
+  "/openings": "slots",
   "/slots": "slots",
   "/bookings": "bookings",
   "/workflows": "workflows",
@@ -113,6 +114,7 @@ const RESERVED_PUBLIC_FIRST_SEGMENTS = new Set([
   "login",
   "logout",
   "oauth",
+  "openings",
   "resources",
   "route",
   "schedules",
@@ -513,7 +515,7 @@ function HostApp() {
     const titles: Record<TabKey, string> = {
       calendar: "Calendar",
       "event-types": "Event Types",
-      slots: "Slots",
+      slots: "Openings",
       bookings: "Bookings",
       workflows: "Workflows",
       calendars: "Calendars",
@@ -667,7 +669,7 @@ function HostApp() {
   const viewMeta: Record<TabKey, { title: string; sub: string }> = {
     calendar: { title: "Calendar", sub: "Native, Google & Outlook events in one keyboard-first grid" },
     "event-types": { title: "Event Types", sub: `${eventTypes.length} active booking links` },
-    slots: { title: "Slots", sub: "Drag across open times to copy one-click email links" },
+    slots: { title: "Openings", sub: "Drag across open times to copy one-click email links" },
     bookings: {
       title: "Bookings",
       sub: pendingCount > 0 ? `${pendingCount} pending approval · ${bookings.length} total` : `${bookings.length} total`,
@@ -741,7 +743,7 @@ function HostApp() {
                 [
                   ["calendar", "Calendar", null, false, "1"],
                   ["event-types", "Event Types", null, false, "2"],
-                  ["slots", "Slots", null, false, "3"],
+                  ["slots", "Openings", null, false, "3"],
                   ["bookings", "Bookings", pendingCount > 0 ? pendingCount : null, pendingCount > 0, "4"],
                   ["workflows", "Workflows", null, false, "5"],
                 ] as Array<[TabKey, string, number | null, boolean, string]>

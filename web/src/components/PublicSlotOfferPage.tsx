@@ -71,6 +71,18 @@ function conferencingLabel(conf: string, loc: string): string {
   return "";
 }
 
+function tzShortAbbr(tz: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      timeZoneName: "short",
+    }).formatToParts(new Date());
+    return parts.find((p) => p.type === "timeZoneName")?.value || "";
+  } catch {
+    return "";
+  }
+}
+
 function formatDayKey(utcSec: number, tz: string): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: tz,
@@ -80,50 +92,141 @@ function formatDayKey(utcSec: number, tz: string): string {
   }).format(new Date(utcSec * 1000));
 }
 
-function formatDayHeading(utcSec: number, tz: string): string {
+function formatDayParts(utcSec: number, tz: string) {
   const dt = new Date(utcSec * 1000);
-  const datePart = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    month: "long",
-    day: "numeric",
-  }).format(dt);
-  const weekday = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    weekday: "long",
-  }).format(dt);
-  return `${datePart} (${weekday})`;
+  return {
+    monthShort: new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short" })
+      .format(dt)
+      .toUpperCase(),
+    dayNum: new Intl.DateTimeFormat("en-US", { timeZone: tz, day: "numeric" }).format(dt),
+    weekdayLong: new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long" }).format(dt),
+    weekdayShort: new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(dt),
+    monthDayLong: new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      month: "long",
+      day: "numeric",
+    }).format(dt),
+  };
 }
 
-function formatTimePill(utcSec: number, tz: string): string {
-  return new Intl.DateTimeFormat("en-US", {
+function formatTimePill(utcSec: number, tz: string, use24h: boolean): string {
+  return new Intl.DateTimeFormat(use24h ? "en-GB" : "en-US", {
     timeZone: tz,
-    hour: "numeric",
+    hour: use24h ? "2-digit" : "numeric",
     minute: "2-digit",
+    hour12: !use24h,
   }).format(new Date(utcSec * 1000));
 }
 
-function formatFullRange(startUTC: number, endUTC: number, tz: string): string {
-  const st = new Date(startUTC * 1000);
-  const en = new Date(endUTC * 1000);
-  const dateStr = new Intl.DateTimeFormat("en-US", {
+function formatDateLine(utcSec: number, tz: string): string {
+  return new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     weekday: "long",
     month: "long",
     day: "numeric",
     year: "numeric",
-  }).format(st);
-  const startTime = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(st);
-  const endTime = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(en);
-  return `${dateStr} · ${startTime} – ${endTime}`;
+  }).format(new Date(utcSec * 1000));
+}
+
+function formatTimeRangeLine(startUTC: number, endUTC: number, tz: string, use24h: boolean): string {
+  const st = formatTimePill(startUTC, tz, use24h);
+  const en = formatTimePill(endUTC, tz, use24h);
+  const abbr = tzShortAbbr(tz);
+  return abbr ? `${st} – ${en} (${abbr})` : `${st} – ${en}`;
+}
+
+function formatICSDate(utcSec: number): string {
+  return new Date(utcSec * 1000)
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}Z$/, "Z");
+}
+
+function downloadICS(conf: BookedConfirmation, hostName: string) {
+  const loc = conf.meeting_url || conf.location || "";
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//VisiCal//Openings//EN",
+    "BEGIN:VEVENT",
+    `UID:opening-${conf.start_utc}@visical.app`,
+    `DTSTAMP:${formatICSDate(Math.floor(Date.now() / 1000))}`,
+    `DTSTART:${formatICSDate(conf.start_utc)}`,
+    `DTEND:${formatICSDate(conf.end_utc)}`,
+    `SUMMARY:${conf.title.replace(/[\r\n]/g, " ")}`,
+    loc ? `LOCATION:${loc.replace(/[\r\n]/g, " ")}` : "",
+    `DESCRIPTION:Scheduled with ${hostName} via VisiCal`,
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].filter(Boolean);
+  const blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "invite.ics";
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderTitle(raw: string) {
+  const idx = raw.indexOf("<>");
+  if (idx === -1) return raw;
+  const left = raw.slice(0, idx).trim();
+  const right = raw.slice(idx + 2).trim();
+  return (
+    <>
+      <span>{left}</span>
+      <span className="pub-offer-title-sep" aria-hidden="true">
+        &harr;
+      </span>
+      <span>{right}</span>
+    </>
+  );
+}
+
+function ClockIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.8V8l2.2 1.3" />
+    </svg>
+  );
+}
+
+function VideoIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="1.8" y="4" width="8.7" height="8" rx="1.6" />
+      <path d="M10.5 6.8l3.7-2v6.4l-3.7-2" />
+    </svg>
+  );
+}
+
+function PinIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 14s4.5-3.8 4.5-7.5a4.5 4.5 0 10-9 0C3.5 10.2 8 14 8 14z" />
+      <circle cx="8" cy="6.5" r="1.5" />
+    </svg>
+  );
+}
+
+function GlobeIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" />
+      <path d="M2 8h12M8 2a9.5 9.5 0 010 12M8 2a9.5 9.5 0 000 12" />
+    </svg>
+  );
+}
+
+function CalendarIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="3" width="12" height="11" rx="2" />
+      <path d="M5 1.8v2.4M11 1.8v2.4M2 6.8h12" />
+    </svg>
+  );
 }
 
 const COMMON_TIMEZONES = [
@@ -156,10 +259,15 @@ export function PublicSlotOfferPage({ ownerSlug, token }: PublicSlotOfferPagePro
   const [error, setError] = useState<string | null>(null);
 
   const [tz, setTZ] = useState(() => detectBrowserTZ());
+  const [use24h, setUse24h] = useState(false);
+  const [activeDayFilter, setActiveDayFilter] = useState<string>("all");
   const [selectedSlot, setSelectedSlot] = useState<SlotInterval | null>(null);
+
   const [inviteeName, setInviteeName] = useState("");
   const [inviteeEmail, setInviteeEmail] = useState("");
+  const [showGuests, setShowGuests] = useState(false);
   const [guestsText, setGuestsText] = useState("");
+  const [showNotes, setShowNotes] = useState(false);
   const [notes, setNotes] = useState("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -188,9 +296,6 @@ export function PublicSlotOfferPage({ ownerSlug, token }: PublicSlotOfferPagePro
         setData(json);
         if (json.offer.invitee_name) setInviteeName(json.offer.invitee_name);
         if (json.offer.invitee_email) setInviteeEmail(json.offer.invitee_email);
-        if (json.slots.length === 1) {
-          setSelectedSlot(json.slots[0]);
-        }
         const hide = Boolean(json.branding?.hide_branding);
         document.title = hide
           ? `${json.offer.title} — Pick a time`
@@ -211,18 +316,26 @@ export function PublicSlotOfferPage({ ownerSlug, token }: PublicSlotOfferPagePro
 
   const groupedDays = useMemo(() => {
     const slots = data?.slots || [];
-    const map = new Map<string, { heading: string; slots: SlotInterval[] }>();
+    const map = new Map<
+      string,
+      { parts: ReturnType<typeof formatDayParts>; slots: SlotInterval[] }
+    >();
     for (const sl of slots) {
       const key = formatDayKey(sl.start_utc, tz);
       let entry = map.get(key);
       if (!entry) {
-        entry = { heading: formatDayHeading(sl.start_utc, tz), slots: [] };
+        entry = { parts: formatDayParts(sl.start_utc, tz), slots: [] };
         map.set(key, entry);
       }
       entry.slots.push(sl);
     }
     return Array.from(map.entries());
   }, [data?.slots, tz]);
+
+  const visibleDays = useMemo(() => {
+    if (activeDayFilter === "all") return groupedDays;
+    return groupedDays.filter(([k]) => k === activeDayFilter);
+  }, [groupedDays, activeDayFilter]);
 
   const tzOptions = useMemo(() => {
     const set = new Set<string>(COMMON_TIMEZONES);
@@ -281,217 +394,347 @@ export function PublicSlotOfferPage({ ownerSlug, token }: PublicSlotOfferPagePro
   const accent = data?.branding?.brand_color || "#14b8a6";
   const hideBranding = Boolean(data?.branding?.hide_branding);
   const locText = data ? conferencingLabel(data.offer.conferencing, data.offer.location) : "";
+  const isVideo = data?.offer.conferencing === "google_meet" || data?.offer.conferencing === "teams";
+  const totalOpenings = data?.slots.length || 0;
 
   return (
     <div
-      className="public-page-shell"
+      className="public-page-shell pub-offer-shell"
       data-vc-theme={theme}
       style={{ "--pub-accent": accent } as React.CSSProperties}
     >
-      <main className="public-host-container" style={{ maxWidth: 680 }}>
+      <main className="pub-offer-wrap">
         {loading ? (
-          <div className="public-host-card public-host-state" role="status" aria-live="polite">
+          <div className="pub-offer-card pub-offer-state-card" role="status" aria-live="polite">
             <div className="public-host-skeleton-avatar" />
             <div className="public-host-skeleton-line" style={{ width: 200 }} />
             <div className="public-host-skeleton-line" style={{ width: 280, opacity: 0.6 }} />
           </div>
         ) : notFound ? (
-          <div className="public-host-card public-host-state" role="alert">
-            <h1 className="public-host-notfound-title">Scheduling link not found</h1>
-            <p className="public-host-muted">
-              This time offer link doesn&apos;t exist or may have been removed.
+          <div className="pub-offer-card pub-offer-state-card" role="alert">
+            <h1 className="pub-offer-state-title">Scheduling link not found</h1>
+            <p className="pub-offer-state-sub">
+              This link doesn&apos;t exist or may have been removed.
             </p>
             <a className="public-host-home-link" href="https://visical.app">
               Go to VisiCal &rarr;
             </a>
           </div>
         ) : error || !data ? (
-          <div className="public-host-card public-host-state" role="alert">
-            <div className="vc-error">{error || "Scheduling link unavailable."}</div>
+          <div className="pub-offer-card pub-offer-state-card" role="alert">
+            <div className="pub-offer-error">{error || "Scheduling link unavailable."}</div>
           </div>
         ) : confirmed ? (
-          <div className="public-host-card" style={{ padding: 28, textAlign: "center" }}>
-            <div
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: "50%",
-                background: "color-mix(in srgb, var(--pub-accent) 18%, transparent)",
-                color: "var(--pub-accent)",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: 22,
-                fontWeight: 700,
-                marginBottom: 14,
-              }}
-            >
-              ✓
-            </div>
-            <h1 style={{ margin: "0 0 8px", fontSize: 22 }}>{confirmed.title}</h1>
-            <p className="public-host-muted" style={{ margin: "0 0 18px", fontSize: 15 }}>
-              {formatFullRange(confirmed.start_utc, confirmed.end_utc, tz)}
-            </p>
-            {confirmed.meeting_url && (
-              <p style={{ margin: "0 0 14px" }}>
-                <a
-                  href={confirmed.meeting_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-primary btn-sm"
+          <div className="pub-offer-card pub-offer-confirmed-card">
+            <div className="pub-offer-accent-top" aria-hidden="true" />
+            <div className="pub-offer-confirmed-body">
+              <div className="pub-offer-check-ring" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M5 13l4.5 4.5L19 7" />
+                </svg>
+              </div>
+              <h1 className="pub-offer-confirmed-title">You&apos;re scheduled</h1>
+              <p className="pub-offer-confirmed-sub">
+                A calendar invitation has been sent to <strong>{confirmed.invitee_email}</strong>.
+              </p>
+
+              <div className="pub-offer-summary-box">
+                <div className="pub-offer-summary-row">
+                  <span className="pub-offer-summary-label">Meeting</span>
+                  <span className="pub-offer-summary-val">{confirmed.title}</span>
+                </div>
+                <div className="pub-offer-summary-row">
+                  <span className="pub-offer-summary-label">Date</span>
+                  <span className="pub-offer-summary-val">
+                    {formatDateLine(confirmed.start_utc, tz)}
+                  </span>
+                </div>
+                <div className="pub-offer-summary-row">
+                  <span className="pub-offer-summary-label">Time</span>
+                  <span className="pub-offer-summary-val">
+                    {formatTimeRangeLine(confirmed.start_utc, confirmed.end_utc, tz, use24h)}
+                  </span>
+                </div>
+                {(confirmed.meeting_url || confirmed.location) && (
+                  <div className="pub-offer-summary-row">
+                    <span className="pub-offer-summary-label">Where</span>
+                    <span className="pub-offer-summary-val">
+                      {confirmed.meeting_url ? (
+                        <a
+                          href={confirmed.meeting_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="pub-offer-link"
+                        >
+                          Join video meeting &rarr;
+                        </a>
+                      ) : (
+                        confirmed.location
+                      )}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="pub-offer-confirmed-actions">
+                {confirmed.meeting_url && (
+                  <a
+                    href={confirmed.meeting_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pub-offer-primary-btn"
+                  >
+                    Join video meeting
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="pub-offer-secondary-btn"
+                  onClick={() => downloadICS(confirmed, data.owner_name)}
                 >
-                  Join video meeting &rarr;
-                </a>
-              </p>
-            )}
-            {confirmed.location && !confirmed.meeting_url && (
-              <p className="public-host-muted" style={{ margin: "0 0 14px", fontSize: 13.5 }}>
-                Location: {confirmed.location}
-              </p>
-            )}
-            <p className="public-host-muted" style={{ margin: 0, fontSize: 13 }}>
-              A calendar invitation has been sent to <strong>{confirmed.invitee_email}</strong>.
-            </p>
+                  <CalendarIcon />
+                  Add to Calendar (.ics)
+                </button>
+              </div>
+            </div>
           </div>
         ) : data.offer.status !== "open" ? (
-          <div className="public-host-card public-host-state">
-            <div className="public-host-avatar" aria-hidden="true" style={{ margin: "0 auto 12px" }}>
+          <div className="pub-offer-card pub-offer-state-card">
+            <div className="pub-offer-accent-top" aria-hidden="true" />
+            <div className="pub-offer-avatar" aria-hidden="true">
               {initialsOf(data.owner_name)}
             </div>
-            <h1 style={{ margin: "0 0 8px", fontSize: 20 }}>
+            <span className="pub-offer-status-pill">
+              {data.offer.status === "booked" ? "Already booked" : "Link expired"}
+            </span>
+            <h1 className="pub-offer-state-title">
               {data.offer.status === "booked"
                 ? "This time has already been booked"
                 : "This scheduling link is no longer active"}
             </h1>
-            <p className="public-host-muted" style={{ margin: 0, fontSize: 14 }}>
+            <p className="pub-offer-state-sub">
               {data.offer.status === "booked" && data.offer.booked_start_utc
-                ? `Booked for ${formatFullRange(data.offer.booked_start_utc, data.offer.booked_end_utc || data.offer.booked_start_utc + data.offer.duration_min * 60, tz)}.`
-                : `Reach out to ${data.owner_name} if you need fresh times.`}
+                ? `${formatDateLine(data.offer.booked_start_utc, tz)} · ${formatTimeRangeLine(
+                    data.offer.booked_start_utc,
+                    data.offer.booked_end_utc ||
+                      data.offer.booked_start_utc + data.offer.duration_min * 60,
+                    tz,
+                    use24h,
+                  )}`
+                : `Reply to ${data.owner_name} if you need fresh times.`}
             </p>
           </div>
         ) : (
-          <>
-            <div className="public-host-card" style={{ padding: 24 }}>
-              <header style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 16 }}>
+          <div className="pub-offer-card pub-offer-split">
+            <div className="pub-offer-accent-top" aria-hidden="true" />
+
+            {/* Left Column: Host & Meeting Info */}
+            <aside className="pub-offer-info">
+              <div className="pub-offer-host-row">
                 {data.branding?.logo_url ? (
                   <img
                     src={data.branding.logo_url}
                     alt={data.owner_name}
-                    className="public-host-logo"
-                    style={{ width: 46, height: 46, margin: 0 }}
+                    className="pub-offer-logo"
                   />
                 ) : (
-                  <div className="public-host-avatar" aria-hidden="true" style={{ width: 46, height: 46, margin: 0, fontSize: 16 }}>
+                  <div className="pub-offer-avatar" aria-hidden="true">
                     {initialsOf(data.owner_name)}
                   </div>
                 )}
-                <div style={{ minWidth: 0 }}>
-                  <div className="public-host-muted" style={{ fontSize: 12.5 }}>
-                    {data.owner_name}
-                  </div>
-                  <h1 style={{ margin: "2px 0 0", fontSize: 20, lineHeight: 1.25 }}>
-                    {data.offer.title}
-                  </h1>
+                <div className="pub-offer-host-meta">
+                  <div className="pub-offer-host-name">{data.owner_name}</div>
+                  {data.offer.invitee_name && (
+                    <span className="pub-offer-personal-pill">
+                      For {data.offer.invitee_name}
+                    </span>
+                  )}
                 </div>
-              </header>
+              </div>
 
-              <div className="public-et-meta" style={{ marginBottom: data.offer.description ? 12 : 18 }}>
-                <span className="public-et-pill">{data.offer.duration_min} min</span>
-                {locText && <span className="public-et-pill">{locText}</span>}
-                <select
-                  aria-label="Timezone"
-                  className="input"
-                  value={tz}
-                  onChange={(e) => setTZ(e.target.value)}
-                  style={{
-                    width: "auto",
-                    padding: "4px 10px",
-                    fontSize: 12.5,
-                    marginLeft: "auto",
-                  }}
-                >
-                  {tzOptions.map((z) => (
-                    <option key={z} value={z}>
-                      {z}
-                    </option>
-                  ))}
-                </select>
+              <h1 className="pub-offer-title">{renderTitle(data.offer.title)}</h1>
+
+              <div className="pub-offer-meta-list">
+                <div className="pub-offer-meta-item">
+                  <ClockIcon />
+                  <span>{data.offer.duration_min} minutes</span>
+                </div>
+                {locText && (
+                  <div className="pub-offer-meta-item">
+                    {isVideo ? <VideoIcon /> : <PinIcon />}
+                    <span>{locText}</span>
+                  </div>
+                )}
               </div>
 
               {data.offer.description && (
-                <p className="public-host-muted" style={{ margin: "0 0 18px", fontSize: 14, whiteSpace: "pre-wrap" }}>
-                  {data.offer.description}
-                </p>
+                <p className="pub-offer-desc">{data.offer.description}</p>
               )}
 
-              {groupedDays.length === 0 ? (
-                <div style={{ padding: "18px 0", textAlign: "center" }}>
-                  <p className="public-host-muted" style={{ margin: 0 }}>
-                    None of the offered times are still open. Please reply to {data.owner_name} for new times.
-                  </p>
+              <div className="pub-offer-tz-block">
+                <div className="pub-offer-tz-head">
+                  <span className="pub-offer-tz-label">
+                    <GlobeIcon />
+                    Time zone
+                  </span>
+                  <div className="pub-offer-ampm" role="group" aria-label="Time format">
+                    <button
+                      type="button"
+                      className={!use24h ? "active" : ""}
+                      onClick={() => setUse24h(false)}
+                    >
+                      12h
+                    </button>
+                    <button
+                      type="button"
+                      className={use24h ? "active" : ""}
+                      onClick={() => setUse24h(true)}
+                    >
+                      24h
+                    </button>
+                  </div>
                 </div>
+                <select
+                  aria-label="Time zone"
+                  className="pub-offer-select"
+                  value={tz}
+                  onChange={(e) => setTZ(e.target.value)}
+                >
+                  {tzOptions.map((z) => {
+                    const abbr = tzShortAbbr(z);
+                    return (
+                      <option key={z} value={z}>
+                        {z.replace(/_/g, " ")}
+                        {abbr ? ` (${abbr})` : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </aside>
+
+            {/* Right Column: Time Picker OR Confirm Form */}
+            <section className="pub-offer-main">
+              {!selectedSlot ? (
+                <>
+                  <div className="pub-offer-main-head">
+                    <h2>Select a time</h2>
+                    {totalOpenings > 0 && (
+                      <span className="pub-offer-count-pill">
+                        {totalOpenings} {totalOpenings === 1 ? "time" : "times"}
+                      </span>
+                    )}
+                  </div>
+
+                  {groupedDays.length > 2 && (
+                    <div className="pub-offer-day-tabs" role="tablist">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeDayFilter === "all"}
+                        className={`pub-offer-day-tab${activeDayFilter === "all" ? " active" : ""}`}
+                        onClick={() => setActiveDayFilter("all")}
+                      >
+                        All days
+                      </button>
+                      {groupedDays.map(([dayKey, grp]) => (
+                        <button
+                          key={dayKey}
+                          type="button"
+                          role="tab"
+                          aria-selected={activeDayFilter === dayKey}
+                          className={`pub-offer-day-tab${activeDayFilter === dayKey ? " active" : ""}`}
+                          onClick={() => setActiveDayFilter(dayKey)}
+                        >
+                          {grp.parts.weekdayShort} {grp.parts.dayNum}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {visibleDays.length === 0 ? (
+                    <div className="pub-offer-empty">
+                      <p>
+                        None of the offered times are still open. Please reply to{" "}
+                        <strong>{data.owner_name}</strong> for fresh openings.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="pub-offer-days">
+                      {visibleDays.map(([dayKey, grp]) => (
+                        <div key={dayKey} className="pub-offer-day-block">
+                          <div className="pub-offer-day-header">
+                            <div className="pub-offer-date-chip" aria-hidden="true">
+                              <span className="pub-offer-date-mon">{grp.parts.monthShort}</span>
+                              <span className="pub-offer-date-num">{grp.parts.dayNum}</span>
+                            </div>
+                            <div className="pub-offer-day-titles">
+                              <div className="pub-offer-day-wk">{grp.parts.weekdayLong}</div>
+                              <div className="pub-offer-day-md">{grp.parts.monthDayLong}</div>
+                            </div>
+                          </div>
+                          <div className="pub-offer-slots-grid">
+                            {grp.slots.map((sl) => (
+                              <button
+                                key={sl.start_utc}
+                                type="button"
+                                className="pub-offer-slot-btn"
+                                onClick={() => setSelectedSlot(sl)}
+                              >
+                                <span>{formatTimePill(sl.start_utc, tz, use24h)}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               ) : (
-                <div style={{ display: "grid", gap: 16 }}>
-                  {groupedDays.map(([dayKey, grp]) => (
-                    <div key={dayKey}>
-                      <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8 }}>
-                        {grp.heading}
+                <form className="pub-offer-form" onSubmit={handleBook}>
+                  <div className="pub-offer-form-top">
+                    <button
+                      type="button"
+                      className="pub-offer-back-btn"
+                      onClick={() => {
+                        setSelectedSlot(null);
+                        setSubmitError(null);
+                      }}
+                    >
+                      &larr; Change time
+                    </button>
+                  </div>
+
+                  <div className="pub-offer-chosen-banner">
+                    <div className="pub-offer-chosen-icon" aria-hidden="true">
+                      <CalendarIcon />
+                    </div>
+                    <div>
+                      <div className="pub-offer-chosen-date">
+                        {formatDateLine(selectedSlot.start_utc, tz)}
                       </div>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                        {grp.slots.map((sl) => {
-                          const active = selectedSlot?.start_utc === sl.start_utc;
-                          return (
-                            <button
-                              key={sl.start_utc}
-                              type="button"
-                              onClick={() => setSelectedSlot(sl)}
-                              className={`btn btn-sm ${active ? "btn-primary" : ""}`}
-                              style={{
-                                minWidth: 92,
-                                justifyContent: "center",
-                                borderColor: active ? "var(--pub-accent)" : undefined,
-                                background: active ? "var(--pub-accent)" : undefined,
-                              }}
-                            >
-                              {formatTimePill(sl.start_utc, tz)}
-                            </button>
-                          );
-                        })}
+                      <div className="pub-offer-chosen-time">
+                        {formatTimeRangeLine(selectedSlot.start_utc, selectedSlot.end_utc, tz, use24h)}
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-
-              {selectedSlot && (
-                <form
-                  onSubmit={handleBook}
-                  style={{
-                    marginTop: 22,
-                    paddingTop: 20,
-                    borderTop: "1px solid var(--border, rgba(148,163,184,0.2))",
-                    display: "grid",
-                    gap: 12,
-                  }}
-                >
-                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>
-                    Selected: {formatFullRange(selectedSlot.start_utc, selectedSlot.end_utc, tz)}
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                    <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-                      <span>Your name</span>
+
+                  <div className="pub-offer-field-grid">
+                    <label className="pub-offer-field">
+                      <span>Your name *</span>
                       <input
-                        className="input"
+                        className="pub-offer-input"
                         required
+                        autoFocus={!inviteeName}
                         value={inviteeName}
                         onChange={(e) => setInviteeName(e.target.value)}
                         placeholder="Alex Rivera"
                       />
                     </label>
-                    <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-                      <span>Your email</span>
+                    <label className="pub-offer-field">
+                      <span>Your email *</span>
                       <input
-                        className="input"
+                        className="pub-offer-input"
                         type="email"
                         required
                         value={inviteeEmail}
@@ -502,81 +745,105 @@ export function PublicSlotOfferPage({ ownerSlug, token }: PublicSlotOfferPagePro
                   </div>
 
                   {(data.offer.questions || []).map((q) => (
-                    <label key={q.id} style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
+                    <label key={q.id} className="pub-offer-field">
                       <span>
                         {q.label}
                         {q.required ? " *" : ""}
                       </span>
                       {q.type === "textarea" ? (
                         <textarea
-                          className="input"
+                          className="pub-offer-input"
                           rows={2}
                           required={q.required}
                           value={answers[q.id] || ""}
-                          onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                          onChange={(e) =>
+                            setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                          }
                         />
                       ) : (
                         <input
-                          className="input"
+                          className="pub-offer-input"
                           required={q.required}
                           value={answers[q.id] || ""}
-                          onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                          onChange={(e) =>
+                            setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                          }
                         />
                       )}
                     </label>
                   ))}
 
-                  <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-                    <span>Additional guests (optional, comma-separated emails)</span>
-                    <input
-                      className="input"
-                      value={guestsText}
-                      onChange={(e) => setGuestsText(e.target.value)}
-                      placeholder="teammate@company.com"
-                    />
-                  </label>
+                  <div className="pub-offer-extras-row">
+                    {!showGuests && (
+                      <button
+                        type="button"
+                        className="pub-offer-text-btn"
+                        onClick={() => setShowGuests(true)}
+                      >
+                        + Add guests
+                      </button>
+                    )}
+                    {!showNotes && (
+                      <button
+                        type="button"
+                        className="pub-offer-text-btn"
+                        onClick={() => setShowNotes(true)}
+                      >
+                        + Add notes
+                      </button>
+                    )}
+                  </div>
 
-                  <label style={{ display: "grid", gap: 4, fontSize: 12.5 }}>
-                    <span>Notes (optional)</span>
-                    <textarea
-                      className="input"
-                      rows={2}
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Anything helpful to know ahead of our meeting"
-                    />
-                  </label>
+                  {showGuests && (
+                    <label className="pub-offer-field">
+                      <span>Additional guests (comma-separated emails)</span>
+                      <input
+                        className="pub-offer-input"
+                        value={guestsText}
+                        onChange={(e) => setGuestsText(e.target.value)}
+                        placeholder="teammate@company.com"
+                      />
+                    </label>
+                  )}
+
+                  {showNotes && (
+                    <label className="pub-offer-field">
+                      <span>Notes</span>
+                      <textarea
+                        className="pub-offer-input"
+                        rows={3}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder="Anything helpful to share ahead of our meeting"
+                      />
+                    </label>
+                  )}
 
                   {submitError && (
-                    <div className="vc-error" role="alert">
+                    <div className="pub-offer-error" role="alert">
                       {submitError}
                     </div>
                   )}
 
                   <button
                     type="submit"
-                    className="btn btn-primary"
+                    className="pub-offer-primary-btn pub-offer-submit-btn"
                     disabled={submitting}
-                    style={{
-                      background: "var(--pub-accent)",
-                      borderColor: "var(--pub-accent)",
-                      justifyContent: "center",
-                    }}
                   >
                     {submitting ? "Confirming…" : "Confirm booking"}
                   </button>
                 </form>
               )}
-            </div>
+            </section>
+          </div>
+        )}
 
-            {!hideBranding && (
-              <footer className="public-host-footer">
-                <a href="https://visical.app" target="_blank" rel="noopener noreferrer">
-                  Powered by <strong>VisiCal</strong>
-                </a>
-              </footer>
-            )}
-          </>
+        {!hideBranding && (
+          <footer className="public-host-footer">
+            <a href="https://visical.app" target="_blank" rel="noopener noreferrer">
+              Powered by <strong>VisiCal</strong>
+            </a>
+          </footer>
         )}
       </main>
     </div>

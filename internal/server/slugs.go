@@ -42,6 +42,7 @@ var reservedSlugs = map[string]struct{}{
 	"mcp":         {},
 	"oauth":       {},
 	"open-source": {},
+	"openings":    {},
 	"pricing":     {},
 	"privacy":     {},
 	"public":      {},

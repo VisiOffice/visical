@@ -154,16 +154,16 @@ func formatGroupedSlotOffer(windows []core.Interval, loc *time.Location, linkSty
 	}
 
 	if bookingURL != "" && linkStyle != "plaintext_only" {
-		plainB.WriteString("\n\nIf it's easier, you can click on a slot below to book:\n")
+		plainB.WriteString("\n\nIf it's easier, you can click on a time below to book:\n")
 		plainB.WriteString(bookingURL)
 
 		if linkStyle == "hyperlinked" {
-			mdB.WriteString(fmt.Sprintf("\n\nIf it's easier, you can [click here to book a slot](%s).", bookingURL))
-			htmlB.WriteString(fmt.Sprintf("<p style=\"margin-top:12px\">If it's easier, you can <a href=\"%s\">click here to book a slot</a>.</p>", html.EscapeString(bookingURL)))
+			mdB.WriteString(fmt.Sprintf("\n\nIf it's easier, you can [click here to book a time](%s).", bookingURL))
+			htmlB.WriteString(fmt.Sprintf("<p style=\"margin-top:12px\">If it's easier, you can <a href=\"%s\">click here to book a time</a>.</p>", html.EscapeString(bookingURL)))
 		} else {
-			mdB.WriteString("\n\nIf it's easier, you can click on a slot below to book:\n")
+			mdB.WriteString("\n\nIf it's easier, you can click on a time below to book:\n")
 			mdB.WriteString(bookingURL)
-			htmlB.WriteString(fmt.Sprintf("<p style=\"margin-top:12px\">If it's easier, you can click on a slot below to book:<br/><a href=\"%s\">%s</a></p>", html.EscapeString(bookingURL), html.EscapeString(bookingURL)))
+			htmlB.WriteString(fmt.Sprintf("<p style=\"margin-top:12px\">If it's easier, you can click on a time below to book:<br/><a href=\"%s\">%s</a></p>", html.EscapeString(bookingURL), html.EscapeString(bookingURL)))
 		}
 	}
 
@@ -646,7 +646,7 @@ func (s *Server) handleCreateSlotOffer(w http.ResponseWriter, r *http.Request, p
 				CalendarSource: "native",
 				CalendarID:     offer.CalendarID,
 				Title:          holdTitle,
-				Description:    fmt.Sprintf("Temporary hold for VisiCal Slots (%s)\n%s", resolveSlotOfferTitle(offer.Title, offer.InviteeName, p.Account.Name), bookingURL),
+				Description:    fmt.Sprintf("Temporary hold for VisiCal Openings (%s)\n%s", resolveSlotOfferTitle(offer.Title, offer.InviteeName, p.Account.Name), bookingURL),
 				StartUTC:       win.StartUTC,
 				EndUTC:         win.EndUTC,
 				Timezone:       offer.Timezone,

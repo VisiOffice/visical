@@ -35,11 +35,11 @@ export const calendarShortcutSections: { title: string; items: Shortcut[] }[] = 
     ],
   },
   {
-    title: "Local Time & Slots",
+    title: "Local Time & Openings",
     items: [
       on("View in another Local Time", ["Z"]),
       on("Toggle Home / Local Time", ["'"]),
-      on("Slots / Availability drag mode", ["S"], ["A"]),
+      on("Openings drag mode", ["A"], ["S"]),
     ],
   },
   {

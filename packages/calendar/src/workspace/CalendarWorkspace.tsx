@@ -2045,7 +2045,7 @@ export function CalendarWorkspace({
         : []),
       { id: "search", label: "Search events (Main Calendars first)", kbd: "/", run: () => openSearch() },
       { id: "join", label: "Join next Main Calendar video meeting", kbd: "V", run: () => joinNextMeeting() },
-      { id: "slots", label: slotsMode ? "Exit Slots drag mode" : "Enter Slots drag mode (offer times)", kbd: "S", run: () => { setSlotsMode((v) => !v); setShowRail(true); } },
+      { id: "slots", label: slotsMode ? "Exit Openings drag mode" : "Enter Openings drag mode (offer times)", kbd: "A", run: () => { setSlotsMode((v) => !v); setShowRail(true); } },
       { id: "focus", label: "Toggle Focus Mode (hide sidebars)", kbd: "0", run: () => toggleFocusMode() },
       { id: "shortcuts", label: "Keyboard Shortcuts cheat sheet", kbd: "?", run: () => openShortcutsDrawer() },
       { id: "today", label: "Jump to Today", kbd: "T", run: () => jumpToday() },
@@ -2208,7 +2208,7 @@ export function CalendarWorkspace({
             type="button"
             className={`btn btn-sm ${travelTZ ? "btn-primary" : ""}`}
             onClick={openTimeTravel}
-            title="View calendar & format Slots in another city's Local Time (Z)"
+            title="View calendar & format Openings in another city's Local Time (Z)"
           >
             {travelTZ ? shortTZLabel(travelTZ) : "Local Time"} <kbd className="kbd" style={{ marginLeft: 4 }}>Z</kbd>
           </button>
@@ -2231,7 +2231,7 @@ export function CalendarWorkspace({
             }}
             title="Drag open times right on your calendar to copy booking links (S or A)"
           >
-            {slotsMode ? "Slots ON" : "Slots"} <kbd className="kbd" style={{ marginLeft: 4 }}>S</kbd>
+            {slotsMode ? "Openings ON" : "Openings"} <kbd className="kbd" style={{ marginLeft: 4 }}>A</kbd>
           </button>
 
           <div className="segmented">
@@ -2297,7 +2297,7 @@ export function CalendarWorkspace({
                 <strong>Local Time:</strong> {travelTZ} ({shortTZLabel(travelTZ)},{" "}
                 {formatHourDelta(travelTZ, homeTZ, nowSec)}) — mapped alongside your home{" "}
                 <strong>{shortTZLabel(homeTZ)}</strong>
-                {slotsMode ? " · Slots are formatted in their local time" : ""}
+                {slotsMode ? " · Openings are formatted in their local time" : ""}
               </span>
               <div style={{ display: "flex", gap: 6 }}>
                 <button type="button" className="btn btn-sm" onClick={openTimeTravel}>
@@ -2313,7 +2313,7 @@ export function CalendarWorkspace({
           {slotsMode && (
             <div className="vcal-slots-banner">
               <span>
-                <strong>Slots mode ({shortTZLabel(primaryTZ)}):</strong> Drag across open times below to offer one-click booking links
+                <strong>Openings mode ({shortTZLabel(primaryTZ)}):</strong> Drag across open times below to offer one-click booking links
                 {travelTZ ? ` in ${travelTZ} local time` : ""}.
               </span>
               <div style={{ display: "flex", gap: 6 }}>
