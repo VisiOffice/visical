@@ -103,4 +103,47 @@ func TestProductionBrowserWritesRequireAppOrigin(t *testing.T) {
 	if code := do(http.MethodGet, "/api/v1/tokens", nil); code != http.StatusOK {
 		t.Errorf("GET without Origin = %d, want 200", code)
 	}
+
+	// Verify event lifecycle writes (POST / PATCH / DELETE /api/v1/events) enforce the same Origin guard
+	// and persist across reloads when Origin matches cal.visioffice.app.
+	doBody := func(method, path, payload string, headers map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, app+path, bytes.NewReader([]byte(payload)))
+		r.Header.Set("Content-Type", "application/json")
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		r.AddCookie(session)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+
+	createPayload := `{"title":"Origin Check Event","start_utc":1800000000,"end_utc":1800003600,"timezone":"America/Chicago"}`
+	if rec := doBody(http.MethodPost, "/api/v1/events", createPayload, map[string]string{"Origin": "https://drive.visioffice.app"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("sibling Origin POST /api/v1/events = %d, want 403", rec.Code)
+	}
+	createRec := doBody(http.MethodPost, "/api/v1/events", createPayload, map[string]string{"Origin": app, "Sec-Fetch-Site": "same-origin"})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("own Origin POST /api/v1/events = %d %s, want 201", createRec.Code, createRec.Body.String())
+	}
+	var created map[string]any
+	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
+	evID, _ := created["id"].(string)
+	if evID == "" {
+		t.Fatalf("missing event id in create response: %s", createRec.Body.String())
+	}
+
+	if rec := doBody(http.MethodPatch, "/api/v1/events/"+evID, `{"title":"Hijacked"}`, map[string]string{"Origin": "https://drive.visioffice.app"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("sibling Origin PATCH /api/v1/events/{id} = %d, want 403", rec.Code)
+	}
+	if rec := doBody(http.MethodPatch, "/api/v1/events/"+evID, `{"title":"Updated Event"}`, map[string]string{"Origin": app, "Sec-Fetch-Site": "same-origin"}); rec.Code != http.StatusOK {
+		t.Fatalf("own Origin PATCH /api/v1/events/{id} = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+
+	if rec := doBody(http.MethodDelete, "/api/v1/events/"+evID, "", map[string]string{"Origin": "https://drive.visioffice.app"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("sibling Origin DELETE /api/v1/events/{id} = %d, want 403", rec.Code)
+	}
+	if rec := doBody(http.MethodDelete, "/api/v1/events/"+evID, "", map[string]string{"Origin": app, "Sec-Fetch-Site": "same-origin"}); rec.Code != http.StatusOK {
+		t.Fatalf("own Origin DELETE /api/v1/events/{id} = %d %s, want 200", rec.Code, rec.Body.String())
+	}
 }
