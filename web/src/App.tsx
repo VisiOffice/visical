@@ -656,7 +656,9 @@ function HostApp() {
 
   const acc = authStatus.account!;
   const bookingOrigin =
-    window.location.hostname === "app.visical.app" ? "https://visical.app" : window.location.origin;
+    window.location.hostname === "cal.visioffice.app" || window.location.hostname === "app.visical.app"
+      ? "https://visical.app"
+      : window.location.origin;
   const pendingCount = bookings.filter((b) => b.status === "pending_approval").length;
   const filteredBookings = bookings.filter((b) => (bookingFilter === "all" ? true : b.status === bookingFilter));
   const initials = (acc.name || acc.slug || "V")

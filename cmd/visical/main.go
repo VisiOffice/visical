@@ -190,9 +190,19 @@ func runServe(args []string) {
 		From:      *emailFrom,
 	})
 
+	var altAppURLs []string
+	if rawAlt := strings.TrimSpace(os.Getenv("VISICAL_ALT_APP_URLS")); rawAlt != "" {
+		for _, part := range strings.Split(rawAlt, ",") {
+			if trimmed := strings.TrimRight(strings.TrimSpace(part), "/"); trimmed != "" {
+				altAppURLs = append(altAppURLs, trimmed)
+			}
+		}
+	}
+
 	srv := server.New(st, eng, authMgr, server.Config{
 		PublicURL:     *publicURL,
 		AppURL:        authOrigin,
+		AltAppURLs:    altAppURLs,
 		WebDir:        *webDir,
 		Production:    *production,
 		Calendar:      calSvc,

@@ -343,7 +343,9 @@ export function SlotsRailPanel({
       return lastCreatedURL;
     }
     const origin =
-      typeof window !== "undefined" && window.location.hostname.endsWith("visical.app")
+      typeof window !== "undefined" &&
+      (window.location.hostname === "cal.visioffice.app" ||
+        window.location.hostname.endsWith("visical.app"))
         ? "https://visical.app"
         : typeof window !== "undefined"
           ? window.location.origin
