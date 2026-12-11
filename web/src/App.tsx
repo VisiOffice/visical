@@ -285,6 +285,19 @@ function HostApp() {
   const [newTokenScope, setNewTokenScope] = useState<"read" | "propose" | "act">("propose");
   const [createdRawToken, setCreatedRawToken] = useState<string | null>(null);
   const [newWebhookURL, setNewWebhookURL] = useState("");
+  const [testingWebhookId, setTestingWebhookId] = useState<string | null>(null);
+  const [openDeliveriesWebhookId, setOpenDeliveriesWebhookId] = useState<string | null>(null);
+  const [webhookDeliveries, setWebhookDeliveries] = useState<
+    Array<{
+      id: string;
+      event_type: string;
+      status: string;
+      attempts: number;
+      last_status_code: number;
+      last_error?: string;
+      created_at: number;
+    }>
+  >([]);
 
   function setAppTheme(next: "dark" | "light") {
     setTheme(next);
@@ -1240,7 +1253,12 @@ function HostApp() {
                   <div className="panel">
                     <div className="panel-head">
                       <h2 className="panel-title">Signed Webhooks</h2>
-                      <span className="badge">HMAC-SHA256</span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <a href={`${bookingOrigin}/docs`} target="_blank" rel="noreferrer" className="badge" style={{ textDecoration: "none" }}>
+                          API Docs ↗
+                        </a>
+                        <span className="badge">HMAC-SHA256</span>
+                      </div>
                     </div>
                     <div className="panel-pad stack" style={{ gap: 12 }}>
                       <form onSubmit={handleCreateWebhook} style={{ display: "flex", gap: 8 }}>
@@ -1252,9 +1270,87 @@ function HostApp() {
                       ) : (
                         <div style={{ border: "1px solid var(--border)", borderRadius: 6 }}>
                           {webhooks.map((w) => (
-                            <div className="list-row" key={w.id}>
-                              <span className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>{w.url}</span>
-                              <Button className="btn btn-sm btn-danger" onClick={async () => { await apiFetch(`/api/v1/webhooks/${w.id}`, { method: "DELETE" }); await refreshAll(); }}>Delete</Button>
+                            <div key={w.id} style={{ borderBottom: "1px solid var(--border)" }}>
+                              <div className="list-row" style={{ borderBottom: "none" }}>
+                                <span className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>{w.url}</span>
+                                <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                                  <Button
+                                    className="btn btn-sm"
+                                    disabled={testingWebhookId === w.id}
+                                    onClick={async () => {
+                                      setTestingWebhookId(w.id);
+                                      setError(null);
+                                      try {
+                                        const res = await apiFetch<{ status: string; last_status_code: number; last_error?: string }>(
+                                          `/api/v1/webhooks/${w.id}/test`,
+                                          { method: "POST" },
+                                        );
+                                        setNotice(
+                                          res.status === "delivered"
+                                            ? `Webhook test delivered (HTTP ${res.last_status_code}).`
+                                            : `Webhook test failed (${res.last_error || "HTTP " + res.last_status_code}).`,
+                                        );
+                                        if (openDeliveriesWebhookId === w.id) {
+                                          const dl = await apiFetch<{ deliveries: typeof webhookDeliveries }>(`/api/v1/webhooks/${w.id}/deliveries?limit=15`);
+                                          setWebhookDeliveries(dl.deliveries || []);
+                                        }
+                                      } catch (err) {
+                                        setError(err instanceof Error ? err.message : "Test ping failed");
+                                      } finally {
+                                        setTestingWebhookId(null);
+                                      }
+                                    }}
+                                  >
+                                    {testingWebhookId === w.id ? "Sending..." : "Test"}
+                                  </Button>
+                                  <Button
+                                    className="btn btn-sm btn-ghost"
+                                    onClick={async () => {
+                                      if (openDeliveriesWebhookId === w.id) {
+                                        setOpenDeliveriesWebhookId(null);
+                                        return;
+                                      }
+                                      const dl = await apiFetch<{ deliveries: typeof webhookDeliveries }>(`/api/v1/webhooks/${w.id}/deliveries?limit=15`);
+                                      setWebhookDeliveries(dl.deliveries || []);
+                                      setOpenDeliveriesWebhookId(w.id);
+                                    }}
+                                  >
+                                    {openDeliveriesWebhookId === w.id ? "Hide logs" : "Deliveries"}
+                                  </Button>
+                                  <Button className="btn btn-sm btn-danger" onClick={async () => { await apiFetch(`/api/v1/webhooks/${w.id}`, { method: "DELETE" }); await refreshAll(); }}>Delete</Button>
+                                </div>
+                              </div>
+                              {openDeliveriesWebhookId === w.id && (
+                                <div style={{ padding: "8px 12px 12px", background: "var(--surface-2, rgba(0,0,0,0.03))" }}>
+                                  {webhookDeliveries.length === 0 ? (
+                                    <div className="muted" style={{ fontSize: 12 }}>No deliveries recorded yet.</div>
+                                  ) : (
+                                    <div className="stack" style={{ gap: 6 }}>
+                                      {webhookDeliveries.map((d) => (
+                                        <div key={d.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 11.5 }}>
+                                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                            <span className="badge">{d.status}</span>
+                                            <span className="mono">{d.event_type}</span>
+                                            <span className="muted">HTTP {d.last_status_code || "—"} · {d.attempts}x</span>
+                                            {d.last_error && <span className="muted">({d.last_error})</span>}
+                                          </div>
+                                          <Button
+                                            className="btn btn-sm btn-ghost"
+                                            onClick={async () => {
+                                              await apiFetch(`/api/v1/webhooks/deliveries/${d.id}/replay`, { method: "POST" });
+                                              setNotice(`Replayed ${d.event_type} delivery.`);
+                                              const dl = await apiFetch<{ deliveries: typeof webhookDeliveries }>(`/api/v1/webhooks/${w.id}/deliveries?limit=15`);
+                                              setWebhookDeliveries(dl.deliveries || []);
+                                            }}
+                                          >
+                                            Replay
+                                          </Button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>

@@ -29,16 +29,50 @@ func Tools() ([]Tool, error) {
 	}
 	tools := make([]Tool, 0, len(ops))
 	for _, op := range ops {
+		querySchema := map[string]any{
+			"type":                 "object",
+			"description":          "Optional query parameters",
+			"additionalProperties": map[string]any{"type": "string"},
+		}
+		if len(op.QueryParams) > 0 {
+			qProps := make(map[string]any, len(op.QueryParams))
+			var qReq []string
+			for _, qp := range op.QueryParams {
+				ps := map[string]any{"type": "string"}
+				if len(qp.Schema) > 0 {
+					ps = make(map[string]any, len(qp.Schema)+1)
+					for k, v := range qp.Schema {
+						ps[k] = v
+					}
+				}
+				if qp.Description != "" {
+					ps["description"] = qp.Description
+				}
+				qProps[qp.Name] = ps
+				if qp.Required {
+					qReq = append(qReq, qp.Name)
+				}
+			}
+			querySchema = map[string]any{
+				"type":       "object",
+				"properties": qProps,
+			}
+			if len(qReq) > 0 {
+				querySchema["required"] = qReq
+			}
+		}
+
+		bodySchema := map[string]any{
+			"type":        "object",
+			"description": "Optional JSON request body",
+		}
+		if len(op.RequestBodySchema) > 0 {
+			bodySchema = op.RequestBodySchema
+		}
+
 		props := map[string]any{
-			"query": map[string]any{
-				"type":                 "object",
-				"description":          "Optional query parameters",
-				"additionalProperties": map[string]any{"type": "string"},
-			},
-			"body": map[string]any{
-				"type":        "object",
-				"description": "Optional JSON request body",
-			},
+			"query": querySchema,
+			"body":  bodySchema,
 		}
 		required := []string{}
 		for _, pp := range op.PathParams {

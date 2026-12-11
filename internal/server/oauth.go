@@ -33,8 +33,16 @@ const (
 )
 
 var validOAuthScopes = map[string]string{
-	store.OAuthScopeCalendarRead:  "View your calendars, events, invitations, and free time slots",
-	store.OAuthScopeCalendarWrite: "Create and update events, and respond (RSVP) to calendar invitations",
+	store.OAuthScopeProfileRead:      "View your VisiCal profile (name, email, slug, and timezone)",
+	store.OAuthScopeCalendarRead:     "View your calendars, events, invitations, and free time slots",
+	store.OAuthScopeCalendarWrite:    "Create, update, and delete calendars/events, and RSVP to invitations",
+	store.OAuthScopeBookingsRead:     "View your bookings and attendee details",
+	store.OAuthScopeBookingsPropose:  "Propose new bookings (subject to your approval) and reschedule requests",
+	store.OAuthScopeBookingsWrite:    "Create, approve, decline, cancel, reschedule, and mark bookings",
+	store.OAuthScopeSchedulingRead:   "View your availability schedules, event types, resources, and single-use links",
+	store.OAuthScopeSchedulingWrite:  "Create, update, and delete availability schedules, event types, resources, and single-use links",
+	store.OAuthScopeAutomationsRead:  "View your routing forms, submissions, workflows, and webhooks",
+	store.OAuthScopeAutomationsWrite: "Create, update, and delete routing forms, workflows, and webhooks",
 }
 
 type oauthTokenResponse struct {
@@ -335,7 +343,7 @@ func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint_auth_methods_supported":      []string{"client_secret_basic"},
 		"revocation_endpoint_auth_methods_supported": []string{"client_secret_basic"},
 		"code_challenge_methods_supported":           []string{"S256"},
-		"scopes_supported":                           []string{store.OAuthScopeCalendarRead, store.OAuthScopeCalendarWrite},
+		"scopes_supported":                           store.AllOAuthScopes(),
 		"authorization_response_iss_parameter_supported": true,
 	})
 }

@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -356,18 +355,29 @@ func (s *Server) handleListRoutingSubmissions(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusNotFound, "routing form not found")
 		return
 	}
-	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
-			limit = n
-		}
+	limit, offset, paginated, perr := parsePagination(r, 50, 200)
+	if perr != "" {
+		writeErr(w, http.StatusBadRequest, perr)
+		return
 	}
-	subs, err := s.store.ListRoutingSubmissions(r.Context(), form.ID, p.Account.ID, limit)
+	fetchLimit := limit + offset + 1
+	if !paginated {
+		fetchLimit = 50
+	}
+	subs, err := s.store.ListRoutingSubmissions(r.Context(), form.ID, p.Account.ID, fetchLimit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"submissions": subs})
+	page, nextCursor, hasMore := paginateSlice(subs, limit, offset, paginated)
+	resp := map[string]any{
+		"submissions": page,
+		"has_more":    hasMore,
+	}
+	if nextCursor != "" {
+		resp["next_cursor"] = nextCursor
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleGetPublicRoutingForm(w http.ResponseWriter, r *http.Request) {
@@ -450,6 +460,7 @@ func (s *Server) handleSubmitPublicRoutingForm(w http.ResponseWriter, r *http.Re
 		ActionTarget:  actionTarget,
 	}
 	_ = s.store.CreateRoutingSubmission(r.Context(), sub)
+	s.dispatchWebhookEvent(r.Context(), store.OwnerAccount, acc.ID, "routing_form.submitted", sub)
 
 	out := map[string]any{
 		"submission_id":   sub.ID,
@@ -665,18 +676,29 @@ func (s *Server) handleDeleteWorkflow(w http.ResponseWriter, r *http.Request, p 
 }
 
 func (s *Server) handleListWorkflowRuns(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
-			limit = n
-		}
+	limit, offset, paginated, perr := parsePagination(r, 50, 200)
+	if perr != "" {
+		writeErr(w, http.StatusBadRequest, perr)
+		return
 	}
-	runs, err := s.store.ListWorkflowRunsByAccount(r.Context(), p.Account.ID, limit)
+	fetchLimit := limit + offset + 1
+	if !paginated {
+		fetchLimit = 50
+	}
+	runs, err := s.store.ListWorkflowRunsByAccount(r.Context(), p.Account.ID, fetchLimit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"workflow_runs": runs})
+	page, nextCursor, hasMore := paginateSlice(runs, limit, offset, paginated)
+	resp := map[string]any{
+		"workflow_runs": page,
+		"has_more":      hasMore,
+	}
+	if nextCursor != "" {
+		resp["next_cursor"] = nextCursor
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- Twilio SMS Settings ---

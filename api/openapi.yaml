@@ -1,504 +1,1699 @@
 openapi: 3.1.0
 info:
   title: VisiCal API
-  version: 0.1.0
-  description: Single-source API for VisiCal web app, CLI, MCP server, and embedding products.
+  version: 0.2.0
+  description: |
+    Single-source OpenAPI 3.1 contract for VisiCal's public REST API, CLI (`visical cli`),
+    MCP server (`visical mcp`), and embeddable React SDKs (`@visioffice/booking`, `@visioffice/calendar`).
+
+    ### Authentication
+    - **OAuth 2.0 + PKCE (`S256`)**: Third-party & suite integrations authenticate via `/.well-known/oauth-authorization-server` using fine-grained scopes (`calendar:read`, `calendar:write`, `bookings:read`, `bookings:propose`, `bookings:write`, `scheduling:read`, `scheduling:write`, `automations:read`, `automations:write`, `profile:read`).
+    - **Personal / Agent API Tokens**: Pass `Authorization: Bearer vcal_...` with `read`, `propose`, or `act` scope.
+    - **Public Booking & Feed Routes**: Unauthenticated endpoints under `/api/v1/public/*`.
+  license:
+    name: AGPL-3.0
+    url: https://www.gnu.org/licenses/agpl-3.0.en.html
+servers:
+  - url: https://api.visical.app
+    description: VisiCal Hosted API
+  - url: http://localhost:8080
+    description: Local / Self-Hosted VisiCal
+tags:
+  - name: Account
+    description: Authenticated host profile and connected OAuth grants
+  - name: Calendars
+    description: Unified calendars (Native, Google, Microsoft) and native calendar management
+  - name: Events
+    description: Calendar events, DST-aware RRULE expansion, and RSVP actions
+  - name: Invites
+    description: RFC 5545 .ics invitation lookup, conflict ingestion, and METHOD:REPLY RSVP
+  - name: Slots
+    description: Free-slot computation and one-click email snippet formatting
+  - name: Scheduling
+    description: Availability schedules, event types, single-use links, and bookable resources
+  - name: Bookings
+    description: Host booking management, approval, rescheduling, and cancellation
+  - name: Public Booking
+    description: Unauthenticated invitee booking pages, slots, self-service cancel/reschedule, and .ics feeds
+  - name: Routing Forms
+    description: Conditional intake forms and routing rule evaluation
+  - name: Workflows & SMS
+    description: Booking lifecycle automations and Twilio SMS settings
+  - name: Webhooks
+    description: HMAC-SHA256 signed event webhooks, delivery logs, and replay
+  - name: Developer & Admin
+    description: Personal API tokens, embed clients, custom domains, calendar connections, audit, and export
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Opaque Token (vc_at_... or vcal_...)
+      description: VisiCal OAuth 2.0 access token (`vc_at_...`) or personal/agent API token (`vcal_...`).
+    OAuth2:
+      type: oauth2
+      description: OAuth 2.0 Authorization Code flow with mandatory PKCE (`S256`). Discover endpoints via `GET /.well-known/oauth-authorization-server`.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://app.visical.app/oauth/authorize
+          tokenUrl: https://app.visical.app/oauth/token
+          refreshUrl: https://app.visical.app/oauth/token
+          scopes:
+            profile:read: View your VisiCal profile (name, email, slug, timezone)
+            calendar:read: View calendars, events, invitations, and free time slots
+            calendar:write: Create, update, and delete calendars/events, and RSVP to invitations
+            bookings:read: View bookings and attendee details
+            bookings:propose: Propose pending_approval bookings and reschedule bookings
+            bookings:write: Create confirmed bookings, approve, decline, cancel, reschedule, and mark no-shows
+            scheduling:read: View schedules, event types, resources, and single-use links
+            scheduling:write: Create, update, and delete schedules, event types, resources, and single-use links
+            automations:read: View routing forms, submissions, workflows, and webhooks
+            automations:write: Create, update, and delete routing forms, workflows, and webhooks
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Human-readable error message or OAuth error code
+        error_code:
+          type: string
+          description: Stable machine-readable error code (e.g. slot_unavailable, insufficient_scope, rate_limited)
+        error_description:
+          type: string
+          description: Additional error detail (OAuth 2.0 compatible)
+        request_id:
+          type: string
+          description: Correlation ID matching the X-Request-Id response header
+    Account:
+      type: object
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        email: { type: string, format: email }
+        name: { type: string }
+        timezone: { type: string, example: America/Chicago }
+        welcome_message: { type: string }
+        brand_color: { type: string, example: "#14b8a6" }
+        booking_theme: { type: string, enum: [auto, light, dark] }
+        hide_branding: { type: boolean }
+        logo_url: { type: string }
+        time_format: { type: string, enum: [12h, 24h] }
+    UpdateAccountRequest:
+      type: object
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        timezone: { type: string }
+        welcome_message: { type: string }
+        brand_color: { type: string }
+        booking_theme: { type: string, enum: [auto, light, dark] }
+        hide_branding: { type: boolean }
+        logo_url: { type: string }
+        time_format: { type: string, enum: [12h, 24h] }
+    Calendar:
+      type: object
+      properties:
+        id: { type: string }
+        source: { type: string, enum: [native, google, microsoft, caldav] }
+        provider: { type: string, enum: [native, google, microsoft, caldav] }
+        connection_id: { type: string }
+        external_id: { type: string }
+        account_email: { type: string }
+        name: { type: string }
+        color: { type: string }
+        timezone: { type: string }
+        is_default: { type: boolean }
+        visible: { type: boolean }
+        check_conflicts: { type: boolean }
+        write_bookings: { type: boolean }
+        feed_url: { type: string, format: uri }
+        created_at: { type: integer, format: int64 }
+        updated_at: { type: integer, format: int64 }
+    NativeCalendarCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, example: Work }
+        color: { type: string, example: "#14b8a6" }
+        timezone: { type: string, example: America/Chicago }
+        check_conflicts: { type: boolean, default: true }
+        visible: { type: boolean, default: true }
+    NativeCalendarUpdateRequest:
+      type: object
+      properties:
+        name: { type: string }
+        color: { type: string }
+        timezone: { type: string }
+        check_conflicts: { type: boolean }
+        visible: { type: boolean }
+        rotate_feed_token: { type: boolean }
+    EventAttendee:
+      type: object
+      properties:
+        email: { type: string, format: email }
+        name: { type: string }
+        status: { type: string, enum: [needs_action, accepted, tentative, declined] }
+    CalendarEvent:
+      type: object
+      properties:
+        id: { type: string }
+        calendar_id: { type: string }
+        calendar_source: { type: string, enum: [native, google, microsoft] }
+        title: { type: string }
+        description: { type: string }
+        location: { type: string }
+        meeting_url: { type: string }
+        start_utc: { type: integer, format: int64 }
+        end_utc: { type: integer, format: int64 }
+        all_day: { type: boolean }
+        timezone: { type: string }
+        rrule: { type: string, example: "FREQ=WEEKLY;BYDAY=MO,WE,FR" }
+        busy: { type: string, enum: [busy, free] }
+        status: { type: string, enum: [confirmed, tentative, cancelled] }
+        rsvp_status: { type: string, enum: [accepted, tentative, declined, needs_action] }
+        attendees:
+          type: array
+          items: { $ref: "#/components/schemas/EventAttendee" }
+    CreateEventRequest:
+      type: object
+      required: [title, start_utc, end_utc]
+      properties:
+        calendar_id: { type: string, description: Target calendar ID (defaults to primary native calendar) }
+        title: { type: string }
+        description: { type: string }
+        location: { type: string }
+        meeting_url: { type: string }
+        start_utc: { type: integer, format: int64 }
+        end_utc: { type: integer, format: int64 }
+        all_day: { type: boolean }
+        timezone: { type: string }
+        rrule: { type: string }
+        busy: { type: string, enum: [busy, free] }
+        attendees:
+          type: array
+          items: { $ref: "#/components/schemas/EventAttendee" }
+    UpdateEventRequest:
+      type: object
+      properties:
+        title: { type: string }
+        description: { type: string }
+        location: { type: string }
+        meeting_url: { type: string }
+        start_utc: { type: integer, format: int64 }
+        end_utc: { type: integer, format: int64 }
+        all_day: { type: boolean }
+        timezone: { type: string }
+        rrule: { type: string }
+        busy: { type: string, enum: [busy, free] }
+        attendees:
+          type: array
+          items: { $ref: "#/components/schemas/EventAttendee" }
+    RSVPEventRequest:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [accepted, tentative, declined] }
+    IngestICSRequest:
+      type: object
+      required: [ics]
+      properties:
+        ics: { type: string, description: Raw RFC 5545 VCALENDAR payload }
+        timezone: { type: string }
+    RSVPICSRequest:
+      type: object
+      required: [ics, status]
+      properties:
+        ics: { type: string, description: Raw RFC 5545 VCALENDAR invite }
+        status: { type: string, enum: [accepted, tentative, declined] }
+        calendar_id: { type: string }
+        comment: { type: string }
+    Schedule:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        timezone: { type: string }
+        is_default: { type: boolean }
+        rules:
+          type: array
+          items:
+            type: object
+            properties:
+              weekday: { type: integer, minimum: 0, maximum: 6 }
+              start_min: { type: integer }
+              end_min: { type: integer }
+    ScheduleInput:
+      type: object
+      required: [name, timezone]
+      properties:
+        resource_id: { type: string }
+        name: { type: string }
+        timezone: { type: string }
+        is_default: { type: boolean }
+        rules:
+          type: array
+          items:
+            type: object
+            properties:
+              weekday: { type: integer, minimum: 0, maximum: 6 }
+              start_min: { type: integer }
+              end_min: { type: integer }
+        overrides:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, example: "2026-12-25" }
+              available: { type: boolean }
+              start_min: { type: integer }
+              end_min: { type: integer }
+    ResourceInput:
+      type: object
+      required: [name, slug]
+      properties:
+        name: { type: string }
+        slug: { type: string }
+        timezone: { type: string }
+        external_ref: { type: string }
+    EventTypeInput:
+      type: object
+      required: [name, slug, duration_min]
+      properties:
+        resource_id: { type: string }
+        schedule_id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        description: { type: string }
+        duration_min: { type: integer, minimum: 5 }
+        slot_step_min: { type: integer }
+        buffer_before_min: { type: integer }
+        buffer_after_min: { type: integer }
+        min_notice_min: { type: integer }
+        max_advance_days: { type: integer }
+        daily_limit: { type: integer }
+        location_type: { type: string, enum: [google_meet, ms_teams, link, in_person, phone, custom] }
+        location_value: { type: string }
+        requires_approval: { type: boolean }
+        redirect_url: { type: string }
+        active: { type: boolean }
+    Booking:
+      type: object
+      properties:
+        id: { type: string }
+        event_type_id: { type: string }
+        status: { type: string, enum: [confirmed, pending_approval, cancelled, declined, no_show] }
+        start_utc: { type: integer, format: int64 }
+        end_utc: { type: integer, format: int64 }
+        invitee_name: { type: string }
+        invitee_email: { type: string, format: email }
+        invitee_timezone: { type: string }
+        notes: { type: string }
+        meeting_url: { type: string }
+        external_ref: { type: string }
+        created_at: { type: integer, format: int64 }
+    CreateBookingRequest:
+      type: object
+      required: [event_type_id, start_utc, invitee_name, invitee_email]
+      properties:
+        event_type_id: { type: string }
+        start_utc: { type: integer, format: int64 }
+        invitee_name: { type: string }
+        invitee_email: { type: string, format: email }
+        invitee_timezone: { type: string, example: America/Chicago }
+        notes: { type: string }
+        external_ref: { type: string }
+        guests:
+          type: array
+          items: { type: string, format: email }
+        answers:
+          type: object
+          additionalProperties: { type: string }
+        single_use_token: { type: string }
+    RescheduleBookingRequest:
+      type: object
+      required: [start_utc]
+      properties:
+        start_utc: { type: integer, format: int64 }
+        reason: { type: string }
+    CancelBookingRequest:
+      type: object
+      properties:
+        reason: { type: string }
+    FormatSlotsRequest:
+      type: object
+      required: [slots]
+      properties:
+        event_type_id: { type: string }
+        timezone: { type: string, example: America/Chicago }
+        slots:
+          type: array
+          items:
+            type: object
+            required: [start_utc, end_utc]
+            properties:
+              start_utc: { type: integer, format: int64 }
+              end_utc: { type: integer, format: int64 }
+    CreateWebhookRequest:
+      type: object
+      required: [url]
+      properties:
+        resource_id: { type: string }
+        url: { type: string, format: uri }
+        events:
+          type: array
+          items:
+            type: string
+            enum:
+              - "*"
+              - booking.created
+              - booking.approved
+              - booking.declined
+              - booking.rescheduled
+              - booking.cancelled
+              - booking.no_show
+              - event.created
+              - event.updated
+              - event.deleted
+              - routing_form.submitted
+    RoutingFormInput:
+      type: object
+      required: [name, slug]
+      properties:
+        name: { type: string }
+        slug: { type: string }
+        description: { type: string }
+        active: { type: boolean }
+        fields: { type: array, items: { type: object } }
+        rules: { type: array, items: { type: object } }
+        fallback_action: { type: string, enum: [event_type, url, message] }
+        fallback_target: { type: string }
+    WorkflowInput:
+      type: object
+      required: [name, trigger, action_type]
+      properties:
+        name: { type: string }
+        active: { type: boolean }
+        event_type_id: { type: string }
+        trigger: { type: string, enum: [booking_created, before_start, after_end, booking_cancelled, booking_no_show] }
+        offset_minutes: { type: integer }
+        action_type: { type: string, enum: [email_invitee, email_host, sms_invitee, sms_host, webhook] }
+        subject: { type: string }
+        body: { type: string }
+        webhook_url: { type: string }
+    CreateTokenRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        scope: { type: string, enum: [read, propose, act], default: read }
+        event_type_ids:
+          type: array
+          items: { type: string }
 paths:
   /api/v1/health:
     get:
+      tags: [Developer & Admin]
       operationId: health_check
       summary: Check server health
       x-auth: public
+      responses:
+        "200": { description: Server is healthy }
   /api/v1/auth/status:
     get:
+      tags: [Account]
       operationId: auth_status
       summary: Get authentication mode and current session status
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: Authentication mode and session state }
   /api/v1/auth/setup:
     post:
+      tags: [Account]
       operationId: auth_setup
       summary: Initialize the first local owner account when no OIDC issuer is configured
       x-auth: public
+      x-internal: true
+      responses:
+        "201": { description: Owner account created }
   /api/v1/auth/login:
     post:
+      tags: [Account]
       operationId: auth_login
       summary: Sign in with email and password (local owner or trusted headless suite auth)
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: Signed in }
   /api/v1/auth/mfa:
     post:
+      tags: [Account]
       operationId: auth_mfa
       summary: Complete two-step MFA verification in trusted headless auth mode
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: MFA verified }
   /api/v1/auth/register:
     post:
+      tags: [Account]
       operationId: auth_register
       summary: Create a suite account in trusted headless auth mode
       x-auth: public
+      x-internal: true
+      responses:
+        "201": { description: Account registered }
   /api/v1/auth/resend:
     post:
+      tags: [Account]
       operationId: auth_resend
       summary: Resend account email confirmation in trusted headless auth mode
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: Confirmation email resent }
   /api/v1/auth/forgot:
     post:
+      tags: [Account]
       operationId: auth_forgot
       summary: Request a password reset email in trusted headless auth mode
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: Reset email requested }
   /api/v1/auth/reset:
     post:
+      tags: [Account]
       operationId: auth_reset
       summary: Reset password with a reset token in trusted headless auth mode
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: Password reset }
   /api/v1/auth/logout:
     post:
+      tags: [Account]
       operationId: auth_logout
       summary: Sign out the current browser session
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: Signed out }
   /api/v1/auth/logout-all:
     post:
+      tags: [Account]
       operationId: auth_logout_all
       summary: Sign out every browser session for the signed-in account
       x-scope: act
+      x-internal: true
+      responses:
+        "200": { description: All browser sessions revoked }
   /api/v1/me:
     get:
+      tags: [Account]
       operationId: get_me
       summary: Get the authenticated host account
       x-scope: read
+      x-oauth-scope: profile:read
+      security: [{ BearerAuth: [] }, { OAuth2: [profile:read] }]
+      responses:
+        "200":
+          description: Authenticated account profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
     patch:
+      tags: [Account]
       operationId: update_me
-      summary: Update host slug, name, or timezone
+      summary: Update host slug, name, timezone, or booking page branding
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateAccountRequest" }
+      responses:
+        "200":
+          description: Updated account profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
   /api/v1/oauth/grants:
     get:
+      tags: [Account]
       operationId: list_oauth_grants
       summary: List connected OAuth applications for the signed-in account
       x-scope: read
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Connected OAuth grants }
   /api/v1/oauth/grants/{id}:
     delete:
+      tags: [Account]
       operationId: revoke_oauth_grant
       summary: Revoke a connected OAuth application grant and immediately invalidate its tokens
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Grant revoked }
   /api/v1/schedules:
     get:
+      tags: [Scheduling]
       operationId: list_schedules
       summary: List availability schedules for the host or a resource
       x-scope: read
+      x-oauth-scope: scheduling:read
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:read] }]
+      parameters:
+        - name: resource_id
+          in: query
+          description: Optional resource ID to list schedules for
+          schema: { type: string }
+      responses:
+        "200": { description: Availability schedules }
     post:
+      tags: [Scheduling]
       operationId: create_schedule
       summary: Create an availability schedule
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScheduleInput" }
+      responses:
+        "201": { description: Schedule created }
   /api/v1/schedules/{id}:
     get:
+      tags: [Scheduling]
       operationId: get_schedule
       summary: Get an availability schedule by ID
       x-scope: read
+      x-oauth-scope: scheduling:read
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:read] }]
+      responses:
+        "200":
+          description: Availability schedule
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Schedule" }
     patch:
+      tags: [Scheduling]
       operationId: update_schedule
       summary: Update an availability schedule
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScheduleInput" }
+      responses:
+        "200": { description: Schedule updated }
     delete:
+      tags: [Scheduling]
       operationId: delete_schedule
       summary: Delete an availability schedule
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      responses:
+        "200": { description: Schedule deleted }
   /api/v1/resources:
     get:
+      tags: [Scheduling]
       operationId: list_resources
       summary: List bookable resources owned by the authenticated host or client
       x-scope: read
+      x-oauth-scope: scheduling:read
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:read] }]
+      responses:
+        "200": { description: Bookable resources }
     post:
+      tags: [Scheduling]
       operationId: create_resource
       summary: Create a bookable resource without a calendar account
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResourceInput" }
+      responses:
+        "201": { description: Resource created }
   /api/v1/resources/{id}:
     get:
+      tags: [Scheduling]
       operationId: get_resource
       summary: Get a bookable resource by ID
       x-scope: read
+      x-oauth-scope: scheduling:read
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:read] }]
+      responses:
+        "200": { description: Resource details }
     patch:
+      tags: [Scheduling]
       operationId: update_resource
       summary: Update a bookable resource
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResourceInput" }
+      responses:
+        "200": { description: Resource updated }
     delete:
+      tags: [Scheduling]
       operationId: delete_resource
       summary: Delete a bookable resource
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      responses:
+        "200": { description: Resource deleted }
   /api/v1/event-types:
     get:
+      tags: [Scheduling]
       operationId: list_event_types
       summary: List event types for the host or a resource
       x-scope: read
+      x-oauth-scope: scheduling:read
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:read] }]
+      parameters:
+        - name: resource_id
+          in: query
+          description: Optional resource ID
+          schema: { type: string }
+      responses:
+        "200": { description: Event types list }
     post:
+      tags: [Scheduling]
       operationId: create_event_type
       summary: Create a new event type
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventTypeInput" }
+      responses:
+        "201": { description: Event type created }
   /api/v1/event-types/{id}:
     get:
+      tags: [Scheduling]
       operationId: get_event_type
       summary: Get an event type by ID
       x-scope: read
+      x-oauth-scope: scheduling:read
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:read] }]
+      responses:
+        "200": { description: Event type details }
     patch:
+      tags: [Scheduling]
       operationId: update_event_type
       summary: Update an event type
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventTypeInput" }
+      responses:
+        "200": { description: Event type updated }
     delete:
+      tags: [Scheduling]
       operationId: delete_event_type
       summary: Delete an event type
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      responses:
+        "200": { description: Event type deleted }
   /api/v1/event-types/{id}/single-use-links:
     get:
+      tags: [Scheduling]
       operationId: list_single_use_links
       summary: List single-use booking links for an event type
       x-scope: read
+      x-oauth-scope: scheduling:read
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:read] }]
+      responses:
+        "200": { description: Single-use links }
     post:
+      tags: [Scheduling]
       operationId: create_single_use_link
       summary: Generate a single-use booking link that expires after one booking
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      responses:
+        "201": { description: Single-use link created }
   /api/v1/single-use-links/{id}:
     delete:
+      tags: [Scheduling]
       operationId: delete_single_use_link
       summary: Revoke an unused single-use booking link
       x-scope: act
+      x-oauth-scope: scheduling:write
+      security: [{ BearerAuth: [] }, { OAuth2: [scheduling:write] }]
+      responses:
+        "200": { description: Single-use link revoked }
   /api/v1/public/hosts/{owner_slug}:
     get:
+      tags: [Public Booking]
       operationId: get_public_host
       summary: Fetch public host profile, branding, and active event types
       x-auth: public
+      responses:
+        "200": { description: Public host profile }
   /api/v1/public/events/{owner_slug}/{event_slug}:
     get:
+      tags: [Public Booking]
       operationId: get_public_event_type
       summary: Fetch public booking page details for an event type
       x-auth: public
+      responses:
+        "200": { description: Public event type metadata }
   /api/v1/public/events/{owner_slug}/{event_slug}/slots:
     get:
+      tags: [Public Booking]
       operationId: get_public_slots
       summary: Compute available slots for a public event type over a UTC date range
       x-auth: public
+      parameters:
+        - name: start
+          in: query
+          description: Range start (unix seconds or RFC3339)
+          schema: { type: string }
+        - name: end
+          in: query
+          description: Range end (unix seconds or RFC3339)
+          schema: { type: string }
+      responses:
+        "200": { description: Available slot intervals }
   /api/v1/public/events/{owner_slug}/{event_slug}/bookings:
     post:
+      tags: [Public Booking]
       operationId: create_public_booking
       summary: Book an available slot on a public event type
       x-auth: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBookingRequest" }
+      responses:
+        "201":
+          description: Booking confirmed or submitted for approval
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
   /api/v1/public/bookings/token/{token}:
     get:
+      tags: [Public Booking]
       operationId: get_booking_by_token
       summary: Look up public booking summary and event slugs using a cancel or reschedule token
       x-auth: public
+      responses:
+        "200": { description: Booking summary }
   /api/v1/public/bookings/cancel/{token}:
     post:
+      tags: [Public Booking]
       operationId: cancel_booking_by_token
       summary: Cancel a booking using the invitee cancel token
       x-auth: public
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CancelBookingRequest" }
+      responses:
+        "200": { description: Booking cancelled }
   /api/v1/public/bookings/reschedule/{token}:
     post:
+      tags: [Public Booking]
       operationId: reschedule_booking_by_token
       summary: Reschedule a booking using the invitee reschedule token
       x-auth: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RescheduleBookingRequest" }
+      responses:
+        "200": { description: Booking rescheduled }
   /api/v1/slots/free:
     get:
+      tags: [Slots]
       operationId: get_free_slots
       summary: Compute free time slots for a duration and date range with formatted email text
       x-scope: read
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      parameters:
+        - name: start
+          in: query
+          description: Range start (unix seconds or RFC3339)
+          schema: { type: string }
+        - name: end
+          in: query
+          description: Range end (unix seconds or RFC3339)
+          schema: { type: string }
+        - name: duration_min
+          in: query
+          description: Slot duration in minutes (default 30)
+          schema: { type: integer }
+        - name: timezone
+          in: query
+          description: IANA timezone for formatted text
+          schema: { type: string }
+      responses:
+        "200": { description: Free slot intervals and formatted email text }
   /api/v1/slots/format:
     post:
+      tags: [Slots]
       operationId: format_slots_text
       summary: Format selected open times into pasteable email text with one-click booking links
       x-scope: propose
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FormatSlotsRequest" }
+      responses:
+        "200": { description: Formatted email text and links }
   /api/v1/bookings:
     get:
+      tags: [Bookings]
       operationId: list_bookings
       summary: List bookings for the host or a resource
       x-scope: read
+      x-oauth-scope: bookings:read
+      security: [{ BearerAuth: [] }, { OAuth2: [bookings:read] }]
+      parameters:
+        - name: resource_id
+          in: query
+          description: Optional resource ID
+          schema: { type: string }
+        - name: status
+          in: query
+          description: Filter by booking status
+          schema: { type: string, enum: [confirmed, pending_approval, cancelled, declined, no_show] }
+        - name: limit
+          in: query
+          description: Maximum items per page (1-200)
+          schema: { type: integer, minimum: 1, maximum: 200 }
+        - name: cursor
+          in: query
+          description: Opaque pagination cursor from previous response
+          schema: { type: string }
+      responses:
+        "200": { description: Paginated list of bookings }
     post:
+      tags: [Bookings]
       operationId: create_booking
       summary: Create or propose a booking through the API (propose-only tokens create pending_approval bookings)
       x-scope: propose
+      x-oauth-scope: bookings:propose
+      security: [{ BearerAuth: [] }, { OAuth2: [bookings:propose] }, { OAuth2: [bookings:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBookingRequest" }
+      responses:
+        "201":
+          description: Booking created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
   /api/v1/bookings/{id}:
     get:
+      tags: [Bookings]
       operationId: get_booking
       summary: Get booking details by ID
       x-scope: read
+      x-oauth-scope: bookings:read
+      security: [{ BearerAuth: [] }, { OAuth2: [bookings:read] }]
+      responses:
+        "200":
+          description: Booking details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
   /api/v1/bookings/{id}/approve:
     post:
+      tags: [Bookings]
       operationId: approve_booking
       summary: Approve a pending booking
       x-scope: act
+      x-oauth-scope: bookings:write
+      security: [{ BearerAuth: [] }, { OAuth2: [bookings:write] }]
+      responses:
+        "200": { description: Booking approved }
   /api/v1/bookings/{id}/decline:
     post:
+      tags: [Bookings]
       operationId: decline_booking
       summary: Decline a pending booking and release its hold
       x-scope: act
+      x-oauth-scope: bookings:write
+      security: [{ BearerAuth: [] }, { OAuth2: [bookings:write] }]
+      responses:
+        "200": { description: Booking declined }
   /api/v1/bookings/{id}/cancel:
     post:
+      tags: [Bookings]
       operationId: cancel_booking
       summary: Cancel a booking
       x-scope: act
+      x-oauth-scope: bookings:write
+      security: [{ BearerAuth: [] }, { OAuth2: [bookings:write] }]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CancelBookingRequest" }
+      responses:
+        "200": { description: Booking cancelled }
   /api/v1/bookings/{id}/reschedule:
     post:
+      tags: [Bookings]
       operationId: reschedule_booking
       summary: Reschedule a booking to a new open slot
       x-scope: propose
+      x-oauth-scope: bookings:propose
+      security: [{ BearerAuth: [] }, { OAuth2: [bookings:propose] }, { OAuth2: [bookings:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RescheduleBookingRequest" }
+      responses:
+        "200": { description: Booking rescheduled }
   /api/v1/bookings/{id}/no-show:
     post:
+      tags: [Bookings]
       operationId: mark_no_show
       summary: Mark a booking as no-show
       x-scope: act
+      x-oauth-scope: bookings:write
+      security: [{ BearerAuth: [] }, { OAuth2: [bookings:write] }]
+      responses:
+        "200": { description: Booking marked no-show }
   /api/v1/tokens:
     get:
+      tags: [Developer & Admin]
       operationId: list_tokens
       summary: List agent API tokens for the host
       x-scope: read
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Personal/agent API tokens }
     post:
+      tags: [Developer & Admin]
       operationId: create_token
       summary: Create a scoped agent token (read, propose, or act)
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTokenRequest" }
+      responses:
+        "201": { description: Token created (raw_token returned once) }
   /api/v1/tokens/{id}:
     delete:
+      tags: [Developer & Admin]
       operationId: revoke_token
       summary: Revoke an agent token
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Token revoked }
   /api/v1/clients:
     get:
+      tags: [Developer & Admin]
       operationId: list_clients
       summary: List embedding product credentials
       x-scope: read
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Embedding clients }
     post:
+      tags: [Developer & Admin]
       operationId: create_client
       summary: Create a product-to-VisiCal embedding credential
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "201": { description: Embedding client created }
   /api/v1/clients/{id}:
     delete:
+      tags: [Developer & Admin]
       operationId: revoke_client
       summary: Revoke an embedding product credential
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Embedding client revoked }
   /api/v1/webhooks:
     get:
+      tags: [Webhooks]
       operationId: list_webhooks
       summary: List configured webhooks
       x-scope: read
+      x-oauth-scope: automations:read
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:read] }]
+      responses:
+        "200": { description: Registered webhook endpoints }
     post:
+      tags: [Webhooks]
       operationId: create_webhook
       summary: Register a signed webhook endpoint
       x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateWebhookRequest" }
+      responses:
+        "201": { description: Webhook endpoint created }
   /api/v1/webhooks/{id}:
     delete:
+      tags: [Webhooks]
       operationId: delete_webhook
       summary: Delete a webhook endpoint
       x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      responses:
+        "200": { description: Webhook deleted }
+  /api/v1/webhooks/{id}/test:
+    post:
+      tags: [Webhooks]
+      operationId: test_webhook
+      summary: Send a signed webhook.test ping delivery synchronously and return delivery diagnostics
+      x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      responses:
+        "200": { description: Test webhook delivery result }
   /api/v1/webhooks/{id}/deliveries:
     get:
+      tags: [Webhooks]
       operationId: list_webhook_deliveries
       summary: List recent deliveries for a webhook
       x-scope: read
+      x-oauth-scope: automations:read
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:read] }]
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum items per page
+          schema: { type: integer, minimum: 1, maximum: 200 }
+        - name: cursor
+          in: query
+          description: Opaque pagination cursor
+          schema: { type: string }
+      responses:
+        "200": { description: Webhook deliveries }
   /api/v1/webhooks/deliveries/{delivery_id}/replay:
     post:
+      tags: [Webhooks]
       operationId: replay_webhook_delivery
       summary: Replay a webhook delivery
       x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      responses:
+        "200": { description: Delivery replayed }
   /api/v1/custom-domains:
     get:
+      tags: [Developer & Admin]
       operationId: list_custom_domains
       summary: List custom booking domains
       x-scope: read
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Custom domains }
     post:
+      tags: [Developer & Admin]
       operationId: create_custom_domain
       summary: Attach a custom booking domain
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "201": { description: Custom domain added }
   /api/v1/custom-domains/{id}:
     delete:
+      tags: [Developer & Admin]
       operationId: delete_custom_domain
       summary: Remove a custom booking domain
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Custom domain removed }
+  /api/v1/calendars:
+    get:
+      tags: [Calendars]
+      operationId: list_calendars
+      summary: List all calendars (native, Google, and Microsoft) in one unified schema
+      x-scope: read
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      responses:
+        "200":
+          description: Unified list of native and synced calendars
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  calendars:
+                    type: array
+                    items: { $ref: "#/components/schemas/Calendar" }
   /api/v1/native-calendars:
     get:
+      tags: [Calendars]
       operationId: list_native_calendars
       summary: List native VisiCal calendars (auto-creating a default Personal calendar) and their secret .ics feed URLs
       x-scope: read
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      responses:
+        "200": { description: Native calendars }
     post:
+      tags: [Calendars]
       operationId: create_native_calendar
       summary: Create a native VisiCal calendar
       x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeCalendarCreateRequest" }
+      responses:
+        "201": { description: Native calendar created }
   /api/v1/native-calendars/{id}:
     patch:
+      tags: [Calendars]
       operationId: update_native_calendar
       summary: Update a native calendar's name, color, timezone, visibility, conflict checking, or rotate its .ics feed token
       x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeCalendarUpdateRequest" }
+      responses:
+        "200": { description: Native calendar updated }
     delete:
+      tags: [Calendars]
       operationId: delete_native_calendar
       summary: Delete a native calendar and its events
       x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      responses:
+        "200": { description: Native calendar deleted }
   /api/v1/events:
     get:
+      tags: [Events]
       operationId: list_events
       summary: List expanded calendar events (including RRULE occurrences) over a UTC date range
       x-scope: read
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      parameters:
+        - name: start
+          in: query
+          description: Range start (unix seconds or RFC3339)
+          schema: { type: string }
+        - name: end
+          in: query
+          description: Range end (unix seconds or RFC3339)
+          schema: { type: string }
+        - name: calendar_id
+          in: query
+          description: Optional calendar ID filter
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Maximum items per page
+          schema: { type: integer, minimum: 1, maximum: 500 }
+        - name: cursor
+          in: query
+          description: Opaque pagination cursor
+          schema: { type: string }
+      responses:
+        "200": { description: Expanded calendar events }
     post:
+      tags: [Events]
       operationId: create_event
       summary: Create a single or recurring native calendar event
       x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateEventRequest" }
+      responses:
+        "201":
+          description: Event created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarEvent" }
   /api/v1/events/{id}:
     get:
+      tags: [Events]
       operationId: get_event
       summary: Get a calendar event by ID
       x-scope: read
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      responses:
+        "200":
+          description: Calendar event
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarEvent" }
     patch:
+      tags: [Events]
       operationId: update_event
       summary: Update a calendar event or series
       x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateEventRequest" }
+      responses:
+        "200": { description: Event updated }
     delete:
+      tags: [Events]
       operationId: delete_event
       summary: Delete a calendar event (or pass occurrence_start to exclude one recurring occurrence)
       x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      parameters:
+        - name: occurrence_start
+          in: query
+          description: Optional unix timestamp to cancel a single recurring occurrence
+          schema: { type: integer, format: int64 }
+      responses:
+        "200": { description: Event deleted }
   /api/v1/events/{id}/rsvp:
     post:
+      tags: [Events]
       operationId: rsvp_event
       summary: Update RSVP status (accepted, tentative, or declined) on a calendar event
       x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RSVPEventRequest" }
+      responses:
+        "200": { description: RSVP updated }
   /api/v1/invites/lookup:
     get:
+      tags: [Invites]
       operationId: lookup_invite
       summary: Look up an existing calendar invitation by RFC 5545 UID and optional RECURRENCE-ID
       x-scope: read
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      parameters:
+        - name: uid
+          in: query
+          required: true
+          description: RFC 5545 UID of the invitation
+          schema: { type: string }
+        - name: recurrence_id
+          in: query
+          description: Optional RFC 5545 RECURRENCE-ID
+          schema: { type: string }
+      responses:
+        "200": { description: Existing invite lookup result }
   /api/v1/invites/ingest:
     post:
+      tags: [Invites]
       operationId: ingest_ics_invite
       summary: Parse an incoming RFC 5545 .ics invite and check live conflicts against all user calendars
       x-scope: read
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IngestICSRequest" }
+      responses:
+        "200": { description: Parsed invite details and conflicting intervals }
   /api/v1/invites/rsvp:
     post:
+      tags: [Invites]
       operationId: rsvp_ics_invite
       summary: RSVP to an incoming .ics invite, save it to the calendar, and return an RFC 5545 METHOD:REPLY payload
       x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RSVPICSRequest" }
+      responses:
+        "200": { description: Saved event and RFC 5545 METHOD:REPLY payload }
   /api/v1/public/feeds/{token}:
     get:
+      tags: [Public Booking]
       operationId: get_public_calendar_feed
       summary: Fetch an RFC 5545 .ics subscription feed for a native calendar using its secret feed token
       x-auth: public
+      responses:
+        "200": { description: RFC 5545 text/calendar feed }
   /api/v1/connections:
     get:
+      tags: [Calendars]
       operationId: list_connections
       summary: List connected calendar accounts and their calendars (never returns tokens)
       x-scope: read
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      responses:
+        "200": { description: Connected calendar accounts }
   /api/v1/connections/{provider}/start:
     post:
+      tags: [Developer & Admin]
       operationId: start_calendar_connect
       summary: Start Google or Microsoft calendar OAuth connect flow and return a consent URL
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Provider OAuth consent URL }
   /api/v1/connections/{provider}/callback:
     get:
+      tags: [Developer & Admin]
       operationId: finish_calendar_connect
       summary: Complete Google or Microsoft calendar OAuth callback
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: Calendar connection completed }
   /api/v1/connections/{id}:
     delete:
+      tags: [Developer & Admin]
       operationId: delete_connection
       summary: Disconnect a calendar account
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Calendar connection removed }
   /api/v1/connections/{id}/sync:
     post:
+      tags: [Developer & Admin]
       operationId: sync_connection
       summary: Refresh calendar list and reconcile active bookings against provider changes
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Sync completed }
   /api/v1/calendars/{id}:
     patch:
+      tags: [Calendars]
       operationId: update_calendar
       summary: Toggle conflict checking or set the calendar that receives bookings
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Calendar settings updated }
   /api/v1/calendar-webhooks/google:
     post:
+      tags: [Developer & Admin]
       operationId: receive_google_webhook
       summary: Receive Google Calendar push notifications to reconcile moved or deleted bookings
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: Push notification processed }
   /api/v1/calendar-webhooks/microsoft:
     post:
+      tags: [Developer & Admin]
       operationId: receive_microsoft_webhook
       summary: Receive Microsoft Graph calendar webhook validation and push notifications
       x-auth: public
+      x-internal: true
+      responses:
+        "200": { description: Push notification processed }
   /api/v1/audit:
     get:
+      tags: [Developer & Admin]
       operationId: list_audit
       summary: List audit log entries showing host, agent, and client changes
       x-scope: read
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum items per page
+          schema: { type: integer, minimum: 1, maximum: 200 }
+        - name: cursor
+          in: query
+          description: Opaque pagination cursor
+          schema: { type: string }
+      responses:
+        "200": { description: Audit log entries }
   /api/v1/audit/{id}/undo:
     post:
+      tags: [Developer & Admin]
       operationId: undo_audit
       summary: Undo a reversible config change from the audit log
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Change reverted }
   /api/v1/export:
     get:
+      tags: [Developer & Admin]
       operationId: export_data
       summary: Export all schedules, resources, event types, bookings, and webhooks as JSON
       x-scope: read
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Full JSON account export }
   /api/v1/routing-forms:
     get:
+      tags: [Routing Forms]
       operationId: list_routing_forms
       summary: List conditional intake routing forms
       x-scope: read
+      x-oauth-scope: automations:read
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:read] }]
+      responses:
+        "200": { description: Routing forms }
     post:
+      tags: [Routing Forms]
       operationId: create_routing_form
       summary: Create a conditional intake routing form with fields and rules
       x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoutingFormInput" }
+      responses:
+        "201": { description: Routing form created }
   /api/v1/routing-forms/{id}:
     get:
+      tags: [Routing Forms]
       operationId: get_routing_form
       summary: Get a routing form by ID
       x-scope: read
+      x-oauth-scope: automations:read
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:read] }]
+      responses:
+        "200": { description: Routing form }
     patch:
+      tags: [Routing Forms]
       operationId: update_routing_form
       summary: Update a routing form's fields, rules, or fallback destination
       x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoutingFormInput" }
+      responses:
+        "200": { description: Routing form updated }
     delete:
+      tags: [Routing Forms]
       operationId: delete_routing_form
       summary: Delete a routing form
       x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      responses:
+        "200": { description: Routing form deleted }
   /api/v1/routing-forms/{id}/submissions:
     get:
+      tags: [Routing Forms]
       operationId: list_routing_submissions
       summary: List recent intake submissions and matched destinations for a routing form
       x-scope: read
+      x-oauth-scope: automations:read
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:read] }]
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum items per page
+          schema: { type: integer, minimum: 1, maximum: 200 }
+        - name: cursor
+          in: query
+          description: Opaque pagination cursor
+          schema: { type: string }
+      responses:
+        "200": { description: Routing form submissions }
   /api/v1/public/routing/{owner_slug}/{form_slug}:
     get:
+      tags: [Routing Forms]
       operationId: get_public_routing_form
       summary: Fetch a public routing form's questions and host branding
       x-auth: public
+      responses:
+        "200": { description: Public routing form }
   /api/v1/public/routing/{owner_slug}/{form_slug}/submit:
     post:
+      tags: [Routing Forms]
       operationId: submit_public_routing_form
       summary: Submit intake answers and resolve the conditional routing destination
       x-auth: public
+      responses:
+        "200": { description: Evaluated routing destination }
   /api/v1/workflows:
     get:
+      tags: [Workflows & SMS]
       operationId: list_workflows
       summary: List booking lifecycle workflow automations
       x-scope: read
+      x-oauth-scope: automations:read
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:read] }]
+      responses:
+        "200": { description: Workflows }
     post:
+      tags: [Workflows & SMS]
       operationId: create_workflow
       summary: Create a workflow automation (email, SMS, or webhook on booking triggers)
       x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkflowInput" }
+      responses:
+        "201": { description: Workflow created }
   /api/v1/workflows/{id}:
     patch:
+      tags: [Workflows & SMS]
       operationId: update_workflow
       summary: Update or toggle a workflow automation
       x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkflowInput" }
+      responses:
+        "200": { description: Workflow updated }
     delete:
+      tags: [Workflows & SMS]
       operationId: delete_workflow
       summary: Delete a workflow automation
       x-scope: act
+      x-oauth-scope: automations:write
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:write] }]
+      responses:
+        "200": { description: Workflow deleted }
   /api/v1/workflow-runs:
     get:
+      tags: [Workflows & SMS]
       operationId: list_workflow_runs
       summary: List recent and scheduled workflow execution runs
       x-scope: read
+      x-oauth-scope: automations:read
+      security: [{ BearerAuth: [] }, { OAuth2: [automations:read] }]
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum items per page
+          schema: { type: integer, minimum: 1, maximum: 200 }
+        - name: cursor
+          in: query
+          description: Opaque pagination cursor
+          schema: { type: string }
+      responses:
+        "200": { description: Workflow execution runs }
   /api/v1/sms-settings:
     get:
+      tags: [Workflows & SMS]
       operationId: get_sms_settings
       summary: View Twilio BYO SMS configuration and hosted monthly SMS allowance usage
       x-scope: read
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: SMS settings }
     put:
+      tags: [Workflows & SMS]
       operationId: update_sms_settings
       summary: Save encrypted BYO Twilio credentials and host SMS phone number
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: SMS settings saved }
   /api/v1/sms-settings/test:
     post:
+      tags: [Workflows & SMS]
       operationId: send_test_sms
       summary: Send a test SMS using configured BYO Twilio or hosted allowance
       x-scope: act
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: Test SMS sent }

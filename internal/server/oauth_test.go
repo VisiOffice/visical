@@ -911,3 +911,118 @@ func TestOAuthProductionRejectsLocalhostAndRateLimits(t *testing.T) {
 		t.Fatalf("third request should hit per-client rate limit (429), got %d %+v", r3.StatusCode, out3)
 	}
 }
+
+func TestOAuthPublicAPIScopes(t *testing.T) {
+	env := newOAuthTestEnv(t, false)
+	defer env.stop()
+
+	// Register a full-scope third-party OAuth client.
+	env.clientID = "vco_public_api_test"
+	env.clientSec = "vcs_public_api_secret_0123456789abcdef"
+	cli := &store.OAuthClient{
+		ClientID:         env.clientID,
+		ClientSecretHash: auth.HashToken(env.clientSec),
+		Name:             "CRM Sync",
+		RedirectURIs:     []string{env.redirectURI},
+		AllowedScopes:    strings.Join(store.AllOAuthScopes(), " "),
+	}
+	if err := env.st.CreateOAuthClient(env.ctx, cli); err != nil {
+		t.Fatalf("CreateOAuthClient: %v", err)
+	}
+
+	// Verify discovery metadata advertises all scopes.
+	discResp, err := http.Get(env.ts.URL + "/.well-known/oauth-authorization-server")
+	if err != nil || discResp.StatusCode != http.StatusOK {
+		t.Fatalf("discovery failed: err=%v resp=%v", err, discResp)
+	}
+	var disc map[string]any
+	_ = json.NewDecoder(discResp.Body).Decode(&disc)
+	discResp.Body.Close()
+	scopesAny, _ := disc["scopes_supported"].([]any)
+	if len(scopesAny) != len(store.AllOAuthScopes()) {
+		t.Fatalf("expected %d scopes_supported, got %v", len(store.AllOAuthScopes()), scopesAny)
+	}
+
+	// Authorize with scheduling:read + bookings:read + bookings:propose + automations:read (no write scopes).
+	verifier := "public-api-scopes-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
+	code, shown, _ := env.authorizeAndApprove("scheduling:read bookings:read bookings:propose automations:read", "st-pub1", verifier)
+	if !shown || code == "" {
+		t.Fatalf("expected consent and code")
+	}
+	tokResp, tokOut := env.exchangeCode(code, verifier)
+	if tokResp.StatusCode != http.StatusOK {
+		t.Fatalf("exchange failed: %d %+v", tokResp.StatusCode, tokOut)
+	}
+	at := tokOut["access_token"].(string)
+
+	// Allowed: GET schedules, event-types, bookings, routing-forms, workflows, webhooks.
+	for _, path := range []string{"/api/v1/schedules", "/api/v1/event-types", "/api/v1/bookings", "/api/v1/routing-forms", "/api/v1/workflows", "/api/v1/webhooks"} {
+		resp, body := env.apiCall(http.MethodGet, path, at, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s should succeed with granted read scope, got %d %+v", path, resp.StatusCode, body)
+		}
+	}
+
+	// Forbidden: calendar:read not granted, scheduling:write not granted, admin endpoints always forbidden.
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/events"},
+		{http.MethodPost, "/api/v1/schedules"},
+		{http.MethodPost, "/api/v1/webhooks"},
+		{http.MethodGet, "/api/v1/tokens"},
+		{http.MethodGet, "/api/v1/oauth/grants"},
+		{http.MethodGet, "/api/v1/sms-settings"},
+	} {
+		resp, body := env.apiCall(tc.method, tc.path, at, map[string]any{})
+		if resp.StatusCode != http.StatusForbidden || body["error"] != "insufficient_scope" {
+			t.Fatalf("%s %s must return 403 insufficient_scope, got %d %+v", tc.method, tc.path, resp.StatusCode, body)
+		}
+	}
+
+	// bookings:propose creates a pending_approval booking, not confirmed!
+	respET, etOut := env.apiCall(http.MethodGet, "/api/v1/event-types", at, nil)
+	if respET.StatusCode != http.StatusOK {
+		t.Fatalf("list event types: %d", respET.StatusCode)
+	}
+	ets := etOut["event_types"].([]any)
+	etID := ets[0].(map[string]any)["id"].(string)
+
+	// Pick Tuesday 2026-07-07 14:00 UTC (weekday inside default 9-17 UTC schedule).
+	startUTC := time.Date(2026, 7, 7, 14, 0, 0, 0, time.UTC).Unix()
+	propResp, propOut := env.apiCall(http.MethodPost, "/api/v1/bookings", at, map[string]any{
+		"event_type_id":    etID,
+		"start_utc":        startUTC,
+		"invitee_name":     "Pat",
+		"invitee_email":    "pat@example.com",
+		"invitee_timezone": "UTC",
+	})
+	if propResp.StatusCode != http.StatusCreated || propOut["status"] != store.BookingPendingApproval {
+		t.Fatalf("bookings:propose must create pending_approval booking, got %d %+v", propResp.StatusCode, propOut)
+	}
+	bookingID := propOut["id"].(string)
+
+	// Approving requires bookings:write (denied with bookings:propose only).
+	appDenied, appBody := env.apiCall(http.MethodPost, "/api/v1/bookings/"+bookingID+"/approve", at, nil)
+	if appDenied.StatusCode != http.StatusForbidden || appBody["error"] != "insufficient_scope" {
+		t.Fatalf("approve must require bookings:write, got %d %+v", appDenied.StatusCode, appBody)
+	}
+
+	// Re-authorize with bookings:write (consent shown for incremental scope) and approve!
+	verifier2 := "public-api-write-verifier-0123456789abcdefghijklmnopqrstuvwxyz"
+	code2, shown2, _ := env.authorizeAndApprove("bookings:write", "st-pub2", verifier2)
+	if !shown2 || code2 == "" {
+		t.Fatalf("expected consent when requesting additional bookings:write scope")
+	}
+	tokResp2, tokOut2 := env.exchangeCode(code2, verifier2)
+	if tokResp2.StatusCode != http.StatusOK {
+		t.Fatalf("exchange2 failed: %d %+v", tokResp2.StatusCode, tokOut2)
+	}
+	atWrite := tokOut2["access_token"].(string)
+
+	appOK, appOKBody := env.apiCall(http.MethodPost, "/api/v1/bookings/"+bookingID+"/approve", atWrite, nil)
+	if appOK.StatusCode != http.StatusOK || appOKBody["status"] != store.BookingConfirmed {
+		t.Fatalf("approve with bookings:write failed: %d %+v", appOK.StatusCode, appOKBody)
+	}
+}

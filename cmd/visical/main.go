@@ -218,6 +218,7 @@ func runServe(args []string) {
 			case <-remTick.C:
 				_, _ = notifySvc.SendDueReminders(ctx)
 				_, _ = srv.ProcessDueWorkflowRuns(ctx)
+				_, _ = srv.ProcessDueWebhookDeliveries(ctx)
 			case <-calTick.C:
 				_, _ = calSvc.ReconcileAll(ctx)
 			}
@@ -288,8 +289,8 @@ func runOAuthClient(args []string) {
 			}
 		}
 		for _, sc := range strings.Fields(*scopes) {
-			if sc != store.OAuthScopeCalendarRead && sc != store.OAuthScopeCalendarWrite {
-				log.Fatalf("unsupported scope %q (allowed: %s, %s)", sc, store.OAuthScopeCalendarRead, store.OAuthScopeCalendarWrite)
+			if !store.IsValidOAuthScope(sc) {
+				log.Fatalf("unsupported scope %q (allowed: %s)", sc, strings.Join(store.AllOAuthScopes(), ", "))
 			}
 		}
 

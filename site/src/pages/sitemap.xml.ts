@@ -5,6 +5,7 @@ export const GET: APIRoute = () => {
   const today = new Date().toISOString().slice(0, 10);
   const urls = [
     { loc: 'https://visical.app/', priority: '1.0' },
+    { loc: 'https://visical.app/docs', priority: '0.9' },
     { loc: 'https://visical.app/self-host', priority: '0.9' },
     { loc: 'https://visical.app/compare', priority: '0.8' },
     ...comparisons.map((c) => ({

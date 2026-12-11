@@ -100,6 +100,62 @@ func (s *Server) allBusyIntervals(ctx context.Context, ownerType, ownerID string
 	return out, nil
 }
 
+func (s *Server) handleListCalendars(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	if _, err := s.store.EnsureDefaultNativeCalendar(r.Context(), p.Account.ID, p.Account.Timezone); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	nativeCals, err := s.store.ListNativeCalendars(r.Context(), p.Account.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	conns, err := s.store.ListConnections(r.Context(), p.Account.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	items := make([]map[string]any, 0, len(nativeCals)+len(conns)*2)
+	for _, c := range nativeCals {
+		items = append(items, map[string]any{
+			"id":              c.ID,
+			"source":          "native",
+			"provider":        "native",
+			"account_email":   p.Account.Email,
+			"name":            c.Name,
+			"color":           c.Color,
+			"timezone":        c.Timezone,
+			"is_default":      c.IsDefault,
+			"visible":         c.Visible,
+			"check_conflicts": c.CheckConflicts,
+			"write_bookings":  false,
+			"feed_url":        fmt.Sprintf("%s/api/v1/public/feeds/%s.ics", s.cfg.PublicURL, c.FeedToken),
+			"created_at":      c.CreatedAt,
+			"updated_at":      c.UpdatedAt,
+		})
+	}
+	for _, conn := range conns {
+		for _, c := range conn.Calendars {
+			items = append(items, map[string]any{
+				"id":              c.ID,
+				"source":          conn.Provider,
+				"provider":        conn.Provider,
+				"connection_id":   conn.ID,
+				"external_id":     c.ExternalID,
+				"account_email":   conn.ProviderEmail,
+				"name":            c.Name,
+				"visible":         true,
+				"check_conflicts": c.CheckConflicts,
+				"write_bookings":  c.WriteBookings,
+				"created_at":      c.CreatedAt,
+				"updated_at":      c.UpdatedAt,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"calendars": items})
+}
+
 func (s *Server) handleListNativeCalendars(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	if _, err := s.store.EnsureDefaultNativeCalendar(r.Context(), p.Account.ID, p.Account.Timezone); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -442,11 +498,22 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request, p *aut
 		return expanded[i].EndUTC < expanded[j].EndUTC
 	})
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	limit, offset, paginated, perr := parsePagination(r, 100, 500)
+	if perr != "" {
+		writeErr(w, http.StatusBadRequest, perr)
+		return
+	}
+	page, nextCursor, hasMore := paginateSlice(expanded, limit, offset, paginated)
+	resp := map[string]any{
 		"start_utc": rangeStart.Unix(),
 		"end_utc":   rangeEnd.Unix(),
-		"events":    expanded,
-	})
+		"events":    page,
+		"has_more":  hasMore,
+	}
+	if nextCursor != "" {
+		resp["next_cursor"] = nextCursor
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func validateEventAttendees(raw []store.EventAttendee) ([]store.EventAttendee, error) {
@@ -603,6 +670,7 @@ func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request, p *au
 			writeErr(w, http.StatusBadGateway, "failed to create event on connected calendar: "+err.Error())
 			return
 		}
+		s.dispatchWebhookEvent(r.Context(), store.OwnerAccount, p.Account.ID, "event.created", ev)
 		writeJSON(w, http.StatusCreated, ev)
 		return
 	}
@@ -610,6 +678,7 @@ func (s *Server) handleCreateEvent(w http.ResponseWriter, r *http.Request, p *au
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.dispatchWebhookEvent(r.Context(), store.OwnerAccount, p.Account.ID, "event.created", ev)
 	writeJSON(w, http.StatusCreated, ev)
 }
 
@@ -762,6 +831,7 @@ func (s *Server) handleUpdateEvent(w http.ResponseWriter, r *http.Request, p *au
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.dispatchWebhookEvent(r.Context(), store.OwnerAccount, p.Account.ID, "event.updated", ev)
 	writeJSON(w, http.StatusOK, ev)
 }
 
@@ -805,6 +875,7 @@ func (s *Server) handleDeleteEvent(w http.ResponseWriter, r *http.Request, p *au
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.dispatchWebhookEvent(r.Context(), store.OwnerAccount, p.Account.ID, "event.deleted", ev)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
@@ -842,6 +913,7 @@ func (s *Server) handleRSVPEvent(w http.ResponseWriter, r *http.Request, p *auth
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.dispatchWebhookEvent(r.Context(), store.OwnerAccount, p.Account.ID, "event.updated", ev)
 	writeJSON(w, http.StatusOK, ev)
 }
 

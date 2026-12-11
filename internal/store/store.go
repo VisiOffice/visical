@@ -495,10 +495,12 @@ type Store interface {
 
 	// Webhooks & custom domains
 	CreateWebhook(ctx context.Context, wh *Webhook, actor Actor) error
+	GetWebhookByID(ctx context.Context, id string) (*Webhook, error)
 	ListWebhooks(ctx context.Context, ownerType, ownerID string) ([]Webhook, error)
 	DeleteWebhook(ctx context.Context, id string, actor Actor) error
 	RecordWebhookDelivery(ctx context.Context, d *WebhookDelivery) error
 	ListWebhookDeliveries(ctx context.Context, webhookID string) ([]WebhookDelivery, error)
+	ListDueWebhookDeliveries(ctx context.Context, nowUTC int64, limit int) ([]WebhookDelivery, error)
 	GetWebhookDeliveryByID(ctx context.Context, id string) (*WebhookDelivery, error)
 
 	CreateCustomDomain(ctx context.Context, cd *CustomDomain, actor Actor) error

@@ -17,9 +17,43 @@ var (
 )
 
 const (
-	OAuthScopeCalendarRead  = "calendar:read"
-	OAuthScopeCalendarWrite = "calendar:write"
+	OAuthScopeProfileRead      = "profile:read"
+	OAuthScopeCalendarRead     = "calendar:read"
+	OAuthScopeCalendarWrite    = "calendar:write"
+	OAuthScopeBookingsRead     = "bookings:read"
+	OAuthScopeBookingsPropose  = "bookings:propose"
+	OAuthScopeBookingsWrite    = "bookings:write"
+	OAuthScopeSchedulingRead   = "scheduling:read"
+	OAuthScopeSchedulingWrite  = "scheduling:write"
+	OAuthScopeAutomationsRead  = "automations:read"
+	OAuthScopeAutomationsWrite = "automations:write"
 )
+
+// AllOAuthScopes returns the canonical sorted list of supported OAuth 2.0 scopes.
+func AllOAuthScopes() []string {
+	return []string{
+		OAuthScopeAutomationsRead,
+		OAuthScopeAutomationsWrite,
+		OAuthScopeBookingsPropose,
+		OAuthScopeBookingsRead,
+		OAuthScopeBookingsWrite,
+		OAuthScopeCalendarRead,
+		OAuthScopeCalendarWrite,
+		OAuthScopeProfileRead,
+		OAuthScopeSchedulingRead,
+		OAuthScopeSchedulingWrite,
+	}
+}
+
+// IsValidOAuthScope reports whether scope is one of VisiCal's supported OAuth 2.0 scopes.
+func IsValidOAuthScope(scope string) bool {
+	for _, s := range AllOAuthScopes() {
+		if s == scope {
+			return true
+		}
+	}
+	return false
+}
 
 type OAuthClient struct {
 	ID               string   `json:"id"`

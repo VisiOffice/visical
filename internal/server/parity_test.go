@@ -82,4 +82,16 @@ func TestAPICLIMCPParity(t *testing.T) {
 			t.Errorf("operation %q has no MCP tool", op.OperationID)
 		}
 	}
+
+	// Verify MCP emits typed JSON schema properties from api/openapi.yaml.
+	for _, tool := range tools {
+		if tool.Name == "create_event" {
+			props, _ := tool.InputSchema["properties"].(map[string]any)
+			bodySchema, _ := props["body"].(map[string]any)
+			bodyProps, _ := bodySchema["properties"].(map[string]any)
+			if bodyProps == nil || bodyProps["title"] == nil || bodyProps["start_utc"] == nil {
+				t.Errorf("expected typed MCP body schema for create_event, got %+v", bodySchema)
+			}
+		}
+	}
 }

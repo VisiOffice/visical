@@ -49,16 +49,24 @@ Response (`200 OK`):
 
 ## 3. Scopes
 
-Only two scopes exist:
+VisiCal exposes fine-grained, least-privilege scopes per resource domain:
 
 | Scope | Grants access to |
 |---|---|
+| `profile:read` | Read the authenticated host's profile (`GET /api/v1/me`). |
 | `calendar:read` | Read calendars, events (recurrences expanded), invitation status lookups & conflict checks, free slot calculation, and slot text formatting (`slots:format` is folded into `calendar:read`). |
-| `calendar:write` | Create, update, and delete calendar events, and RSVP to invitations or events. |
+| `calendar:write` | Create, update, and delete native calendars and calendar events, and RSVP to invitations or events. |
+| `bookings:read` | Read bookings and attendee details. |
+| `bookings:propose` | Create `pending_approval` bookings for host review and reschedule bookings. |
+| `bookings:write` | Create confirmed bookings (implies `bookings:propose`), approve, decline, cancel, reschedule, and mark no-shows. |
+| `scheduling:read` | Read availability schedules, event types, single-use links, and bookable resources. |
+| `scheduling:write` | Create, update, and delete availability schedules, event types, single-use links, and bookable resources. |
+| `automations:read` | Read routing forms, routing submissions, workflows, workflow runs, webhooks, and webhook deliveries. |
+| `automations:write` | Create, update, and delete routing forms, workflows, and webhooks, and replay webhook deliveries. |
 
-In addition, **`GET /api/v1/me`** is allowed by any valid OAuth access token (regardless of whether it holds `calendar:read`, `calendar:write`, or both) so clients can display `"Connected as <name> (<email>)"`.
+In addition, **`GET /api/v1/me`** is allowed by any valid OAuth access token (regardless of granted scopes) so clients can display `"Connected as <name> (<email>)"`.
 
-Bookings, schedules, routing forms, workflows, webhooks, settings mutations, and Connected Apps management are **not** accessible to OAuth tokens (`403 insufficient_scope`).
+Account-administration endpoints (Connected Apps `/api/v1/oauth/grants`, personal API tokens `/api/v1/tokens`, embed clients `/api/v1/clients`, custom domains, SMS credentials, calendar provider OAuth connections, audit/export, and account profile mutations) are **never** accessible to OAuth tokens (`403 insufficient_scope`).
 
 Visi Mail requests: `calendar:read calendar:write`.
 

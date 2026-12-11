@@ -1,0 +1,291 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+const scopes = [
+  { name: 'profile:read', desc: 'Read the authenticated host profile (GET /api/v1/me).' },
+  { name: 'calendar:read', desc: 'List unified/native calendars, expanded events, invites, free slots, and format email snippets.' },
+  { name: 'calendar:write', desc: 'Create, update, and delete native calendars and events, and RSVP to invitations.' },
+  { name: 'bookings:read', desc: 'List and inspect bookings and attendee details.' },
+  { name: 'bookings:propose', desc: 'Propose pending_approval bookings for host review and reschedule bookings.' },
+  { name: 'bookings:write', desc: 'Create confirmed bookings (implies bookings:propose), approve, decline, cancel, reschedule, and mark no-shows.' },
+  { name: 'scheduling:read', desc: 'Read availability schedules, event types, single-use links, and bookable resources.' },
+  { name: 'scheduling:write', desc: 'Create, update, and delete schedules, event types, single-use links, and resources.' },
+  { name: 'automations:read', desc: 'Read routing forms, submissions, workflows, workflow runs, webhooks, and delivery logs.' },
+  { name: 'automations:write', desc: 'Create, update, and delete routing forms, workflows, and webhooks, send test pings, and replay deliveries.' },
+];
+
+const webhookEvents = [
+  'booking.created',
+  'booking.approved',
+  'booking.declined',
+  'booking.rescheduled',
+  'booking.cancelled',
+  'booking.no_show',
+  'event.created',
+  'event.updated',
+  'event.deleted',
+  'routing_form.submitted',
+  'webhook.test',
+];
+---
+
+<BaseLayout
+  title="VisiCal API Docs — REST, OAuth 2.0, Webhooks, CLI & MCP"
+  description="Public REST API reference for VisiCal: OAuth 2.0 + PKCE with fine-grained scopes, unified calendars & events, booking automation, HMAC-SHA256 webhooks, idempotency, cursor pagination, CLI, and MCP."
+>
+  <!-- HEADER -->
+  <section class="section pt-28 md:pt-36 pb-10">
+    <div class="container-wide">
+      <div class="max-w-3xl">
+        <a href="/" class="inline-flex items-center gap-1.5 text-xs font-mono text-teal-500 dark:text-teal-400 hover:underline">
+          ← Back to visical.app
+        </a>
+        <h1 class="mt-4 text-4xl sm:text-5xl font-extrabold tracking-tight text-balance text-slate-900 dark:text-white leading-[1.08]">
+          VisiCal Public API
+        </h1>
+        <p class="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
+          One OpenAPI 3.1 contract powering the web app, <code class="font-mono text-sm">visical cli</code>, <code class="font-mono text-sm">visical mcp</code>, and third-party OAuth 2.0 integrations.
+        </p>
+
+        <div class="mt-7 flex flex-wrap gap-3">
+          <a href="#interactive-reference" class="btn btn-primary">Interactive API Explorer</a>
+          <a href="/openapi.yaml" class="btn btn-secondary">Download openapi.yaml</a>
+          <a href="https://app.visical.app" class="btn btn-secondary">Open Developers Portal</a>
+        </div>
+      </div>
+
+      <!-- Quick facts -->
+      <div class="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs font-mono">
+        <div class="surface-card p-4">
+          <div class="text-slate-400 uppercase tracking-wider text-[10px]">Base URL</div>
+          <div class="mt-1 text-teal-600 dark:text-teal-400 font-semibold">https://api.visical.app/api/v1</div>
+        </div>
+        <div class="surface-card p-4">
+          <div class="text-slate-400 uppercase tracking-wider text-[10px]">OAuth 2.0 Discovery</div>
+          <div class="mt-1 text-sky-600 dark:text-sky-400 font-semibold">/.well-known/oauth-authorization-server</div>
+        </div>
+        <div class="surface-card p-4">
+          <div class="text-slate-400 uppercase tracking-wider text-[10px]">TypeScript Client</div>
+          <div class="mt-1 text-violet-600 dark:text-violet-400 font-semibold">@visioffice/visical-client (Apache-2.0)</div>
+        </div>
+        <div class="surface-card p-4">
+          <div class="text-slate-400 uppercase tracking-wider text-[10px]">Contract</div>
+          <div class="mt-1 text-slate-800 dark:text-slate-200 font-semibold">OpenAPI 3.1 · CLI · MCP Parity</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- AUTHENTICATION & SCOPES -->
+  <section id="auth" class="section pt-8 border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide space-y-8">
+      <div class="max-w-2xl">
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Authentication</span>
+        <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          OAuth 2.0 + PKCE or Scoped Personal Tokens
+        </h2>
+        <p class="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400">
+          Use <strong>OAuth 2.0 (Authorization Code + PKCE S256)</strong> for multi-user third-party apps, or a personal/agent Bearer token (<code class="font-mono text-xs">vcal_...</code>) for scripts, CLI, and MCP agents.
+        </p>
+      </div>
+
+      <div class="grid lg:grid-cols-2 gap-6">
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500 flex justify-between">
+            <span>Quickstart (curl)</span>
+            <span class="text-teal-500">Bearer token</span>
+          </div>
+          <pre class="p-4 text-xs font-mono text-teal-300 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`# List unified calendars (native + Google + Microsoft)
+curl -H "Authorization: Bearer vcal_..." \\
+  https://api.visical.app/api/v1/calendars
+
+# Create a calendar event with Idempotency-Key
+curl -X POST https://api.visical.app/api/v1/events \\
+  -H "Authorization: Bearer vcal_..." \\
+  -H "Content-Type: application/json" \\
+  -H "Idempotency-Key: req-evt-001" \\
+  -d '{
+    "title": "Architecture Review",
+    "start_utc": 1783778400,
+    "end_utc": 1783780200
+  }'`}</code></pre>
+        </div>
+
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500 flex justify-between">
+            <span>Typed TypeScript SDK (@visioffice/visical-client)</span>
+            <span class="text-sky-400">Apache-2.0</span>
+          </div>
+          <pre class="p-4 text-xs font-mono text-sky-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`import { VisiCalClient } from "@visioffice/visical-client";
+
+const client = new VisiCalClient({
+  baseUrl: "https://api.visical.app",
+  token: process.env.VISICAL_TOKEN!,
+});
+
+const { calendars } = await client.listCalendars();
+const page = await client.listBookings({ status: "confirmed", limit: 25 });
+const booking = await client.createBooking(
+  {
+    event_type_id: "evt_30min",
+    start_utc: 1783778400,
+    invitee_name: "Jamie Chen",
+    invitee_email: "jamie@acme.co",
+  },
+  { idempotencyKey: "bk-jamie-001" },
+);`}</code></pre>
+        </div>
+      </div>
+
+      <!-- Scopes table -->
+      <div class="surface-card p-0 overflow-hidden">
+        <div class="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <span class="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">OAuth 2.0 Scopes</span>
+          <span class="text-[11px] font-mono text-teal-500">PKCE S256 · Rotating refresh tokens (10s grace)</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <tbody class="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+              {scopes.map((s) => (
+                <tr>
+                  <td class="py-3 px-5 font-mono text-teal-600 dark:text-teal-300 whitespace-nowrap font-medium">{s.name}</td>
+                  <td class="py-3 px-5 text-slate-600 dark:text-slate-300">{s.desc}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONVENTIONS: ERRORS, PAGINATION, IDEMPOTENCY, RATE LIMITS -->
+  <section id="conventions" class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide">
+      <div class="max-w-2xl">
+        <span class="text-xs font-mono uppercase tracking-wider text-violet-400">Production Conventions</span>
+        <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Errors, pagination, idempotency &amp; rate limits
+        </h2>
+      </div>
+
+      <div class="mt-8 grid md:grid-cols-2 gap-6">
+        <div class="surface-card space-y-2">
+          <h3 class="text-base font-semibold text-slate-900 dark:text-white">Structured Errors &amp; Request IDs</h3>
+          <p class="text-sm text-slate-600 dark:text-slate-400">
+            Every response includes <code class="font-mono text-xs">X-Request-Id</code> (or echoes yours). Errors return a stable machine-readable <code class="font-mono text-xs">error_code</code> alongside <code class="font-mono text-xs">error</code> and <code class="font-mono text-xs">request_id</code>:
+          </p>
+          <pre class="rounded-lg bg-slate-950 p-3 text-xs font-mono text-slate-200 overflow-x-auto"><code>{`{
+  "error": "slot already booked",
+  "error_code": "slot_unavailable",
+  "request_id": "req_a1b2c3d4e5f6"
+}`}</code></pre>
+        </div>
+
+        <div class="surface-card space-y-2">
+          <h3 class="text-base font-semibold text-slate-900 dark:text-white">Cursor Pagination</h3>
+          <p class="text-sm text-slate-600 dark:text-slate-400">
+            List endpoints (<code class="font-mono text-xs">/events</code>, <code class="font-mono text-xs">/bookings</code>, <code class="font-mono text-xs">/audit</code>, <code class="font-mono text-xs">/workflow-runs</code>, <code class="font-mono text-xs">/deliveries</code>, <code class="font-mono text-xs">/submissions</code>) accept <code class="font-mono text-xs">limit</code> and <code class="font-mono text-xs">cursor</code> and return <code class="font-mono text-xs">next_cursor</code> and <code class="font-mono text-xs">has_more</code>.
+          </p>
+          <pre class="rounded-lg bg-slate-950 p-3 text-xs font-mono text-teal-300 overflow-x-auto"><code>{`GET /api/v1/bookings?limit=25&cursor=eyJvIjoyNX0
+→ { "bookings": [...], "has_more": true, "next_cursor": "eyJvIjo1MH0" }`}</code></pre>
+        </div>
+
+        <div class="surface-card space-y-2">
+          <h3 class="text-base font-semibold text-slate-900 dark:text-white">Idempotency Keys (24h TTL)</h3>
+          <p class="text-sm text-slate-600 dark:text-slate-400">
+            Pass <code class="font-mono text-xs">Idempotency-Key</code> on mutating booking, event, and routing-submission <code class="font-mono text-xs">POST</code> calls. Identical retries replay the original response with <code class="font-mono text-xs">Idempotent-Replayed: true</code>; reusing a key with a different payload returns <code class="font-mono text-xs">409 idempotency_conflict</code>.
+          </p>
+        </div>
+
+        <div class="surface-card space-y-2">
+          <h3 class="text-base font-semibold text-slate-900 dark:text-white">Rate Limiting</h3>
+          <p class="text-sm text-slate-600 dark:text-slate-400">
+            Every <code class="font-mono text-xs">/api/v1/*</code> response includes <code class="font-mono text-xs">X-RateLimit-Limit</code>, <code class="font-mono text-xs">X-RateLimit-Remaining</code>, and <code class="font-mono text-xs">X-RateLimit-Reset</code>. Exceeding the window returns <code class="font-mono text-xs">429 rate_limited</code> with <code class="font-mono text-xs">Retry-After</code>.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- WEBHOOKS -->
+  <section id="webhooks" class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide space-y-6">
+      <div class="max-w-2xl">
+        <span class="text-xs font-mono uppercase tracking-wider text-teal-400">Signed Webhooks</span>
+        <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          HMAC-SHA256 verification &amp; exponential retries
+        </h2>
+        <p class="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400">
+          Failed deliveries retry automatically with exponential backoff (1m → 5m → 15m → 1h → 6h), and every endpoint supports synchronous test pings via <code class="font-mono text-xs">POST /api/v1/webhooks/&#123;id&#125;/test</code>.
+        </p>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        {webhookEvents.map((ev) => (
+          <span class="badge-pill text-[11px]">{ev}</span>
+        ))}
+      </div>
+
+      <div class="grid lg:grid-cols-2 gap-6">
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500">
+            Verify X-VisiCal-Signature (TypeScript / Edge)
+          </div>
+          <pre class="p-4 text-xs font-mono text-slate-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`import { verifyWebhookSignature } from "@visioffice/visical-client";
+
+const ok = await verifyWebhookSignature({
+  secret: process.env.VISICAL_WEBHOOK_SECRET!,
+  header: req.headers.get("x-visical-signature") || "",
+  payload: rawBodyString,
+  toleranceSec: 300, // 5-minute replay window
+});
+if (!ok) return new Response("Invalid signature", { status: 401 });`}</code></pre>
+        </div>
+
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500">
+            Verify X-VisiCal-Signature (Go)
+          </div>
+          <pre class="p-4 text-xs font-mono text-teal-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`// Header format: t=<unix>,v1=<hex(hmac_sha256(secret, "<unix>." + rawBody))>
+mac := hmac.New(sha256.New, []byte(secret))
+mac.Write([]byte(timestamp + "."))
+mac.Write(rawBody)
+expected := hex.EncodeToString(mac.Sum(nil))
+valid := subtle.ConstantTimeCompare([]byte(sigV1), []byte(expected)) == 1`}</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- INTERACTIVE OPENAPI EXPLORER -->
+  <section id="interactive-reference" class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide space-y-4">
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <span class="text-xs font-mono uppercase tracking-wider text-teal-400">OpenAPI 3.1 Reference</span>
+          <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Interactive API Explorer
+          </h2>
+        </div>
+        <a href="/openapi.yaml" class="btn btn-secondary text-xs">
+          Raw /openapi.yaml →
+        </a>
+      </div>
+
+      <div class="surface-card p-0 overflow-hidden min-h-[680px]">
+        <script
+          id="api-reference"
+          data-url="/openapi.yaml"
+          data-configuration='{"theme":"kepler","hideDownloadButton":false}'
+        ></script>
+        <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference" defer></script>
+        <noscript>
+          <div class="p-6 text-sm text-slate-600 dark:text-slate-400">
+            JavaScript is required for the interactive explorer. You can inspect the complete spec directly at <a href="/openapi.yaml" class="text-teal-400 underline">/openapi.yaml</a>.
+          </div>
+        </noscript>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

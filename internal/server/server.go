@@ -53,6 +53,8 @@ type Server struct {
 	webhookHTTPClient *http.Client
 	nowFunc           func() time.Time
 	oauthLimiter      *oauthRateLimiter
+	apiLimiter        *apiRateLimiter
+	idempotency       *idempotencyStore
 }
 
 func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *Server {
@@ -71,6 +73,8 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 		mux:          http.NewServeMux(),
 		nowFunc:      func() time.Time { return time.Now().UTC() },
 		oauthLimiter: newOAuthRateLimiter(oauthDefaultRateMax, oauthDefaultRateWindow),
+		apiLimiter:   newAPIRateLimiter(apiDefaultRateLimit, apiDefaultRateWindow),
+		idempotency:  newIdempotencyStore(),
 	}
 	if s.cal != nil {
 		s.cal.SetOnBookingChanged(func(ctx context.Context, eventType string, b *store.Booking) {
@@ -107,10 +111,20 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 		_, _ = w.Write([]byte("ok\n"))
 	})
 
-	// Serve OpenAPI spec at /openapi.yaml for tooling & self-hosters.
+	// Serve OpenAPI spec at /openapi.yaml (public routes by default; pass ?include_internal=1 for full spec).
 	s.mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
-		_, _ = w.Write(api.OpenAPIYAML)
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if r.URL.Query().Get("include_internal") == "1" {
+			_, _ = w.Write(api.OpenAPIYAML)
+			return
+		}
+		pub, err := api.PublicOpenAPIYAML()
+		if err != nil {
+			_, _ = w.Write(api.OpenAPIYAML)
+			return
+		}
+		_, _ = w.Write(pub)
 	})
 
 	// Optional static web UI fallback (SPA).
@@ -123,17 +137,39 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqID := sanitizeRequestID(r.Header.Get("X-Request-Id"))
+		if reqID == "" {
+			reqID = newRequestID()
+		}
+		w.Header().Set("X-Request-Id", reqID)
+
 		// CORS for public booking & embed endpoints so <Booking> works on any site.
 		if strings.HasPrefix(r.URL.Path, "/api/v1/public/") {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Request-Id")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
 		}
-		s.mux.ServeHTTP(w, r)
+
+		// Per-principal / per-IP sliding-window rate limit on /api/v1/* routes.
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") && r.URL.Path != "/api/v1/health" && s.apiLimiter != nil {
+			allowed, limit, remaining, resetUnix, retryAfter := s.apiLimiter.check(apiRateBucketKey(r), s.nowFunc())
+			if limit > 0 {
+				w.Header().Set("X-RateLimit-Limit", strconv.Itoa(limit))
+				w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+				w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(resetUnix, 10))
+			}
+			if !allowed {
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				writeErrCode(w, http.StatusTooManyRequests, "rate_limited", "rate limit exceeded; retry after "+strconv.Itoa(retryAfter)+"s")
+				return
+			}
+		}
+
+		s.serveWithIdempotency(w, r, s.mux)
 	})
 }
 
@@ -253,28 +289,28 @@ func (s *Server) registerAPIRoutes() {
 	s.handleAuthed("DELETE", "/api/v1/oauth/grants/{id}", store.ScopeAct, s.handleRevokeOAuthGrant)
 
 	// Schedules
-	s.handleAuthed("GET", "/api/v1/schedules", store.ScopeRead, s.handleListSchedules)
-	s.handleAuthed("POST", "/api/v1/schedules", store.ScopeAct, s.handleCreateSchedule)
-	s.handleAuthed("GET", "/api/v1/schedules/{id}", store.ScopeRead, s.handleGetSchedule)
-	s.handleAuthed("PATCH", "/api/v1/schedules/{id}", store.ScopeAct, s.handleUpdateSchedule)
-	s.handleAuthed("DELETE", "/api/v1/schedules/{id}", store.ScopeAct, s.handleDeleteSchedule)
+	s.handleOAuthAuthed("GET", "/api/v1/schedules", store.ScopeRead, store.OAuthScopeSchedulingRead, s.handleListSchedules)
+	s.handleOAuthAuthed("POST", "/api/v1/schedules", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleCreateSchedule)
+	s.handleOAuthAuthed("GET", "/api/v1/schedules/{id}", store.ScopeRead, store.OAuthScopeSchedulingRead, s.handleGetSchedule)
+	s.handleOAuthAuthed("PATCH", "/api/v1/schedules/{id}", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleUpdateSchedule)
+	s.handleOAuthAuthed("DELETE", "/api/v1/schedules/{id}", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleDeleteSchedule)
 
 	// Resources
-	s.handleAuthed("GET", "/api/v1/resources", store.ScopeRead, s.handleListResources)
-	s.handleAuthed("POST", "/api/v1/resources", store.ScopeAct, s.handleCreateResource)
-	s.handleAuthed("GET", "/api/v1/resources/{id}", store.ScopeRead, s.handleGetResource)
-	s.handleAuthed("PATCH", "/api/v1/resources/{id}", store.ScopeAct, s.handleUpdateResource)
-	s.handleAuthed("DELETE", "/api/v1/resources/{id}", store.ScopeAct, s.handleDeleteResource)
+	s.handleOAuthAuthed("GET", "/api/v1/resources", store.ScopeRead, store.OAuthScopeSchedulingRead, s.handleListResources)
+	s.handleOAuthAuthed("POST", "/api/v1/resources", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleCreateResource)
+	s.handleOAuthAuthed("GET", "/api/v1/resources/{id}", store.ScopeRead, store.OAuthScopeSchedulingRead, s.handleGetResource)
+	s.handleOAuthAuthed("PATCH", "/api/v1/resources/{id}", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleUpdateResource)
+	s.handleOAuthAuthed("DELETE", "/api/v1/resources/{id}", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleDeleteResource)
 
 	// Event types
-	s.handleAuthed("GET", "/api/v1/event-types", store.ScopeRead, s.handleListEventTypes)
-	s.handleAuthed("POST", "/api/v1/event-types", store.ScopeAct, s.handleCreateEventType)
-	s.handleAuthed("GET", "/api/v1/event-types/{id}", store.ScopeRead, s.handleGetEventType)
-	s.handleAuthed("PATCH", "/api/v1/event-types/{id}", store.ScopeAct, s.handleUpdateEventType)
-	s.handleAuthed("DELETE", "/api/v1/event-types/{id}", store.ScopeAct, s.handleDeleteEventType)
-	s.handleAuthed("GET", "/api/v1/event-types/{id}/single-use-links", store.ScopeRead, s.handleListSingleUseLinks)
-	s.handleAuthed("POST", "/api/v1/event-types/{id}/single-use-links", store.ScopeAct, s.handleCreateSingleUseLink)
-	s.handleAuthed("DELETE", "/api/v1/single-use-links/{id}", store.ScopeAct, s.handleDeleteSingleUseLink)
+	s.handleOAuthAuthed("GET", "/api/v1/event-types", store.ScopeRead, store.OAuthScopeSchedulingRead, s.handleListEventTypes)
+	s.handleOAuthAuthed("POST", "/api/v1/event-types", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleCreateEventType)
+	s.handleOAuthAuthed("GET", "/api/v1/event-types/{id}", store.ScopeRead, store.OAuthScopeSchedulingRead, s.handleGetEventType)
+	s.handleOAuthAuthed("PATCH", "/api/v1/event-types/{id}", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleUpdateEventType)
+	s.handleOAuthAuthed("DELETE", "/api/v1/event-types/{id}", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleDeleteEventType)
+	s.handleOAuthAuthed("GET", "/api/v1/event-types/{id}/single-use-links", store.ScopeRead, store.OAuthScopeSchedulingRead, s.handleListSingleUseLinks)
+	s.handleOAuthAuthed("POST", "/api/v1/event-types/{id}/single-use-links", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleCreateSingleUseLink)
+	s.handleOAuthAuthed("DELETE", "/api/v1/single-use-links/{id}", store.ScopeAct, store.OAuthScopeSchedulingWrite, s.handleDeleteSingleUseLink)
 
 	// Public booking endpoints
 	s.handlePublic("GET", "/api/v1/public/hosts/{owner_slug}", s.handleGetPublicHost)
@@ -290,14 +326,14 @@ func (s *Server) registerAPIRoutes() {
 	s.handleOAuthAuthed("POST", "/api/v1/slots/format", store.ScopePropose, store.OAuthScopeCalendarRead, s.handleFormatSlotsText)
 
 	// Bookings management
-	s.handleAuthed("GET", "/api/v1/bookings", store.ScopeRead, s.handleListBookings)
-	s.handleAuthed("POST", "/api/v1/bookings", store.ScopePropose, s.handleCreateBooking)
-	s.handleAuthed("GET", "/api/v1/bookings/{id}", store.ScopeRead, s.handleGetBooking)
-	s.handleAuthed("POST", "/api/v1/bookings/{id}/approve", store.ScopeAct, s.handleApproveBooking)
-	s.handleAuthed("POST", "/api/v1/bookings/{id}/decline", store.ScopeAct, s.handleDeclineBooking)
-	s.handleAuthed("POST", "/api/v1/bookings/{id}/cancel", store.ScopeAct, s.handleCancelBooking)
-	s.handleAuthed("POST", "/api/v1/bookings/{id}/reschedule", store.ScopePropose, s.handleRescheduleBooking)
-	s.handleAuthed("POST", "/api/v1/bookings/{id}/no-show", store.ScopeAct, s.handleMarkNoShow)
+	s.handleOAuthAuthed("GET", "/api/v1/bookings", store.ScopeRead, store.OAuthScopeBookingsRead, s.handleListBookings)
+	s.handleOAuthAuthed("POST", "/api/v1/bookings", store.ScopePropose, store.OAuthScopeBookingsPropose, s.handleCreateBooking)
+	s.handleOAuthAuthed("GET", "/api/v1/bookings/{id}", store.ScopeRead, store.OAuthScopeBookingsRead, s.handleGetBooking)
+	s.handleOAuthAuthed("POST", "/api/v1/bookings/{id}/approve", store.ScopeAct, store.OAuthScopeBookingsWrite, s.handleApproveBooking)
+	s.handleOAuthAuthed("POST", "/api/v1/bookings/{id}/decline", store.ScopeAct, store.OAuthScopeBookingsWrite, s.handleDeclineBooking)
+	s.handleOAuthAuthed("POST", "/api/v1/bookings/{id}/cancel", store.ScopeAct, store.OAuthScopeBookingsWrite, s.handleCancelBooking)
+	s.handleOAuthAuthed("POST", "/api/v1/bookings/{id}/reschedule", store.ScopePropose, store.OAuthScopeBookingsPropose, s.handleRescheduleBooking)
+	s.handleOAuthAuthed("POST", "/api/v1/bookings/{id}/no-show", store.ScopeAct, store.OAuthScopeBookingsWrite, s.handleMarkNoShow)
 
 	// Tokens & embedding clients
 	s.handleAuthed("GET", "/api/v1/tokens", store.ScopeRead, s.handleListTokens)
@@ -308,21 +344,23 @@ func (s *Server) registerAPIRoutes() {
 	s.handleAuthed("DELETE", "/api/v1/clients/{id}", store.ScopeAct, s.handleRevokeClient)
 
 	// Webhooks & custom domains
-	s.handleAuthed("GET", "/api/v1/webhooks", store.ScopeRead, s.handleListWebhooks)
-	s.handleAuthed("POST", "/api/v1/webhooks", store.ScopeAct, s.handleCreateWebhook)
-	s.handleAuthed("DELETE", "/api/v1/webhooks/{id}", store.ScopeAct, s.handleDeleteWebhook)
-	s.handleAuthed("GET", "/api/v1/webhooks/{id}/deliveries", store.ScopeRead, s.handleListWebhookDeliveries)
-	s.handleAuthed("POST", "/api/v1/webhooks/deliveries/{delivery_id}/replay", store.ScopeAct, s.handleReplayWebhookDelivery)
+	s.handleOAuthAuthed("GET", "/api/v1/webhooks", store.ScopeRead, store.OAuthScopeAutomationsRead, s.handleListWebhooks)
+	s.handleOAuthAuthed("POST", "/api/v1/webhooks", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleCreateWebhook)
+	s.handleOAuthAuthed("DELETE", "/api/v1/webhooks/{id}", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleDeleteWebhook)
+	s.handleOAuthAuthed("POST", "/api/v1/webhooks/{id}/test", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleTestWebhook)
+	s.handleOAuthAuthed("GET", "/api/v1/webhooks/{id}/deliveries", store.ScopeRead, store.OAuthScopeAutomationsRead, s.handleListWebhookDeliveries)
+	s.handleOAuthAuthed("POST", "/api/v1/webhooks/deliveries/{delivery_id}/replay", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleReplayWebhookDelivery)
 
 	s.handleAuthed("GET", "/api/v1/custom-domains", store.ScopeRead, s.handleListCustomDomains)
 	s.handleAuthed("POST", "/api/v1/custom-domains", store.ScopeAct, s.handleCreateCustomDomain)
 	s.handleAuthed("DELETE", "/api/v1/custom-domains/{id}", store.ScopeAct, s.handleDeleteCustomDomain)
 
-	// Native calendars, unified events & secret .ics subscription feed
+	// Unified calendars + native calendars, unified events & secret .ics subscription feed
+	s.handleOAuthAuthed("GET", "/api/v1/calendars", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleListCalendars)
 	s.handleOAuthAuthed("GET", "/api/v1/native-calendars", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleListNativeCalendars)
-	s.handleAuthed("POST", "/api/v1/native-calendars", store.ScopeAct, s.handleCreateNativeCalendar)
-	s.handleAuthed("PATCH", "/api/v1/native-calendars/{id}", store.ScopeAct, s.handleUpdateNativeCalendar)
-	s.handleAuthed("DELETE", "/api/v1/native-calendars/{id}", store.ScopeAct, s.handleDeleteNativeCalendar)
+	s.handleOAuthAuthed("POST", "/api/v1/native-calendars", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleCreateNativeCalendar)
+	s.handleOAuthAuthed("PATCH", "/api/v1/native-calendars/{id}", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleUpdateNativeCalendar)
+	s.handleOAuthAuthed("DELETE", "/api/v1/native-calendars/{id}", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleDeleteNativeCalendar)
 	s.handleOAuthAuthed("GET", "/api/v1/events", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleListEvents)
 	s.handleOAuthAuthed("POST", "/api/v1/events", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleCreateEvent)
 	s.handleOAuthAuthed("GET", "/api/v1/events/{id}", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleGetEvent)
@@ -345,20 +383,20 @@ func (s *Server) registerAPIRoutes() {
 	s.handlePublic("POST", "/api/v1/calendar-webhooks/microsoft", s.handleMicrosoftWebhook)
 
 	// Routing forms, workflow automations & Twilio SMS settings
-	s.handleAuthed("GET", "/api/v1/routing-forms", store.ScopeRead, s.handleListRoutingForms)
-	s.handleAuthed("POST", "/api/v1/routing-forms", store.ScopeAct, s.handleCreateRoutingForm)
-	s.handleAuthed("GET", "/api/v1/routing-forms/{id}", store.ScopeRead, s.handleGetRoutingForm)
-	s.handleAuthed("PATCH", "/api/v1/routing-forms/{id}", store.ScopeAct, s.handleUpdateRoutingForm)
-	s.handleAuthed("DELETE", "/api/v1/routing-forms/{id}", store.ScopeAct, s.handleDeleteRoutingForm)
-	s.handleAuthed("GET", "/api/v1/routing-forms/{id}/submissions", store.ScopeRead, s.handleListRoutingSubmissions)
+	s.handleOAuthAuthed("GET", "/api/v1/routing-forms", store.ScopeRead, store.OAuthScopeAutomationsRead, s.handleListRoutingForms)
+	s.handleOAuthAuthed("POST", "/api/v1/routing-forms", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleCreateRoutingForm)
+	s.handleOAuthAuthed("GET", "/api/v1/routing-forms/{id}", store.ScopeRead, store.OAuthScopeAutomationsRead, s.handleGetRoutingForm)
+	s.handleOAuthAuthed("PATCH", "/api/v1/routing-forms/{id}", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleUpdateRoutingForm)
+	s.handleOAuthAuthed("DELETE", "/api/v1/routing-forms/{id}", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleDeleteRoutingForm)
+	s.handleOAuthAuthed("GET", "/api/v1/routing-forms/{id}/submissions", store.ScopeRead, store.OAuthScopeAutomationsRead, s.handleListRoutingSubmissions)
 	s.handlePublic("GET", "/api/v1/public/routing/{owner_slug}/{form_slug}", s.handleGetPublicRoutingForm)
 	s.handlePublic("POST", "/api/v1/public/routing/{owner_slug}/{form_slug}/submit", s.handleSubmitPublicRoutingForm)
 
-	s.handleAuthed("GET", "/api/v1/workflows", store.ScopeRead, s.handleListWorkflows)
-	s.handleAuthed("POST", "/api/v1/workflows", store.ScopeAct, s.handleCreateWorkflow)
-	s.handleAuthed("PATCH", "/api/v1/workflows/{id}", store.ScopeAct, s.handleUpdateWorkflow)
-	s.handleAuthed("DELETE", "/api/v1/workflows/{id}", store.ScopeAct, s.handleDeleteWorkflow)
-	s.handleAuthed("GET", "/api/v1/workflow-runs", store.ScopeRead, s.handleListWorkflowRuns)
+	s.handleOAuthAuthed("GET", "/api/v1/workflows", store.ScopeRead, store.OAuthScopeAutomationsRead, s.handleListWorkflows)
+	s.handleOAuthAuthed("POST", "/api/v1/workflows", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleCreateWorkflow)
+	s.handleOAuthAuthed("PATCH", "/api/v1/workflows/{id}", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleUpdateWorkflow)
+	s.handleOAuthAuthed("DELETE", "/api/v1/workflows/{id}", store.ScopeAct, store.OAuthScopeAutomationsWrite, s.handleDeleteWorkflow)
+	s.handleOAuthAuthed("GET", "/api/v1/workflow-runs", store.ScopeRead, store.OAuthScopeAutomationsRead, s.handleListWorkflowRuns)
 
 	s.handleAuthed("GET", "/api/v1/sms-settings", store.ScopeRead, s.handleGetSMSSettings)
 	s.handleAuthed("PUT", "/api/v1/sms-settings", store.ScopeAct, s.handleUpdateSMSSettings)
@@ -379,7 +417,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+	writeErrCode(w, status, inferErrorCode(status, msg), msg)
 }
 
 func decodeJSON(r *http.Request, dst any) error {
@@ -2170,6 +2208,11 @@ func (s *Server) handleListBookings(w http.ResponseWriter, r *http.Request, p *a
 		writeErr(w, http.StatusNotFound, "resource not found")
 		return
 	}
+	limit, offset, paginated, perr := parsePagination(r, 50, 200)
+	if perr != "" {
+		writeErr(w, http.StatusBadRequest, perr)
+		return
+	}
 	list, err := s.store.ListBookings(r.Context(), ownerType, ownerID, r.URL.Query().Get("status"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -2181,7 +2224,15 @@ func (s *Server) handleListBookings(w http.ResponseWriter, r *http.Request, p *a
 			filtered = append(filtered, b)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"bookings": filtered})
+	page, nextCursor, hasMore := paginateSlice(filtered, limit, offset, paginated)
+	resp := map[string]any{
+		"bookings": page,
+		"has_more": hasMore,
+	}
+	if nextCursor != "" {
+		resp["next_cursor"] = nextCursor
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleCreateBooking(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -2195,8 +2246,8 @@ func (s *Server) handleCreateBooking(w http.ResponseWriter, r *http.Request, p *
 		writeErr(w, http.StatusNotFound, "event type not found")
 		return
 	}
-	// Propose-only agent tokens always create pending_approval bookings for host review.
-	forcePending := p.Scope == store.ScopePropose
+	// Propose-only agent tokens and bookings:propose-only OAuth tokens always create pending_approval bookings for host review.
+	forcePending := p.Scope == store.ScopePropose || (p.ActorType == "oauth" && !p.HasOAuthScope(store.OAuthScopeBookingsWrite))
 	b, code, err := s.createBookingForEventType(r.Context(), et, in, forcePending, p.ClientID, p.Actor())
 	if err != nil {
 		writeErr(w, code, err.Error())
@@ -2468,8 +2519,8 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request, p *
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if !strings.HasPrefix(in.URL, "http://") && !strings.HasPrefix(in.URL, "https://") {
-		writeErr(w, http.StatusBadRequest, "valid http(s) url required")
+	if err := ValidateWebhookURL(in.URL, s.cfg.Production); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	ownerType, ownerID, err := s.resolveOwner(r.Context(), p, in.ResourceID)
@@ -2500,12 +2551,25 @@ func (s *Server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request, p *
 }
 
 func (s *Server) handleListWebhookDeliveries(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	limit, offset, paginated, perr := parsePagination(r, 50, 200)
+	if perr != "" {
+		writeErr(w, http.StatusBadRequest, perr)
+		return
+	}
 	list, err := s.store.ListWebhookDeliveries(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"deliveries": list})
+	page, nextCursor, hasMore := paginateSlice(list, limit, offset, paginated)
+	resp := map[string]any{
+		"deliveries": page,
+		"has_more":   hasMore,
+	}
+	if nextCursor != "" {
+		resp["next_cursor"] = nextCursor
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleReplayWebhookDelivery(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -2586,13 +2650,29 @@ func (s *Server) handleDeleteCustomDomain(w http.ResponseWriter, r *http.Request
 // --- Audit & Export ---
 
 func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	list, err := s.store.ListAudit(r.Context(), p.Account.ID, limit)
+	limit, offset, paginated, perr := parsePagination(r, 50, 200)
+	if perr != "" {
+		writeErr(w, http.StatusBadRequest, perr)
+		return
+	}
+	fetchLimit := limit + offset + 1
+	if !paginated {
+		fetchLimit = 50
+	}
+	list, err := s.store.ListAudit(r.Context(), p.Account.ID, fetchLimit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"audit": list})
+	page, nextCursor, hasMore := paginateSlice(list, limit, offset, paginated)
+	resp := map[string]any{
+		"audit":    page,
+		"has_more": hasMore,
+	}
+	if nextCursor != "" {
+		resp["next_cursor"] = nextCursor
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleUndoAudit(w http.ResponseWriter, r *http.Request, p *auth.Principal) {

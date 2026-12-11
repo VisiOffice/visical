@@ -1486,6 +1486,48 @@ func (s *SQLiteStore) ListWebhookDeliveries(ctx context.Context, webhookID strin
 	return out, rows.Err()
 }
 
+func (s *SQLiteStore) GetWebhookByID(ctx context.Context, id string) (*Webhook, error) {
+	var wh Webhook
+	var eventsJSON string
+	var active int
+	err := s.queryRow(ctx, `SELECT id, owner_type, owner_id, url, secret, events_json, active, created_at, updated_at FROM webhooks WHERE id = ?`, id).
+		Scan(&wh.ID, &wh.OwnerType, &wh.OwnerID, &wh.URL, &wh.Secret, &eventsJSON, &active, &wh.CreatedAt, &wh.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(eventsJSON), &wh.Events)
+	wh.Active = active != 0
+	return &wh, nil
+}
+
+func (s *SQLiteStore) ListDueWebhookDeliveries(ctx context.Context, nowUTC int64, limit int) ([]WebhookDelivery, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.query(ctx, `
+		SELECT id, webhook_id, event_type, payload_json, status, attempts, last_status_code, last_error, next_retry_at, created_at, delivered_at
+		FROM webhook_deliveries
+		WHERE status = 'failed' AND next_retry_at > 0 AND next_retry_at <= ?
+		ORDER BY next_retry_at ASC
+		LIMIT ?`, nowUTC, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WebhookDelivery{}
+	for rows.Next() {
+		var d WebhookDelivery
+		if err := rows.Scan(&d.ID, &d.WebhookID, &d.EventType, &d.PayloadJSON, &d.Status, &d.Attempts, &d.LastStatusCode, &d.LastError, &d.NextRetryAt, &d.CreatedAt, &d.DeliveredAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 func (s *SQLiteStore) GetWebhookDeliveryByID(ctx context.Context, id string) (*WebhookDelivery, error) {
 	var d WebhookDelivery
 	err := s.queryRow(ctx, `SELECT id, webhook_id, event_type, payload_json, status, attempts, last_status_code, last_error, next_retry_at, created_at, delivered_at FROM webhook_deliveries WHERE id = ?`, id).

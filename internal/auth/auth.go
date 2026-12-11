@@ -63,6 +63,10 @@ func (p *Principal) HasOAuthScope(required string) bool {
 		if sc == required {
 			return true
 		}
+		// bookings:write implies bookings:propose (full write tokens can also propose/reschedule).
+		if required == store.OAuthScopeBookingsPropose && sc == store.OAuthScopeBookingsWrite {
+			return true
+		}
 	}
 	return false
 }
