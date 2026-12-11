@@ -74,6 +74,7 @@ func runServe(args []string) {
 	oidcClientSecret := fs.String("oidc-client-secret", os.Getenv("VISICAL_OIDC_CLIENT_SECRET"), "OIDC client secret")
 	trustedAuth := fs.Bool("trusted-auth", os.Getenv("VISICAL_TRUSTED_AUTH") == "1", "Use headless API-only sign-in against issuer /api/apps/auth/*")
 	turnstileSiteKey := fs.String("turnstile-site-key", os.Getenv("VISICAL_TURNSTILE_SITE_KEY"), "Optional Cloudflare Turnstile site key for headless auth forms")
+	sessionTTLStr := fs.String("session-ttl", envOr("VISICAL_SESSION_TTL", "720h"), "Browser session lifetime (Go duration, default 720h / 30 days)")
 	encryptionKey := fs.String("encryption-key", os.Getenv("VISICAL_ENCRYPTION_KEY"), "32-byte key for encrypting calendar tokens at rest")
 	googleClientID := fs.String("google-client-id", os.Getenv("VISICAL_GOOGLE_CLIENT_ID"), "Google OAuth client ID")
 	googleClientSecret := fs.String("google-client-secret", os.Getenv("VISICAL_GOOGLE_CLIENT_SECRET"), "Google OAuth client secret")
@@ -109,18 +110,25 @@ func runServe(args []string) {
 		authOrigin = *publicURL
 	}
 
+	sessionTTL, err := time.ParseDuration(*sessionTTLStr)
+	if err != nil || sessionTTL <= 0 {
+		log.Fatalf("invalid session-ttl %q: %v", *sessionTTLStr, err)
+	}
+
 	authMgr, err := auth.NewManager(ctx, st, auth.Config{
 		OIDCIssuer:       *oidcIssuer,
 		OIDCClientID:     *oidcClientID,
 		OIDCClientSecret: *oidcClientSecret,
 		TrustedAuth:      *trustedAuth,
 		TurnstileSiteKey: *turnstileSiteKey,
+		SessionTTL:       sessionTTL,
 		PublicOrigin:     authOrigin,
 		Production:       *production,
 	})
 	if err != nil {
 		log.Fatalf("init auth: %v", err)
 	}
+	defer authMgr.Close()
 
 	var box *crypto.Box
 	if *encryptionKey != "" {

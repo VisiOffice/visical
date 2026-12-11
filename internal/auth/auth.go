@@ -15,7 +15,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const SessionCookieName = "visical_session"
+const (
+	SessionCookieName = "visical_session"
+	DefaultSessionTTL = 30 * 24 * time.Hour
+)
 
 type Principal struct {
 	Account      *store.Account
@@ -66,6 +69,9 @@ type Config struct {
 	TrustedAuth       bool // headless API-only sign-in against issuer's /api/apps/auth/* (e.g. VisiGrid)
 	TurnstileSiteKey  string
 	TrustedHTTPClient *http.Client
+	OIDCHTTPClient    *http.Client
+	SessionTTL        time.Duration
+	Now               func() time.Time
 	PublicOrigin      string
 	Production        bool
 }
@@ -78,6 +84,9 @@ type Manager struct {
 }
 
 func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, error) {
+	if cfg.SessionTTL <= 0 {
+		cfg.SessionTTL = DefaultSessionTTL
+	}
 	m := &Manager{store: st, cfg: cfg}
 	if cfg.TrustedAuth && cfg.OIDCIssuer != "" && cfg.OIDCClientID != "" && cfg.OIDCClientSecret != "" {
 		m.trusted = &TrustedClient{
@@ -96,6 +105,10 @@ func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, erro
 			PublicOrigin: cfg.PublicOrigin,
 			Production:   cfg.Production,
 			CookiePrefix: "visical",
+			SessionTTL:   cfg.SessionTTL,
+			Sessions:     st.WebSessions(),
+			HTTPClient:   cfg.OIDCHTTPClient,
+			Now:          cfg.Now,
 		}, webauth.Hooks{})
 		if err != nil {
 			return nil, err
@@ -103,6 +116,13 @@ func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, erro
 		m.oidc = wa
 	}
 	return m, nil
+}
+
+// Close stops any background session sweep goroutines.
+func (m *Manager) Close() {
+	if m != nil && m.oidc != nil {
+		m.oidc.Close()
+	}
 }
 
 func (m *Manager) Mode() string {
@@ -234,10 +254,14 @@ func CheckPassword(hash, pw string) bool {
 func (m *Manager) IssueLocalSession(ctx context.Context, w http.ResponseWriter, accountID string) error {
 	raw := store.NewSecretToken()
 	now := store.NowUnix()
+	ttl := m.cfg.SessionTTL
+	if ttl <= 0 {
+		ttl = DefaultSessionTTL
+	}
 	sess := &store.Session{
 		AccountID: accountID,
 		TokenHash: HashToken(raw),
-		ExpiresAt: now + int64((7 * 24 * time.Hour).Seconds()),
+		ExpiresAt: now + int64(ttl.Seconds()),
 		CreatedAt: now,
 	}
 	if err := m.store.CreateSession(ctx, sess); err != nil {
@@ -250,7 +274,7 @@ func (m *Manager) IssueLocalSession(ctx context.Context, w http.ResponseWriter, 
 		HttpOnly: true,
 		Secure:   m.cfg.Production,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   7 * 24 * 3600,
+		MaxAge:   int(ttl.Seconds()),
 	})
 	return nil
 }
@@ -258,6 +282,22 @@ func (m *Manager) IssueLocalSession(ctx context.Context, w http.ResponseWriter, 
 func (m *Manager) ClearLocalSession(ctx context.Context, w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
 		_ = m.store.DeleteSessionByTokenHash(ctx, HashToken(c.Value))
+	}
+	if m.oidc != nil {
+		if sess, ok := m.oidc.Current(r); ok {
+			_, _ = m.store.WebSessions().Delete(ctx, sess.ID)
+		}
+	}
+	if m.cfg.Production {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "__Host-" + SessionCookieName,
+			Value:    "",
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   -1,
+		})
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
@@ -268,6 +308,26 @@ func (m *Manager) ClearLocalSession(ctx context.Context, w http.ResponseWriter, 
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
+}
+
+// ClearAllSessions ends every browser session of acc across both local/headless
+// sessions and webauth OIDC sessions ("Sign out everywhere").
+func (m *Manager) ClearAllSessions(ctx context.Context, w http.ResponseWriter, r *http.Request, acc *store.Account) (int64, error) {
+	var total int64
+	if n, err := m.store.DeleteSessionsByAccount(ctx, acc.ID); err != nil {
+		return 0, err
+	} else {
+		total += n
+	}
+	if acc.Issuer != "" && acc.Subject != "" {
+		if n, err := m.store.WebSessions().DeleteFor(ctx, acc.Issuer, acc.Subject); err != nil {
+			return total, err
+		} else {
+			total += n
+		}
+	}
+	m.ClearLocalSession(ctx, w, r)
+	return total, nil
 }
 
 // Authenticate inspects Bearer agent tokens, Basic embedding client credentials,

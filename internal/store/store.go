@@ -429,6 +429,8 @@ type Store interface {
 	CreateSession(ctx context.Context, s *Session) error
 	GetSessionByTokenHash(ctx context.Context, hash string) (*Session, error)
 	DeleteSessionByTokenHash(ctx context.Context, hash string) error
+	DeleteSessionsByAccount(ctx context.Context, accountID string) (int64, error)
+	WebSessions() WebSessionStore
 
 	// Resources
 	CreateResource(ctx context.Context, r *Resource, actor Actor) error

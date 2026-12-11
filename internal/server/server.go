@@ -187,6 +187,7 @@ func (s *Server) registerAPIRoutes() {
 	s.handlePublic("POST", "/api/v1/auth/forgot", s.handleAuthForgot)
 	s.handlePublic("POST", "/api/v1/auth/reset", s.handleAuthReset)
 	s.handlePublic("POST", "/api/v1/auth/logout", s.handleAuthLogout)
+	s.handleAuthed("POST", "/api/v1/auth/logout-all", store.ScopeAct, s.handleAuthLogoutAll)
 
 	// Account
 	s.handleAuthed("GET", "/api/v1/me", store.ScopeRead, s.handleGetMe)
@@ -509,6 +510,15 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	s.auth.ClearLocalSession(r.Context(), w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAuthLogoutAll(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	n, err := s.auth.ClearAllSessions(r.Context(), w, r, p.Account)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_sessions": n})
 }
 
 func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) {

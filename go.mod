@@ -3,7 +3,7 @@ module github.com/VisiOffice/visical
 go 1.27
 
 require (
-	github.com/VisiOffice/webauth v0.1.0
+	github.com/VisiOffice/webauth v0.2.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/tetratelabs/wazero v1.9.0
 	golang.org/x/crypto v0.60.0

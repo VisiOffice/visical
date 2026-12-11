@@ -54,6 +54,11 @@ paths:
       operationId: auth_logout
       summary: Sign out the current browser session
       x-auth: public
+  /api/v1/auth/logout-all:
+    post:
+      operationId: auth_logout_all
+      summary: Sign out every browser session for the signed-in account
+      x-scope: act
   /api/v1/me:
     get:
       operationId: get_me

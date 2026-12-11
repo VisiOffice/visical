@@ -1,5 +1,5 @@
-github.com/VisiOffice/webauth v0.1.0 h1:on9e025SD3NubvWT+EEPahTY/Ku8s6ph20gA8DDdC3A=
-github.com/VisiOffice/webauth v0.1.0/go.mod h1:ELJhdpzRhXk1hr+Imoz5mVOghj1+oApXmXb7uwXkrHw=
+github.com/VisiOffice/webauth v0.2.0 h1:RM32dxEZ4x0p4usNp5llzVkIZ6rmeVJ/xd1yGlzVAog=
+github.com/VisiOffice/webauth v0.2.0/go.mod h1:P2soogp7dp9RQCPE49G2IQxx4+qZRw95jd+kyGQvUt8=
 github.com/coreos/go-oidc/v3 v3.21.0 h1:wZo4Q9Pum8dYEj0eMUPrqR+kvuGkeUplbLpNCkBqoWM=
 github.com/coreos/go-oidc/v3 v3.21.0/go.mod h1:DYCf24+ncYi+XkIH97GY1+dqoRlbaSI26KVTCI9SrY4=
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=
