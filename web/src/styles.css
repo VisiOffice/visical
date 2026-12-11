@@ -142,6 +142,36 @@ kbd,
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
   user-select: none;
+  transition: width 150ms ease;
+}
+
+.sidebar-head-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.sidebar-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.sidebar-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border);
 }
 
 .sidebar-head {
@@ -1467,7 +1497,65 @@ html[data-theme="light"] .slot-cell {
   color: var(--pub-text);
 }
 
-/* Collapsible left sidebar ([ and 0 Focus Mode) */
+/* Collapsible & minimizable left sidebar (icon rail, [ hide, and 0 Focus Mode) */
 .workspace.sidebar-collapsed .sidebar {
   display: none;
+}
+
+.workspace.sidebar-compact .sidebar {
+  width: 56px;
+}
+
+.workspace.sidebar-compact .sidebar-head {
+  height: auto;
+  padding: 10px 6px;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.workspace.sidebar-compact .sidebar-nav {
+  padding: 10px 6px;
+  gap: 10px;
+}
+
+.workspace.sidebar-compact .nav-item {
+  position: relative;
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.workspace.sidebar-compact .nav-item-left {
+  justify-content: center;
+}
+
+.nav-dot-warn {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #f59e0b;
+}
+
+.workspace.sidebar-compact .sidebar-foot {
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace.sidebar-compact .account-trigger {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  justify-content: center;
+}
+
+.workspace.sidebar-compact .account-popover {
+  left: 60px;
+  right: auto;
+  bottom: 10px;
+  width: 224px;
 }

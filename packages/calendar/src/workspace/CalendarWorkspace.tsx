@@ -2163,6 +2163,20 @@ export function CalendarWorkspace({
       {/* Top Vimcal toolbar */}
       <div className="vcal-toolbar">
         <div className="vcal-tb-left">
+          {sidebarCollapsed && onSetSidebarCollapsed && (
+            <button
+              type="button"
+              className="vcal-icon-btn"
+              onClick={() => onSetSidebarCollapsed(false)}
+              title="Show sidebar ([)"
+              aria-label="Show sidebar"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="2" y="2.5" width="12" height="11" rx="2" />
+                <path d="M6 2.5v11" />
+              </svg>
+            </button>
+          )}
           <button type="button" className="btn btn-sm" onClick={jumpToday} title="Jump to Today (T)">
             Today
           </button>

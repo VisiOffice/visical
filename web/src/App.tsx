@@ -26,6 +26,24 @@ import { SettingsTab } from "./components/SettingsTab";
 import { SlotsTab } from "./components/SlotsTab";
 import { WorkflowsTab } from "./components/WorkflowsTab";
 
+type SidebarMode = "expanded" | "compact" | "hidden";
+
+function readInitialSidebarMode(): SidebarMode {
+  try {
+    const v = localStorage.getItem("visical-sidebar-mode");
+    if (v === "expanded" || v === "compact" || v === "hidden") return v;
+  } catch {}
+  return "expanded";
+}
+
+function readLastVisibleSidebarMode(): "expanded" | "compact" {
+  try {
+    const v = localStorage.getItem("visical-sidebar-last-visible");
+    if (v === "compact") return "compact";
+  } catch {}
+  return "expanded";
+}
+
 type TabKey = "calendar" | "event-types" | "slots" | "bookings" | "workflows" | "calendars" | "schedules" | "resources" | "agents" | "settings";
 
 const TAB_ORDER: TabKey[] = [
@@ -324,8 +342,28 @@ function HostApp() {
   const [editingET, setEditingET] = useState<EventType | null>(null);
   const [showNewRes, setShowNewRes] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarMode, setSidebarModeState] = useState<SidebarMode>(readInitialSidebarMode);
+  const lastVisibleSidebarRef = useRef<"expanded" | "compact">(readLastVisibleSidebarMode());
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
+
+  function setSidebarMode(next: SidebarMode) {
+    setSidebarModeState(next);
+    try {
+      localStorage.setItem("visical-sidebar-mode", next);
+      if (next === "expanded" || next === "compact") {
+        lastVisibleSidebarRef.current = next;
+        localStorage.setItem("visical-sidebar-last-visible", next);
+      }
+    } catch {}
+  }
+
+  function setSidebarHidden(hidden: boolean) {
+    if (hidden) {
+      setSidebarMode("hidden");
+    } else {
+      setSidebarMode(lastVisibleSidebarRef.current);
+    }
+  }
   const [previewET, setPreviewET] = useState<EventType | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -492,7 +530,7 @@ function HostApp() {
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "[") {
         e.preventDefault();
-        setSidebarCollapsed((v) => !v);
+        setSidebarHidden(sidebarMode !== "hidden");
         return;
       }
       if (tab === "calendar" && (e.key === "4" || e.key === "7")) return;
@@ -503,7 +541,7 @@ function HostApp() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [tab]);
+  }, [tab, sidebarMode]);
 
   async function handleCreateEventType(e: React.FormEvent) {
     e.preventDefault();
@@ -633,28 +671,62 @@ function HostApp() {
     settings: { title: "Settings", sub: "Profile, booking page branding, custom domains & preferences" },
   };
 
+  const sidebarCollapsed = sidebarMode === "hidden";
+  const sidebarCompact = sidebarMode === "compact";
+
   return (
-    <div className={`workspace ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
-      {/* Linear-inspired left sidebar */}
+    <div className={`workspace ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${sidebarCompact ? "sidebar-compact" : ""}`}>
+      {/* Linear-inspired collapsible left sidebar */}
       <aside className="sidebar" aria-label="Workspace navigation">
         <div className="sidebar-head">
-          <div className="brand-mark">
+          <div className="brand-mark" title="VisiCal">
             <span className="brand-glyph">V</span>
-            <span>VisiCal</span>
+            {!sidebarCompact && <span>VisiCal</span>}
           </div>
-          <button
-            type="button"
-            className="handle-pill"
-            title={`Copy your booking profile link (${bookingOrigin}/${acc.slug})`}
-            onClick={() => copyText("handle", `${bookingOrigin}/${acc.slug}`)}
-          >
-            {copiedKey === "handle" ? "copied" : `/${acc.slug}`}
-          </button>
+          {!sidebarCompact && (
+            <button
+              type="button"
+              className="handle-pill"
+              title={`Copy your booking profile link (${bookingOrigin}/${acc.slug})`}
+              onClick={() => copyText("handle", `${bookingOrigin}/${acc.slug}`)}
+            >
+              {copiedKey === "handle" ? "copied" : `/${acc.slug}`}
+            </button>
+          )}
+          <div className="sidebar-head-controls">
+            <button
+              type="button"
+              className="sidebar-icon-btn"
+              onClick={() => setSidebarMode(sidebarCompact ? "expanded" : "compact")}
+              title={sidebarCompact ? "Expand sidebar" : "Minimize sidebar to icon rail"}
+              aria-label={sidebarCompact ? "Expand sidebar" : "Minimize sidebar"}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="2" y="2.5" width="12" height="11" rx="2" />
+                <path d="M6 2.5v11" />
+                {sidebarCompact ? <path d="M9 6.5L10.8 8 9 9.5" /> : <path d="M10.5 6.5L8.7 8l1.8 1.5" />}
+              </svg>
+            </button>
+            {!sidebarCompact && (
+              <button
+                type="button"
+                className="sidebar-icon-btn"
+                onClick={() => setSidebarMode("hidden")}
+                title="Hide sidebar ([)"
+                aria-label="Hide sidebar"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9.5 4.5L6 8l3.5 3.5" />
+                  <path d="M4 3.5v9" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
 
         <nav className="sidebar-nav">
           <div>
-            <div className="nav-group-label">Scheduling</div>
+            {!sidebarCompact && <div className="nav-group-label">Scheduling</div>}
             <div className="nav-list">
               {(
                 [
@@ -669,6 +741,8 @@ function HostApp() {
                   key={key}
                   href={TAB_PATHS[key]}
                   className={`nav-item ${tab === key ? "active" : ""}`}
+                  title={sidebarCompact ? `${label} (${shortcut})` : undefined}
+                  aria-label={label}
                   onClick={(e) => {
                     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
                       e.preventDefault();
@@ -678,22 +752,26 @@ function HostApp() {
                 >
                   <span className="nav-item-left">
                     <NavIcon name={key} />
-                    <span>{label}</span>
+                    {!sidebarCompact && <span>{label}</span>}
                   </span>
-                  <span className="nav-item-right">
-                    {count !== null && count > 0 ? (
-                      <span className={`nav-count ${warn ? "warn" : ""}`}>{count}</span>
-                    ) : (
-                      <kbd className="kbd">{shortcut}</kbd>
-                    )}
-                  </span>
+                  {sidebarCompact ? (
+                    count !== null && count > 0 ? <span className="nav-dot-warn" aria-hidden="true" /> : null
+                  ) : (
+                    <span className="nav-item-right">
+                      {count !== null && count > 0 ? (
+                        <span className={`nav-count ${warn ? "warn" : ""}`}>{count}</span>
+                      ) : (
+                        <kbd className="kbd">{shortcut}</kbd>
+                      )}
+                    </span>
+                  )}
                 </a>
               ))}
             </div>
           </div>
 
           <div>
-            <div className="nav-group-label">Workspace</div>
+            {!sidebarCompact && <div className="nav-group-label">Workspace</div>}
             <div className="nav-list">
               {(
                 [
@@ -707,6 +785,8 @@ function HostApp() {
                   key={key}
                   href={TAB_PATHS[key]}
                   className={`nav-item ${tab === key ? "active" : ""}`}
+                  title={sidebarCompact ? `${label} (${shortcut})` : undefined}
+                  aria-label={label}
                   onClick={(e) => {
                     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
                       e.preventDefault();
@@ -716,11 +796,13 @@ function HostApp() {
                 >
                   <span className="nav-item-left">
                     <NavIcon name={key} />
-                    <span>{label}</span>
+                    {!sidebarCompact && <span>{label}</span>}
                   </span>
-                  <span className="nav-item-right">
-                    <kbd className="kbd">{shortcut}</kbd>
-                  </span>
+                  {!sidebarCompact && (
+                    <span className="nav-item-right">
+                      <kbd className="kbd">{shortcut}</kbd>
+                    </span>
+                  )}
                 </a>
               ))}
             </div>
@@ -728,23 +810,42 @@ function HostApp() {
         </nav>
 
         <div className="sidebar-foot" ref={accountMenuRef}>
+          {sidebarCompact && (
+            <button
+              type="button"
+              className="sidebar-icon-btn sidebar-hide-compact"
+              onClick={() => setSidebarMode("hidden")}
+              title="Hide sidebar ([)"
+              aria-label="Hide sidebar"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9.5 4.5L6 8l3.5 3.5" />
+                <path d="M4 3.5v9" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             className="account-trigger"
             aria-haspopup="menu"
             aria-expanded={accountMenuOpen}
+            title={sidebarCompact ? `${acc.name} (${acc.email})` : undefined}
             onClick={() => setAccountMenuOpen((o) => !o)}
           >
             <div className="user-meta">
               <span className="avatar">{initials}</span>
-              <div style={{ minWidth: 0 }}>
-                <div className="user-name">{acc.name}</div>
-                <div className="user-email">{acc.email}</div>
-              </div>
+              {!sidebarCompact && (
+                <div style={{ minWidth: 0 }}>
+                  <div className="user-name">{acc.name}</div>
+                  <div className="user-email">{acc.email}</div>
+                </div>
+              )}
             </div>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-secondary)", flexShrink: 0 }}>
-              <path d="M5.5 6L8 3.5L10.5 6M5.5 10L8 12.5L10.5 10" />
-            </svg>
+            {!sidebarCompact && (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-secondary)", flexShrink: 0 }}>
+                <path d="M5.5 6L8 3.5L10.5 6M5.5 10L8 12.5L10.5 10" />
+              </svg>
+            )}
           </button>
 
           {accountMenuOpen && (
@@ -839,9 +940,25 @@ function HostApp() {
       <main className="main-pane">
         {tab !== "calendar" && (
           <header className="view-header">
-            <div className="view-title-group">
-              <h1 className="view-title">{viewMeta[tab].title}</h1>
-              <span className="view-sub">{viewMeta[tab].sub}</span>
+            <div className="view-title-group" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {sidebarCollapsed && (
+                <button
+                  type="button"
+                  className="sidebar-icon-btn"
+                  onClick={() => setSidebarHidden(false)}
+                  title="Show sidebar ([)"
+                  aria-label="Show sidebar"
+                >
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="2" y="2.5" width="12" height="11" rx="2" />
+                    <path d="M6 2.5v11" />
+                  </svg>
+                </button>
+              )}
+              <div>
+                <h1 className="view-title">{viewMeta[tab].title}</h1>
+                <span className="view-sub">{viewMeta[tab].sub}</span>
+              </div>
             </div>
             <div className="view-actions">
               {tab === "event-types" && !editingET && (
@@ -893,7 +1010,7 @@ function HostApp() {
               connections={connections}
               eventTypes={eventTypes}
               sidebarCollapsed={sidebarCollapsed}
-              onSetSidebarCollapsed={setSidebarCollapsed}
+              onSetSidebarCollapsed={setSidebarHidden}
               onSwitchTab={(next) => {
                 if (TAB_ORDER.includes(next as TabKey)) navigateTab(next as TabKey);
               }}
