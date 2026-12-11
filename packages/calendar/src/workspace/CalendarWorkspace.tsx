@@ -1784,7 +1784,16 @@ export function CalendarWorkspace({
           const nextStart = snap15(minAtCursor - (prev.offsetMin || 0));
           return { ...prev, dayIndex: dayIdx, currentMin: nextStart, moved };
         }
-        return { ...prev, currentMin: minAtCursor, moved };
+        let clampedMin = minAtCursor;
+        if (slotsMode && prev.kind === "create") {
+          const dragDay = visibleDays[prev.dayIndex];
+          if (dragDay && formatDayYMD(dragDay.year, dragDay.month, dragDay.day) === todayYMD) {
+            const np = getZonedParts(Math.floor(Date.now() / 1000), primaryTZ);
+            const minFutureMin = Math.ceil((np.hour * 60 + np.minute) / 15) * 15;
+            if (clampedMin < minFutureMin) clampedMin = minFutureMin;
+          }
+        }
+        return { ...prev, currentMin: clampedMin, moved };
       });
     };
 
@@ -1803,9 +1812,16 @@ export function CalendarWorkspace({
         const endUTC = zonedWallTimeToUTC(day.year, day.month, day.day, Math.floor(finalEnd / 60), finalEnd % 60, primaryTZ);
 
         if (slotsMode) {
+          const nowUnix = Math.floor(Date.now() / 1000);
+          const minStart = Math.ceil(nowUnix / 900) * 900;
+          const effStart = startUTC < nowUnix ? minStart : startUTC;
+          if (endUTC <= nowUnix || endUTC - effStart < 15 * 60) {
+            flashToast("Can't offer openings in the past.");
+            return;
+          }
           setPickedSlots((prev) => {
-            if (prev.some((x) => x.start_utc === startUTC && x.end_utc === endUTC)) return prev;
-            return [...prev, { start_utc: startUTC, end_utc: endUTC }].sort((a, b) => a.start_utc - b.start_utc);
+            if (prev.some((x) => x.start_utc === effStart && x.end_utc === endUTC)) return prev;
+            return [...prev, { start_utc: effStart, end_utc: endUTC }].sort((a, b) => a.start_utc - b.start_utc);
           });
           setShowRail(true);
         } else {
@@ -2539,15 +2555,32 @@ export function CalendarWorkspace({
                         ? pickedSlots.filter((s) => s.start_utc < dayEndUTC && s.end_utc > dayStartUTC)
                         : [];
 
+                      const isPastDay = dayEndUTC <= nowSec;
+
                       return (
                         <div
                           key={ymd}
-                          className={`vcal-col ${isToday ? "today" : ""}`}
+                          className={`vcal-col ${isToday ? "today" : ""}${slotsMode && isPastDay ? " vcal-col-past" : ""}`}
                           onPointerDown={(e) => {
                             if (e.button !== 0) return;
                             if ((e.target as HTMLElement).closest(".vcal-event")) return;
                             const rect = e.currentTarget.getBoundingClientRect();
                             const startMin = snap15(((e.clientY - rect.top) / HOUR_HEIGHT) * 60);
+                            if (slotsMode) {
+                              const nowUnix = Math.floor(Date.now() / 1000);
+                              const clickedUTC = zonedWallTimeToUTC(
+                                d.year,
+                                d.month,
+                                d.day,
+                                Math.floor(startMin / 60),
+                                startMin % 60,
+                                primaryTZ,
+                              );
+                              if (dayEndUTC <= nowUnix || clickedUTC < nowUnix) {
+                                flashToast("Can't offer openings in the past.");
+                                return;
+                              }
+                            }
                             setDrag({
                               kind: "create",
                               dayIndex: dayIdx,
@@ -2563,6 +2596,15 @@ export function CalendarWorkspace({
                           {HOURS.map((h) => (
                             <div key={h} className="vcal-hour-cell" style={{ height: HOUR_HEIGHT }} />
                           ))}
+
+                          {/* Past-time veil in Openings mode so non-selectable past hours are unmistakable */}
+                          {slotsMode && (isPastDay || isToday) && (
+                            <div
+                              className="vcal-past-veil"
+                              style={{ height: isPastDay ? "100%" : Math.max(0, nowLineTopPx) }}
+                              aria-hidden="true"
+                            />
+                          )}
 
                           {/* Live current-time red/teal bar */}
                           {isToday && (

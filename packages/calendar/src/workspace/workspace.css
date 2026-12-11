@@ -1895,6 +1895,27 @@
 }
 
 /* Vimcal-style Slots Inspector Right Rail */
+.vcal-col-past {
+  cursor: not-allowed;
+}
+
+.vcal-past-veil {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--text-tertiary) 7%, transparent),
+    color-mix(in srgb, var(--text-tertiary) 7%, transparent) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+  border-bottom: 1px dashed color-mix(in srgb, var(--text-tertiary) 25%, transparent);
+}
+
 .vcal-slots-rail {
   width: 316px;
   padding: 0;

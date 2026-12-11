@@ -474,6 +474,13 @@ func (s *Server) handleCreateSlotOffer(w http.ResponseWriter, r *http.Request, p
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	nowUnix := s.nowFunc().Unix()
+	for _, win := range windows {
+		if win.EndUTC <= nowUnix || win.StartUTC < nowUnix-60 {
+			writeErr(w, http.StatusBadRequest, "cannot offer times in the past")
+			return
+		}
+	}
 	dur := in.DurationMin
 	if dur == 0 {
 		dur = 30

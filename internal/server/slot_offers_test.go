@@ -223,6 +223,18 @@ func TestSlotOffersLifecycleAndAutoHolds(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || int(delOut["holds_released"].(float64)) != 1 {
 		t.Fatalf("expected 1 hold released on DELETE, got %d %+v", resp.StatusCode, delOut)
 	}
+
+	// 6. Reject offering windows in the past
+	pastStart := time.Now().Add(-2 * time.Hour).Unix()
+	pastEnd := time.Now().Add(-1 * time.Hour).Unix()
+	resp, _ = doJSON(t, client, "POST", ts.URL+"/api/v1/slot-offers", map[string]any{
+		"duration_min": 30,
+		"timezone":     "America/Chicago",
+		"windows":      []map[string]int64{{"start_utc": pastStart, "end_utc": pastEnd}},
+	}, nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for past window, got %d", resp.StatusCode)
+	}
 }
 
 func itoa64(v int64) string {
