@@ -235,6 +235,85 @@ func TestSlotOffersLifecycleAndAutoHolds(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 Bad Request for past window, got %d", resp.StatusCode)
 	}
+
+	// 7. Calendar preferences persistence + internal_domains powering ignore_internal_conflicts
+	resp, updatedMe := doJSON(t, client, "PATCH", ts.URL+"/api/v1/me", map[string]any{
+		"calendar_prefs": map[string]any{
+			"event_layout":         "overlap",
+			"zoom":                 75,
+			"show_week_numbers":    true,
+			"dim_past_events":      false,
+			"merge_duplicates":     true,
+			"hide_weekends":        true,
+			"show_declined_events": true,
+			"default_meeting_min":  45,
+			"speedy_meetings":      true,
+			"internal_domains":     []string{"@RegAtlas.app", "partner@ally.io"},
+		},
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH /api/v1/me calendar_prefs failed: %d %+v", resp.StatusCode, updatedMe)
+	}
+	cp := updatedMe["calendar_prefs"].(map[string]any)
+	if cp["event_layout"] != "overlap" || int(cp["zoom"].(float64)) != 75 || cp["speedy_meetings"] != true || cp["dim_past_events"] != false {
+		t.Fatalf("unexpected persisted calendar_prefs: %+v", cp)
+	}
+
+	// Create an internal event (attendee @regatlas.app) on day 2 at w2Start, and an external event at w2Start+1h
+	resp, _ = doJSON(t, client, "POST", ts.URL+"/api/v1/events", map[string]any{
+		"title":     "Internal Standup",
+		"start_utc": w2Start,
+		"end_utc":   w2Start + 30*60,
+		"timezone":  "America/Chicago",
+		"busy":      "busy",
+		"attendees": []map[string]string{{"name": "Johnny", "email": "johnny@regatlas.app"}},
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create internal event failed: %d", resp.StatusCode)
+	}
+	resp, _ = doJSON(t, client, "POST", ts.URL+"/api/v1/events", map[string]any{
+		"title":     "External Customer Call",
+		"start_utc": w2Start + 60*60,
+		"end_utc":   w2Start + 90*60,
+		"timezone":  "America/Chicago",
+		"busy":      "busy",
+		"attendees": []map[string]string{{"name": "Client", "email": "client@outside.org"}},
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create external event failed: %d", resp.StatusCode)
+	}
+
+	resp, offer3 := doJSON(t, client, "POST", ts.URL+"/api/v1/slot-offers", map[string]any{
+		"duration_min":              30,
+		"timezone":                  "America/Chicago",
+		"windows":                   []map[string]int64{{"start_utc": w2Start, "end_utc": w2End}},
+		"ignore_internal_conflicts": true,
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create offer3 failed: %d %+v", resp.StatusCode, offer3)
+	}
+	offer3Tok := offer3["slot_offer"].(map[string]any)["token"].(string)
+	resp, pubOffer3 := doJSON(t, pubClient, "GET", ts.URL+"/api/v1/public/slot-offers/robert/"+offer3Tok, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get pubOffer3 failed: %d", resp.StatusCode)
+	}
+	hasInternalSlot := false
+	hasExternalSlot := false
+	for _, raw := range pubOffer3["slots"].([]any) {
+		st := int64(raw.(map[string]any)["start_utc"].(float64))
+		if st == w2Start {
+			hasInternalSlot = true
+		}
+		if st == w2Start+60*60 {
+			hasExternalSlot = true
+		}
+	}
+	if !hasInternalSlot {
+		t.Fatalf("expected internal @regatlas.app conflict to be ignored")
+	}
+	if hasExternalSlot {
+		t.Fatalf("expected external @outside.org conflict to still block slot")
+	}
 }
 
 func itoa64(v int64) string {

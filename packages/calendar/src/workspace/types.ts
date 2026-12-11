@@ -1,3 +1,16 @@
+export interface WorkspaceCalendarPrefs {
+  event_layout: "side_by_side" | "overlap";
+  zoom: 25 | 50 | 75 | 100;
+  show_week_numbers: boolean;
+  dim_past_events: boolean;
+  merge_duplicates: boolean;
+  hide_weekends: boolean;
+  show_declined_events: boolean;
+  default_meeting_min: number;
+  speedy_meetings: boolean;
+  internal_domains: string[];
+}
+
 export interface WorkspaceAccount {
   id: string;
   slug: string;
@@ -5,6 +18,7 @@ export interface WorkspaceAccount {
   name: string;
   timezone: string;
   time_format?: "12h" | "24h";
+  calendar_prefs?: Partial<WorkspaceCalendarPrefs>;
 }
 
 export interface WorkspaceEventType {
@@ -39,8 +53,11 @@ export interface WorkspaceAttendee {
 export interface WorkspaceCalendarEvent {
   id: string;
   event_id: string;
+  uid?: string;
   calendar_source: "native" | "google" | "microsoft" | string;
   calendar_id: string;
+  calendar_name?: string;
+  calendar_color?: string;
   title: string;
   description?: string;
   location?: string;

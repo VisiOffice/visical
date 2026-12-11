@@ -119,9 +119,18 @@ interface DragState {
   offsetMin?: number;
 }
 
-const HOUR_HEIGHT = 56; // px per hour -> 1344px full day
+const DEFAULT_HOUR_HEIGHT = 56; // px per hour at 50% zoom
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WORKWEEK_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+
+function getISOWeekNumber(year: number, month: number, day: number): number {
+  const d = new Date(Date.UTC(year, month, day));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+}
 
 const QUICK_PIN_ZONES = [
   { tz: "America/Los_Angeles", label: "PST · Los Angeles" },
@@ -207,12 +216,18 @@ interface PositionedEvent {
   heightPx: number;
   col: number;
   totalCols: number;
+  leftPct: number;
+  widthPct: number;
+  zIndex: number;
+  overlapping: boolean;
 }
 
 function layoutDayEvents(
   dayEvents: CalendarEventItem[],
   dayStartUTC: number,
   dayEndUTC: number,
+  hourHeight: number,
+  eventLayout: "side_by_side" | "overlap",
 ): PositionedEvent[] {
   if (dayEvents.length === 0) return [];
   const sorted = [...dayEvents].sort((a, b) => a.start_utc - b.start_utc || b.end_utc - a.end_utc);
@@ -260,12 +275,32 @@ function layoutDayEvents(
       const e = Math.min(ev.end_utc, dayEndUTC);
       const startMin = (s - dayStartUTC) / 60;
       const durMin = Math.max(18, (e - s) / 60);
+
+      let leftPct = (col / totalCols) * 100;
+      let widthPct = (1 / totalCols) * 100;
+      let zIndex = 2;
+      let overlapping = false;
+
+      if (eventLayout === "overlap" && totalCols > 1) {
+        overlapping = true;
+        const step = Math.min(100 / totalCols, 58 / Math.max(1, totalCols - 1));
+        leftPct = Math.min(72, col * step);
+        widthPct = col === totalCols - 1
+          ? Math.max(28, 100 - leftPct)
+          : Math.min(100 - leftPct, Math.max(38, step + 24));
+        zIndex = 2 + col;
+      }
+
       out.push({
         event: ev,
-        topPx: (startMin / 60) * HOUR_HEIGHT,
-        heightPx: Math.max(20, (durMin / 60) * HOUR_HEIGHT - 2),
+        topPx: (startMin / 60) * hourHeight,
+        heightPx: Math.max(20, (durMin / 60) * hourHeight - 2),
         col,
         totalCols,
+        leftPct,
+        widthPct,
+        zIndex,
+        overlapping,
       });
     }
   }
@@ -505,12 +540,50 @@ export function CalendarWorkspace({
     return () => window.clearInterval(id);
   }, []);
 
+  // Account Calendar Preferences (layout, zoom, filters, dedup, speedy meetings)
+  const calPrefs = useMemo(() => {
+    const raw = account.calendar_prefs;
+    const z = raw?.zoom;
+    const zoom: 25 | 50 | 75 | 100 = z === 25 || z === 50 || z === 75 || z === 100 ? z : 50;
+    return {
+      eventLayout: (raw?.event_layout === "overlap" ? "overlap" : "side_by_side") as
+        | "side_by_side"
+        | "overlap",
+      zoom,
+      showWeekNumbers: Boolean(raw?.show_week_numbers),
+      dimPastEvents: raw?.dim_past_events ?? true,
+      mergeDuplicates: raw?.merge_duplicates ?? true,
+      hideWeekends: Boolean(raw?.hide_weekends),
+      showDeclinedEvents: Boolean(raw?.show_declined_events),
+      defaultMeetingMin:
+        raw?.default_meeting_min && raw.default_meeting_min >= 5 && raw.default_meeting_min <= 240
+          ? raw.default_meeting_min
+          : 30,
+      speedyMeetings: Boolean(raw?.speedy_meetings),
+    };
+  }, [account.calendar_prefs]);
+
+  const hourHeight =
+    calPrefs.zoom === 25
+      ? 42
+      : calPrefs.zoom === 75
+        ? 76
+        : calPrefs.zoom === 100
+          ? 104
+          : DEFAULT_HOUR_HEIGHT;
+
+  const effectiveDefaultMin = useMemo(() => {
+    const base = calPrefs.defaultMeetingMin;
+    if (!calPrefs.speedyMeetings) return base;
+    return base >= 60 ? base - 10 : Math.max(5, base - 5);
+  }, [calPrefs.defaultMeetingMin, calPrefs.speedyMeetings]);
+
   // Auto-scroll to 8:00 AM on first mount or switching into day/week view
   useEffect(() => {
     if (view !== "month" && scrollBodyRef.current) {
-      scrollBodyRef.current.scrollTop = 7.5 * HOUR_HEIGHT;
+      scrollBodyRef.current.scrollTop = 7.5 * hourHeight;
     }
-  }, [view]);
+  }, [view, hourHeight]);
 
   // Unified calendar metadata list (Native + Google + Microsoft), with Main Calendar flag mapped from check_conflicts
   const allCalendars = useMemo<UnifiedCalendarMeta[]>(() => {
@@ -567,21 +640,35 @@ export function CalendarWorkspace({
     }
     if (view === "week") {
       const dow = base.getUTCDay(); // 0=Sun..6=Sat
+      if (calPrefs.hideWeekends) {
+        const mondayOffset = dow === 0 ? -6 : 1 - dow;
+        const mon = new Date(Date.UTC(anchorDate.year, anchorDate.month, anchorDate.day + mondayOffset, 12));
+        return Array.from({ length: 5 }, (_, i) => {
+          const d = new Date(mon.getTime() + i * 86400_000);
+          return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+        });
+      }
       const start = new Date(Date.UTC(anchorDate.year, anchorDate.month, anchorDate.day - dow, 12));
       return Array.from({ length: 7 }, (_, i) => {
         const d = new Date(start.getTime() + i * 86400_000);
         return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
       });
     }
-    // Month view: 6-week (42-day) grid starting Sunday on or before the 1st of month
+    // Month view: 6-week (42-day) grid starting Sunday (or Monday when weekends are hidden)
     const first = new Date(Date.UTC(anchorDate.year, anchorDate.month, 1, 12));
     const lead = first.getUTCDay();
     const gridStart = new Date(Date.UTC(anchorDate.year, anchorDate.month, 1 - lead, 12));
-    return Array.from({ length: 42 }, (_, i) => {
+    const full = Array.from({ length: 42 }, (_, i) => {
       const d = new Date(gridStart.getTime() + i * 86400_000);
-      return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+      return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate(), dow: d.getUTCDay() };
     });
-  }, [anchorDate, view]);
+    if (calPrefs.hideWeekends) {
+      return full
+        .filter((d) => d.dow !== 0 && d.dow !== 6)
+        .map(({ year, month, day }) => ({ year, month, day }));
+    }
+    return full.map(({ year, month, day }) => ({ year, month, day }));
+  }, [anchorDate, view, calPrefs.hideWeekends]);
 
   const rangeBounds = useMemo(() => {
     const first = visibleDays[0];
@@ -613,10 +700,59 @@ export function CalendarWorkspace({
     loadCalendarData();
   }, [loadCalendarData]);
 
-  const visibleEvents = useMemo(
-    () => events.filter((ev) => !hiddenCalIds[ev.calendar_id]),
-    [events, hiddenCalIds],
-  );
+  const { visibleEvents, mergedMetaByEventId } = useMemo(() => {
+    const filtered = events.filter((ev) => {
+      if (hiddenCalIds[ev.calendar_id]) return false;
+      if (!calPrefs.showDeclinedEvents && ev.rsvp_status === "declined") return false;
+      return true;
+    });
+    const mergedMeta = new Map<string, { colors: string[]; names: string[] }>();
+    if (!calPrefs.mergeDuplicates) {
+      return { visibleEvents: filtered, mergedMetaByEventId: mergedMeta };
+    }
+    const score = (ev: CalendarEventItem) =>
+      (mainCalIds.has(ev.calendar_id) ? 4 : 0) +
+      (ev.calendar_source === "native" ? 2 : 0) +
+      (ev.rsvp_status === "accepted" ? 1 : 0);
+
+    const groups = new Map<string, CalendarEventItem[]>();
+    const unkeyed: CalendarEventItem[] = [];
+    for (const ev of filtered) {
+      const normTitle = ev.title.trim().toLowerCase();
+      if (!normTitle) {
+        unkeyed.push(ev);
+        continue;
+      }
+      const key = `${ev.all_day ? "a" : "t"}|${ev.start_utc}|${ev.end_utc}|${normTitle}`;
+      const list = groups.get(key);
+      if (list) list.push(ev);
+      else groups.set(key, [ev]);
+    }
+    const deduped: CalendarEventItem[] = [...unkeyed];
+    for (const list of groups.values()) {
+      if (list.length === 1) {
+        deduped.push(list[0]);
+        continue;
+      }
+      const sorted = [...list].sort((a, b) => score(b) - score(a));
+      const primary = sorted[0];
+      const primaryColor = primary.calendar_color || calById.get(primary.calendar_id)?.color || "#14b8a6";
+      const extraColors: string[] = [];
+      const names: string[] = [];
+      for (const item of sorted) {
+        const nm = item.calendar_name || calById.get(item.calendar_id)?.name;
+        if (nm && !names.includes(nm)) names.push(nm);
+        const col = item.calendar_color || calById.get(item.calendar_id)?.color || "#14b8a6";
+        if (col !== primaryColor && !extraColors.includes(col)) extraColors.push(col);
+      }
+      if (names.length > 1 || extraColors.length > 0) {
+        mergedMeta.set(primary.id, { colors: extraColors.slice(0, 3), names });
+      }
+      deduped.push(primary);
+    }
+    deduped.sort((a, b) => a.start_utc - b.start_utc || a.end_utc - b.end_utc);
+    return { visibleEvents: deduped, mergedMetaByEventId: mergedMeta };
+  }, [events, hiddenCalIds, calPrefs.showDeclinedEvents, calPrefs.mergeDuplicates, mainCalIds, calById]);
 
   // Live "Up Next" HUD event — prioritizes Main Calendars across all accounts (never hijacked by teammate/holiday feeds).
   const upNextEvent = useMemo(() => {
@@ -737,7 +873,7 @@ export function CalendarWorkspace({
     setDraft(null);
     setInspected(ev);
     if (!ev.all_day && scrollBodyRef.current) {
-      const targetPx = ((sp.hour * 60 + sp.minute) / 60) * HOUR_HEIGHT;
+      const targetPx = ((sp.hour * 60 + sp.minute) / 60) * hourHeight;
       window.setTimeout(() => {
         scrollBodyRef.current?.scrollTo({ top: Math.max(0, targetPx - 120), behavior: "smooth" });
       }, 40);
@@ -856,7 +992,7 @@ export function CalendarWorkspace({
   const openQuickCreate = useCallback(() => {
     const nowP = getZonedParts(Math.floor(Date.now() / 1000), primaryTZ);
     const startMin = nowP.minute < 30 ? nowP.hour * 60 + 30 : Math.min(23 * 60, (nowP.hour + 1) * 60);
-    const endMin = Math.min(23 * 60 + 45, startMin + 30);
+    const endMin = Math.min(23 * 60 + 45, startMin + effectiveDefaultMin);
     const baseYMD = formatDayYMD(nowP.year, nowP.month, nowP.day);
     setInspected(null);
     setAttendeeInput("");
@@ -885,7 +1021,7 @@ export function CalendarWorkspace({
       busy: "busy",
     });
     window.setTimeout(() => nlpInputRef.current?.focus(), 0);
-  }, [primaryTZ, nativeCals, allCalendars]);
+  }, [primaryTZ, nativeCals, allCalendars, effectiveDefaultMin]);
 
   function openDraftForRange(dayIdx: number, startMin: number, endMin: number) {
     const day = visibleDays[dayIdx] || visibleDays[0];
@@ -1067,7 +1203,7 @@ export function CalendarWorkspace({
         }
       }
       if (scrollToMin !== null && scrollBodyRef.current) {
-        const targetPx = (scrollToMin / 60) * HOUR_HEIGHT;
+        const targetPx = (scrollToMin / 60) * hourHeight;
         const sc = scrollBodyRef.current;
         if (targetPx < sc.scrollTop + 40 || targetPx > sc.scrollTop + sc.clientHeight - 100) {
           sc.scrollTo({ top: Math.max(0, targetPx - 120), behavior: "smooth" });
@@ -1771,7 +1907,7 @@ export function CalendarWorkspace({
       if (!container) return;
       const rect = container.getBoundingClientRect();
       const relY = e.clientY - rect.top;
-      const minAtCursor = snap15((relY / HOUR_HEIGHT) * 60);
+      const minAtCursor = snap15((relY / hourHeight) * 60);
       const colCount = visibleDays.length;
       const relX = Math.max(0, Math.min(rect.width - 1, e.clientX - rect.left));
       const dayIdx = Math.max(0, Math.min(colCount - 1, Math.floor((relX / rect.width) * colCount)));
@@ -1805,7 +1941,9 @@ export function CalendarWorkspace({
       if (d.kind === "create") {
         const sMin = Math.min(d.startMin, d.currentMin);
         const eMin = Math.max(d.startMin, d.currentMin);
-        const finalEnd = eMin - sMin < 15 ? sMin + 30 : eMin;
+        const finalEnd = !d.moved || eMin - sMin < 15
+          ? Math.min(24 * 60, sMin + (slotsMode ? 30 : effectiveDefaultMin))
+          : eMin;
         const day = visibleDays[d.dayIndex];
         if (!day) return;
         const startUTC = zonedWallTimeToUTC(day.year, day.month, day.day, Math.floor(sMin / 60), sMin % 60, primaryTZ);
@@ -1894,7 +2032,7 @@ export function CalendarWorkspace({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [drag, visibleDays, primaryTZ, slotsMode, events, loadCalendarData, onError]);
+  }, [drag, visibleDays, primaryTZ, slotsMode, events, loadCalendarData, onError, hourHeight, effectiveDefaultMin, todayYMD, flashToast]);
 
   async function submitDraftModal(e: React.FormEvent) {
     e.preventDefault();
@@ -2132,7 +2270,11 @@ export function CalendarWorkspace({
 
   // Current time line offset in px
   const nowMinutesToday = todayParts.hour * 60 + todayParts.minute;
-  const nowLineTopPx = (nowMinutesToday / 60) * HOUR_HEIGHT;
+  const nowLineTopPx = (nowMinutesToday / 60) * hourHeight;
+  const activeWeekNum = useMemo(() => {
+    const first = visibleDays[0] || anchorDate;
+    return getISOWeekNumber(first.year, first.month, first.day);
+  }, [visibleDays, anchorDate]);
 
   return (
     <div className="vcal-shell" data-vc-theme={theme}>
@@ -2347,12 +2489,18 @@ export function CalendarWorkspace({
 
           {view === "month" ? (
             <div className="vcal-month-wrap">
-              <div className="vcal-month-weekdays">
-                {WEEKDAY_SHORT.map((wd) => (
+              <div
+                className="vcal-month-weekdays"
+                style={calPrefs.hideWeekends ? { gridTemplateColumns: "repeat(5, minmax(0, 1fr))" } : undefined}
+              >
+                {(calPrefs.hideWeekends ? WORKWEEK_SHORT : WEEKDAY_SHORT).map((wd) => (
                   <div key={wd} className="vcal-month-wd">{wd}</div>
                 ))}
               </div>
-              <div className="vcal-month-grid">
+              <div
+                className="vcal-month-grid"
+                style={calPrefs.hideWeekends ? { gridTemplateColumns: "repeat(5, minmax(0, 1fr))" } : undefined}
+              >
                 {visibleDays.map((d) => {
                   const ymd = formatDayYMD(d.year, d.month, d.day);
                   const isToday = ymd === todayYMD;
@@ -2375,12 +2523,13 @@ export function CalendarWorkspace({
                       </div>
                       <div className="vcal-month-pills">
                         {dayEvs.slice(0, 3).map((ev) => {
-                          const color = calById.get(ev.calendar_id)?.color || "#14b8a6";
+                          const color = ev.calendar_color || calById.get(ev.calendar_id)?.color || "#14b8a6";
+                          const isPast = calPrefs.dimPastEvents && ev.end_utc <= nowSec;
                           return (
                             <button
                               key={ev.id}
                               type="button"
-                              className="vcal-month-pill"
+                              className={`vcal-month-pill${isPast ? " past" : ""}${ev.rsvp_status === "declined" ? " declined" : ""}`}
                               style={{ borderLeftColor: color }}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -2406,13 +2555,18 @@ export function CalendarWorkspace({
               </div>
             </div>
           ) : (
-            <div className="vcal-timegrid-shell">
+            <div className={`vcal-timegrid-shell vcal-zoom-${calPrefs.zoom}`}>
               {/* Day headers + Multi-timezone gutter header */}
               <div className="vcal-head-row">
                 <div
                   className="vcal-gutter-head"
                   style={{ width: gutterWidth }}
                 >
+                  {calPrefs.showWeekNumbers && (
+                    <span className="vcal-week-num" title={`ISO Week ${activeWeekNum}`}>
+                      W{activeWeekNum}
+                    </span>
+                  )}
                   <div className="vcal-tz-cols">
                     {gutterZones.map((tz) => (
                       <div key={tz} className="vcal-tz-col-head" title={tz}>
@@ -2522,11 +2676,11 @@ export function CalendarWorkspace({
 
               {/* Scrollable 24-hour time grid */}
               <div className="vcal-scroll-body" ref={scrollBodyRef}>
-                <div className="vcal-grid-inner" style={{ height: 24 * HOUR_HEIGHT }}>
+                <div className="vcal-grid-inner" style={{ height: 24 * hourHeight }}>
                   {/* Multi-timezone hour labels */}
                   <div className="vcal-gutter" style={{ width: gutterWidth }}>
                     {HOURS.map((h) => (
-                      <div key={h} className="vcal-gutter-row" style={{ height: HOUR_HEIGHT }}>
+                      <div key={h} className="vcal-gutter-row" style={{ height: hourHeight }}>
                         {gutterZones.map((tz) => (
                           <span key={tz} className={`vcal-gutter-lbl ${tz === primaryTZ ? "primary" : ""}`}>
                             {h === 0 ? "" : formatHourInTZ(gutterRefDayUTC + h * 3600, tz, hour12)}
@@ -2550,7 +2704,7 @@ export function CalendarWorkspace({
                       const timedEvents = visibleEvents.filter(
                         (ev) => !ev.all_day && ev.start_utc < dayEndUTC && ev.end_utc > dayStartUTC,
                       );
-                      const positioned = layoutDayEvents(timedEvents, dayStartUTC, dayEndUTC);
+                      const positioned = layoutDayEvents(timedEvents, dayStartUTC, dayEndUTC, hourHeight, calPrefs.eventLayout);
                       const dayPickedSlots = slotsMode
                         ? pickedSlots.filter((s) => s.start_utc < dayEndUTC && s.end_utc > dayStartUTC)
                         : [];
@@ -2565,7 +2719,7 @@ export function CalendarWorkspace({
                             if (e.button !== 0) return;
                             if ((e.target as HTMLElement).closest(".vcal-event")) return;
                             const rect = e.currentTarget.getBoundingClientRect();
-                            const startMin = snap15(((e.clientY - rect.top) / HOUR_HEIGHT) * 60);
+                            const startMin = snap15(((e.clientY - rect.top) / hourHeight) * 60);
                             if (slotsMode) {
                               const nowUnix = Math.floor(Date.now() / 1000);
                               const clickedUTC = zonedWallTimeToUTC(
@@ -2594,7 +2748,7 @@ export function CalendarWorkspace({
                         >
                           {/* Hour grid lines */}
                           {HOURS.map((h) => (
-                            <div key={h} className="vcal-hour-cell" style={{ height: HOUR_HEIGHT }} />
+                            <div key={h} className="vcal-hour-cell" style={{ height: hourHeight }} />
                           ))}
 
                           {/* Past-time veil in Openings mode so non-selectable past hours are unmistakable */}
@@ -2622,8 +2776,8 @@ export function CalendarWorkspace({
                                 key={`${sl.start_utc}-${sl.end_utc}`}
                                 className="vcal-slot-overlay"
                                 style={{
-                                  top: (sMin / 60) * HOUR_HEIGHT,
-                                  height: (durMin / 60) * HOUR_HEIGHT - 2,
+                                  top: (sMin / 60) * hourHeight,
+                                  height: (durMin / 60) * hourHeight - 2,
                                 }}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -2645,10 +2799,10 @@ export function CalendarWorkspace({
                             <div
                               className={`vcal-drag-preview ${slotsMode ? "slots" : ""}`}
                               style={{
-                                top: (Math.min(drag.startMin, drag.currentMin) / 60) * HOUR_HEIGHT,
+                                top: (Math.min(drag.startMin, drag.currentMin) / 60) * hourHeight,
                                 height:
                                   (Math.max(15, Math.abs(drag.currentMin - drag.startMin)) / 60) *
-                                  HOUR_HEIGHT,
+                                  hourHeight,
                               }}
                             >
                               {minToHHMM(Math.min(drag.startMin, drag.currentMin))} –{" "}
@@ -2666,10 +2820,10 @@ export function CalendarWorkspace({
                             <div
                               className={`vcal-ghost-event ${draftPreview.conflicts.length > 0 ? "conflict" : ""}`}
                               style={{
-                                top: (draftPreview.startMin / 60) * HOUR_HEIGHT,
+                                top: (draftPreview.startMin / 60) * hourHeight,
                                 height: Math.max(
                                   24,
-                                  ((draftPreview.endMin - draftPreview.startMin) / 60) * HOUR_HEIGHT - 2,
+                                  ((draftPreview.endMin - draftPreview.startMin) / 60) * hourHeight - 2,
                                 ),
                                 borderLeftColor: calById.get(draft.calendarId)?.color || "var(--accent)",
                               }}
@@ -2690,8 +2844,8 @@ export function CalendarWorkspace({
                             <div
                               className="vcal-drag-preview"
                               style={{
-                                top: (drag.currentMin / 60) * HOUR_HEIGHT,
-                                height: ((drag.durationMin || 30) / 60) * HOUR_HEIGHT,
+                                top: (drag.currentMin / 60) * hourHeight,
+                                height: ((drag.durationMin || 30) / 60) * hourHeight,
                               }}
                             >
                               {drag.event.title}
@@ -2699,25 +2853,29 @@ export function CalendarWorkspace({
                           )}
 
                           {/* Rendered calendar event cards */}
-                          {positioned.map(({ event: ev, topPx, heightPx, col, totalCols }) => {
-                            const color = calById.get(ev.calendar_id)?.color || "#14b8a6";
+                          {positioned.map(({ event: ev, topPx, heightPx, leftPct, widthPct, zIndex, overlapping }) => {
+                            const color = ev.calendar_color || calById.get(ev.calendar_id)?.color || "#14b8a6";
                             const isResizing = drag?.kind === "resize" && drag.event?.id === ev.id && drag.moved;
                             let displayHeight = heightPx;
                             if (isResizing && drag) {
                               const sp = getZonedParts(ev.start_utc, primaryTZ);
                               const sMin = sp.hour * 60 + sp.minute;
-                              displayHeight = Math.max(20, ((Math.max(15, drag.currentMin - sMin)) / 60) * HOUR_HEIGHT - 2);
+                              displayHeight = Math.max(20, ((Math.max(15, drag.currentMin - sMin)) / 60) * hourHeight - 2);
                             }
                             const declined = ev.rsvp_status === "declined";
+                            const isPast = calPrefs.dimPastEvents && ev.end_utc <= nowSec;
+                            const merged = mergedMetaByEventId.get(ev.id);
                             return (
                               <div
                                 key={ev.id}
-                                className={`vcal-event ${declined ? "declined" : ""} ${ev.busy === "free" ? "free" : ""}`}
+                                className={`vcal-event ${declined ? "declined" : ""} ${ev.busy === "free" ? "free" : ""} ${isPast ? "past" : ""} ${overlapping ? "overlapping" : ""}`}
+                                title={merged ? `${ev.title} (${merged.names.join(" · ")})` : undefined}
                                 style={{
                                   top: topPx,
                                   height: displayHeight,
-                                  left: `calc(${(col / totalCols) * 100}% + 2px)`,
-                                  width: `calc(${(1 / totalCols) * 100}% - 4px)`,
+                                  left: `calc(${leftPct}% + 2px)`,
+                                  width: `calc(${widthPct}% - 4px)`,
+                                  zIndex,
                                   borderLeftColor: color,
                                   background: `color-mix(in srgb, ${color} 15%, var(--bg-surface))`,
                                 }}
@@ -2728,7 +2886,7 @@ export function CalendarWorkspace({
                                   const sp = getZonedParts(ev.start_utc, primaryTZ);
                                   const sMin = sp.hour * 60 + sp.minute;
                                   const rect = gridColsRef.current?.getBoundingClientRect();
-                                  const cursorMin = rect ? snap15(((e.clientY - rect.top) / HOUR_HEIGHT) * 60) : sMin;
+                                  const cursorMin = rect ? snap15(((e.clientY - rect.top) / hourHeight) * 60) : sMin;
                                   setDrag({
                                     kind: "move",
                                     dayIndex: dayIdx,
@@ -2743,7 +2901,16 @@ export function CalendarWorkspace({
                                   });
                                 }}
                               >
-                                <div className="vcal-event-title">{ev.title}</div>
+                                <div className="vcal-event-head-row">
+                                  <div className="vcal-event-title">{ev.title}</div>
+                                  {merged && merged.colors.length > 0 && (
+                                    <span className="vcal-merged-dots" aria-label="Merged across calendars">
+                                      {merged.colors.map((mc, idx) => (
+                                        <span key={idx} className="vcal-merged-dot" style={{ background: mc }} />
+                                      ))}
+                                    </span>
+                                  )}
+                                </div>
                                 {displayHeight >= 34 && (
                                   <div className="vcal-event-meta">
                                     <span>

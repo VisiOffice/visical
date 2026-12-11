@@ -1,7 +1,28 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Booking } from "@visioffice/booking";
-import { apiFetch, type Account, type CustomDomainItem, type EventType, type OAuthGrantItem } from "../api";
+import { apiFetch, type Account, type CalendarPrefs, type CustomDomainItem, type EventType, type OAuthGrantItem } from "../api";
+
+const DEFAULT_CAL_PREFS: CalendarPrefs = {
+  event_layout: "side_by_side",
+  zoom: 50,
+  show_week_numbers: false,
+  dim_past_events: true,
+  merge_duplicates: true,
+  hide_weekends: false,
+  show_declined_events: false,
+  default_meeting_min: 30,
+  speedy_meetings: false,
+  internal_domains: [],
+};
+
+function mergeCalPrefs(raw?: Partial<CalendarPrefs>): CalendarPrefs {
+  return {
+    ...DEFAULT_CAL_PREFS,
+    ...(raw || {}),
+    internal_domains: Array.isArray(raw?.internal_domains) ? raw.internal_domains : [],
+  };
+}
 
 interface SettingsTabProps {
   account: Account;
@@ -46,6 +67,8 @@ export function SettingsTab({
   const [hideBranding, setHideBranding] = useState(Boolean(account.hide_branding));
   const [logoURL, setLogoURL] = useState(account.logo_url || "");
   const [timeFormat, setTimeFormat] = useState<"12h" | "24h">(account.time_format || "12h");
+  const [calPrefs, setCalPrefs] = useState<CalendarPrefs>(() => mergeCalPrefs(account.calendar_prefs));
+  const [internalDomainInput, setInternalDomainInput] = useState("");
   const [newDomain, setNewDomain] = useState("");
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -80,7 +103,28 @@ export function SettingsTab({
     setHideBranding(Boolean(account.hide_branding));
     setLogoURL(account.logo_url || "");
     setTimeFormat(account.time_format || "12h");
+    setCalPrefs(mergeCalPrefs(account.calendar_prefs));
   }, [account]);
+
+  function patchCalPrefs(patch: Partial<CalendarPrefs>) {
+    setCalPrefs((prev) => ({ ...prev, ...patch }));
+  }
+
+  function addInternalDomain() {
+    const clean = internalDomainInput.trim().toLowerCase().replace(/^@/, "");
+    if (!clean || calPrefs.internal_domains.includes(clean)) {
+      setInternalDomainInput("");
+      return;
+    }
+    patchCalPrefs({ internal_domains: [...calPrefs.internal_domains, clean] });
+    setInternalDomainInput("");
+  }
+
+  function removeInternalDomain(entry: string) {
+    patchCalPrefs({
+      internal_domains: calPrefs.internal_domains.filter((d) => d !== entry),
+    });
+  }
 
   function detectBrowserTZ() {
     try {
@@ -107,6 +151,7 @@ export function SettingsTab({
           hide_branding: hideBranding,
           logo_url: logoURL,
           time_format: timeFormat,
+          calendar_prefs: calPrefs,
         }),
       });
       await onRefresh();
@@ -272,6 +317,241 @@ export function SettingsTab({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 1b. Calendar Preferences */}
+      <div className="panel">
+        <div className="panel-head">
+          <div>
+            <h2 className="panel-title">Calendar Preferences</h2>
+            <div className="muted" style={{ fontSize: 12, marginTop: 1 }}>
+              Customize layout, zoom density, event filters, meeting length, and internal conflict domains.
+            </div>
+          </div>
+          <Button className="btn btn-primary" type="submit" disabled={saving}>
+            {saving ? "Saving…" : "Save changes"}
+          </Button>
+        </div>
+
+        <div className="panel-pad stack" style={{ gap: 20 }}>
+          {/* Event Layout */}
+          <div>
+            <label className="field-label">Event Layout</label>
+            <div className="pref-card-grid pref-card-grid-2">
+              <button
+                type="button"
+                className={`pref-visual-card${calPrefs.event_layout === "overlap" ? " active" : ""}`}
+                onClick={() => patchCalPrefs({ event_layout: "overlap" })}
+              >
+                <div className="pref-preview-box">
+                  <div className="pref-preview-gutter"><span /><span /><span /></div>
+                  <div className="pref-preview-canvas">
+                    <div className="pref-preview-now" />
+                    <div className="pref-ev-a overlap">Sync</div>
+                    <div className="pref-ev-b overlap">1:1</div>
+                  </div>
+                </div>
+                <div className="pref-card-title">Google Style</div>
+                <div className="pref-card-sub">Events at the same time overlap</div>
+              </button>
+
+              <button
+                type="button"
+                className={`pref-visual-card${calPrefs.event_layout === "side_by_side" ? " active" : ""}`}
+                onClick={() => patchCalPrefs({ event_layout: "side_by_side" })}
+              >
+                <div className="pref-preview-box">
+                  <div className="pref-preview-gutter"><span /><span /><span /></div>
+                  <div className="pref-preview-canvas">
+                    <div className="pref-preview-now" />
+                    <div className="pref-ev-a side">Sync</div>
+                    <div className="pref-ev-b side">1:1</div>
+                  </div>
+                </div>
+                <div className="pref-card-title">Outlook Style</div>
+                <div className="pref-card-sub">Events never overlap</div>
+              </button>
+            </div>
+          </div>
+
+          {/* Calendar Zoom */}
+          <div>
+            <label className="field-label">Calendar Zoom</label>
+            <div className="pref-card-grid pref-card-grid-4">
+              {([25, 50, 75, 100] as const).map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  className={`pref-visual-card${calPrefs.zoom === pct ? " active" : ""}`}
+                  onClick={() => patchCalPrefs({ zoom: pct })}
+                >
+                  <div className={`pref-zoom-preview zoom-${pct}`}>
+                    <div className="pref-preview-now" />
+                  </div>
+                  <div className="pref-card-title">{pct}%</div>
+                  <div className="pref-card-sub">
+                    {pct === 25 ? "Compact" : pct === 50 ? "Default" : pct === 75 ? "Cozy" : "Expanded"}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Events display toggles */}
+          <div className="pref-toggle-list">
+            <label className="pref-toggle-row">
+              <div>
+                <div className="pref-toggle-title">Week numbers</div>
+                <div className="pref-toggle-sub">Show ISO week number (e.g. W50) in the calendar header</div>
+              </div>
+              <input
+                type="checkbox"
+                className="pref-switch"
+                checked={calPrefs.show_week_numbers}
+                onChange={(e) => patchCalPrefs({ show_week_numbers: e.target.checked })}
+              />
+            </label>
+
+            <label className="pref-toggle-row">
+              <div>
+                <div className="pref-toggle-title">Dim past events</div>
+                <div className="pref-toggle-sub">Subtly fade completed events so upcoming meetings stand out</div>
+              </div>
+              <input
+                type="checkbox"
+                className="pref-switch"
+                checked={calPrefs.dim_past_events}
+                onChange={(e) => patchCalPrefs({ dim_past_events: e.target.checked })}
+              />
+            </label>
+
+            <label className="pref-toggle-row">
+              <div>
+                <div className="pref-toggle-title">Merge duplicate events</div>
+                <div className="pref-toggle-sub">Combine identical events synced across multiple calendars into one block</div>
+              </div>
+              <input
+                type="checkbox"
+                className="pref-switch"
+                checked={calPrefs.merge_duplicates}
+                onChange={(e) => patchCalPrefs({ merge_duplicates: e.target.checked })}
+              />
+            </label>
+
+            <label className="pref-toggle-row">
+              <div>
+                <div className="pref-toggle-title">Hide weekends</div>
+                <div className="pref-toggle-sub">Show Monday through Friday in Week and Month views</div>
+              </div>
+              <input
+                type="checkbox"
+                className="pref-switch"
+                checked={calPrefs.hide_weekends}
+                onChange={(e) => patchCalPrefs({ hide_weekends: e.target.checked })}
+              />
+            </label>
+
+            <label className="pref-toggle-row">
+              <div>
+                <div className="pref-toggle-title">Show declined events</div>
+                <div className="pref-toggle-sub">Keep declined invitations visible (crossed out) on your grid</div>
+              </div>
+              <input
+                type="checkbox"
+                className="pref-switch"
+                checked={calPrefs.show_declined_events}
+                onChange={(e) => patchCalPrefs({ show_declined_events: e.target.checked })}
+              />
+            </label>
+          </div>
+
+          {/* Meeting length & Speedy meetings */}
+          <div className="grid-2" style={{ gap: 14, alignItems: "center" }}>
+            <div>
+              <label className="field-label">Default meeting length</label>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input
+                  type="number"
+                  min={5}
+                  max={240}
+                  step={5}
+                  className="input"
+                  style={{ width: 92 }}
+                  value={calPrefs.default_meeting_min}
+                  onChange={(e) =>
+                    patchCalPrefs({
+                      default_meeting_min: Math.max(5, Math.min(240, Number(e.target.value) || 30)),
+                    })
+                  }
+                />
+                <span className="muted" style={{ fontSize: 12.5 }}>
+                  minutes
+                  {calPrefs.speedy_meetings
+                    ? ` (speedy: ${
+                        calPrefs.default_meeting_min >= 60
+                          ? calPrefs.default_meeting_min - 10
+                          : Math.max(5, calPrefs.default_meeting_min - 5)
+                      } min)`
+                    : ""}
+                </span>
+              </div>
+            </div>
+
+            <label className="pref-toggle-row" style={{ padding: "8px 12px", borderRadius: 8, border: "1px solid var(--border)" }}>
+              <div>
+                <div className="pref-toggle-title">Speedy meetings</div>
+                <div className="pref-toggle-sub">End 30m meetings at 25m and 60m meetings at 50m</div>
+              </div>
+              <input
+                type="checkbox"
+                className="pref-switch"
+                checked={calPrefs.speedy_meetings}
+                onChange={(e) => patchCalPrefs({ speedy_meetings: e.target.checked })}
+              />
+            </label>
+          </div>
+
+          {/* Internal Domains and Emails */}
+          <div>
+            <label className="field-label">Internal Domains &amp; Emails</label>
+            <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+              Used by <strong>Ignore my internal conflicts</strong> in Openings. Add domains (e.g. <code>regatlas.app</code>) or specific teammate emails.
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                className="input"
+                value={internalDomainInput}
+                onChange={(e) => setInternalDomainInput(e.target.value)}
+                placeholder="e.g. regatlas.app or johnny@regatlas.app"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addInternalDomain();
+                  }
+                }}
+              />
+              <Button className="btn" type="button" onClick={addInternalDomain}>
+                Add
+              </Button>
+            </div>
+            {calPrefs.internal_domains.length > 0 && (
+              <div className="pref-chip-list">
+                {calPrefs.internal_domains.map((dom) => (
+                  <span key={dom} className="pref-chip">
+                    {dom}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${dom}`}
+                      onClick={() => removeInternalDomain(dom)}
+                    >
+                      &times;
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

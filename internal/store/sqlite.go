@@ -41,6 +41,9 @@ var migration0008 string
 //go:embed migrations/0009_slot_offers.sql
 var migration0009 string
 
+//go:embed migrations/0010_calendar_prefs.sql
+var migration0010 string
+
 type SQLiteStore struct {
 	db      *sql.DB
 	dialect sqlDialect
@@ -180,6 +183,18 @@ func (s *SQLiteStore) migrate(ctx context.Context) error {
 			return err
 		}
 	}
+	var v10 int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 10`).Scan(&v10); err != nil {
+		return err
+	}
+	if v10 == 0 {
+		if _, err := s.db.ExecContext(ctx, migration0010); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (10, ?)`, NowUnix()); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -270,6 +285,12 @@ func (s *SQLiteStore) CreateAccount(ctx context.Context, a *Account) error {
 	if a.TimeFormat == "" {
 		a.TimeFormat = "12h"
 	}
+	if a.CalendarPrefs.Zoom == 0 && a.CalendarPrefs.EventLayout == "" && a.CalendarPrefs.DefaultMeetingMin == 0 {
+		a.CalendarPrefs = DefaultCalendarPrefs()
+	} else {
+		a.CalendarPrefs = NormalizeCalendarPrefs(a.CalendarPrefs)
+	}
+	prefsJSON, _ := json.Marshal(a.CalendarPrefs)
 	isOwner := 0
 	if a.IsOwner {
 		isOwner = 1
@@ -281,9 +302,9 @@ func (s *SQLiteStore) CreateAccount(ctx context.Context, a *Account) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.exec(ctx, `
-		INSERT INTO accounts(id, issuer, subject, slug, email, name, timezone, welcome_message, brand_color, booking_theme, hide_branding, logo_url, time_format, password_hash, is_owner, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Issuer, a.Subject, a.Slug, a.Email, a.Name, a.Timezone, a.WelcomeMessage, a.BrandColor, a.BookingTheme, hideBranding, a.LogoURL, a.TimeFormat, a.PasswordHash, isOwner, a.CreatedAt, a.UpdatedAt,
+		INSERT INTO accounts(id, issuer, subject, slug, email, name, timezone, welcome_message, brand_color, booking_theme, hide_branding, logo_url, time_format, calendar_prefs_json, password_hash, is_owner, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Issuer, a.Subject, a.Slug, a.Email, a.Name, a.Timezone, a.WelcomeMessage, a.BrandColor, a.BookingTheme, hideBranding, a.LogoURL, a.TimeFormat, string(prefsJSON), a.PasswordHash, isOwner, a.CreatedAt, a.UpdatedAt,
 	)
 	if isUniqueErr(err) {
 		return ErrConflict
@@ -291,12 +312,13 @@ func (s *SQLiteStore) CreateAccount(ctx context.Context, a *Account) error {
 	return err
 }
 
-const accountColumns = `id, issuer, subject, slug, email, name, timezone, welcome_message, brand_color, booking_theme, hide_branding, logo_url, time_format, password_hash, is_owner, created_at, updated_at`
+const accountColumns = `id, issuer, subject, slug, email, name, timezone, welcome_message, brand_color, booking_theme, hide_branding, logo_url, time_format, calendar_prefs_json, password_hash, is_owner, created_at, updated_at`
 
 func scanAccount(row interface{ Scan(dest ...any) error }) (*Account, error) {
 	var a Account
 	var hideBranding, isOwner int
-	if err := row.Scan(&a.ID, &a.Issuer, &a.Subject, &a.Slug, &a.Email, &a.Name, &a.Timezone, &a.WelcomeMessage, &a.BrandColor, &a.BookingTheme, &hideBranding, &a.LogoURL, &a.TimeFormat, &a.PasswordHash, &isOwner, &a.CreatedAt, &a.UpdatedAt); err != nil {
+	var prefsJSON string
+	if err := row.Scan(&a.ID, &a.Issuer, &a.Subject, &a.Slug, &a.Email, &a.Name, &a.Timezone, &a.WelcomeMessage, &a.BrandColor, &a.BookingTheme, &hideBranding, &a.LogoURL, &a.TimeFormat, &prefsJSON, &a.PasswordHash, &isOwner, &a.CreatedAt, &a.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -313,6 +335,11 @@ func scanAccount(row interface{ Scan(dest ...any) error }) (*Account, error) {
 	if a.TimeFormat == "" {
 		a.TimeFormat = "12h"
 	}
+	prefs := DefaultCalendarPrefs()
+	if strings.TrimSpace(prefsJSON) != "" && strings.TrimSpace(prefsJSON) != "{}" {
+		_ = json.Unmarshal([]byte(prefsJSON), &prefs)
+	}
+	a.CalendarPrefs = NormalizeCalendarPrefs(prefs)
 	return &a, nil
 }
 
@@ -342,15 +369,17 @@ func (s *SQLiteStore) UpdateAccount(ctx context.Context, a *Account, actor Actor
 	if a.HideBranding {
 		hideBranding = 1
 	}
+	a.CalendarPrefs = NormalizeCalendarPrefs(a.CalendarPrefs)
+	prefsJSON, _ := json.Marshal(a.CalendarPrefs)
 	tx, err := s.beginImmediate(ctx)
 	if err != nil {
 		return err
 	}
 	_, err = s.txExec(ctx, tx, `
 		UPDATE accounts
-		SET slug = ?, name = ?, timezone = ?, welcome_message = ?, brand_color = ?, booking_theme = ?, hide_branding = ?, logo_url = ?, time_format = ?, updated_at = ?
+		SET slug = ?, name = ?, timezone = ?, welcome_message = ?, brand_color = ?, booking_theme = ?, hide_branding = ?, logo_url = ?, time_format = ?, calendar_prefs_json = ?, updated_at = ?
 		WHERE id = ?`,
-		a.Slug, a.Name, a.Timezone, a.WelcomeMessage, a.BrandColor, a.BookingTheme, hideBranding, a.LogoURL, a.TimeFormat, a.UpdatedAt, a.ID)
+		a.Slug, a.Name, a.Timezone, a.WelcomeMessage, a.BrandColor, a.BookingTheme, hideBranding, a.LogoURL, a.TimeFormat, string(prefsJSON), a.UpdatedAt, a.ID)
 	if err != nil {
 		s.rollbackImmediate(tx)
 		if isUniqueErr(err) {

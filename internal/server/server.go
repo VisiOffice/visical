@@ -645,15 +645,16 @@ func isValidHexColor(s string) bool {
 
 func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	var in struct {
-		Slug           *string `json:"slug"`
-		Name           *string `json:"name"`
-		Timezone       *string `json:"timezone"`
-		WelcomeMessage *string `json:"welcome_message"`
-		BrandColor     *string `json:"brand_color"`
-		BookingTheme   *string `json:"booking_theme"`
-		HideBranding   *bool   `json:"hide_branding"`
-		LogoURL        *string `json:"logo_url"`
-		TimeFormat     *string `json:"time_format"`
+		Slug           *string              `json:"slug"`
+		Name           *string              `json:"name"`
+		Timezone       *string              `json:"timezone"`
+		WelcomeMessage *string              `json:"welcome_message"`
+		BrandColor     *string              `json:"brand_color"`
+		BookingTheme   *string              `json:"booking_theme"`
+		HideBranding   *bool                `json:"hide_branding"`
+		LogoURL        *string              `json:"logo_url"`
+		TimeFormat     *string              `json:"time_format"`
+		CalendarPrefs  *store.CalendarPrefs `json:"calendar_prefs"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -725,6 +726,27 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request, p *auth.
 			return
 		}
 		acc.TimeFormat = tf
+	}
+	if in.CalendarPrefs != nil {
+		cp := store.NormalizeCalendarPrefs(*in.CalendarPrefs)
+		cleanDomains := make([]string, 0, len(cp.InternalDomains))
+		seenDom := map[string]bool{}
+		for _, raw := range cp.InternalDomains {
+			entry := strings.ToLower(strings.TrimSpace(raw))
+			entry = strings.TrimPrefix(entry, "@")
+			if entry == "" || len(entry) > 160 || strings.ContainsAny(entry, " \t\r\n/") {
+				continue
+			}
+			if !seenDom[entry] {
+				seenDom[entry] = true
+				cleanDomains = append(cleanDomains, entry)
+			}
+			if len(cleanDomains) >= 50 {
+				break
+			}
+		}
+		cp.InternalDomains = cleanDomains
+		acc.CalendarPrefs = cp
 	}
 	if err := s.store.UpdateAccount(r.Context(), &acc, p.Actor()); err != nil {
 		if errors.Is(err, store.ErrConflict) {

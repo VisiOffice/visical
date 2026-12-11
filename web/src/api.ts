@@ -1,3 +1,16 @@
+export interface CalendarPrefs {
+  event_layout: "side_by_side" | "overlap";
+  zoom: 25 | 50 | 75 | 100;
+  show_week_numbers: boolean;
+  dim_past_events: boolean;
+  merge_duplicates: boolean;
+  hide_weekends: boolean;
+  show_declined_events: boolean;
+  default_meeting_min: number;
+  speedy_meetings: boolean;
+  internal_domains: string[];
+}
+
 export interface Account {
   id: string;
   slug: string;
@@ -10,6 +23,7 @@ export interface Account {
   hide_branding?: boolean;
   logo_url?: string;
   time_format?: "12h" | "24h";
+  calendar_prefs?: Partial<CalendarPrefs>;
 }
 
 export interface WeeklyWindow {

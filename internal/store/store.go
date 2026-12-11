@@ -67,24 +67,71 @@ type Calendar struct {
 	UpdatedAt        int64  `json:"updated_at"`
 }
 
+type CalendarPrefs struct {
+	EventLayout        string   `json:"event_layout"`         // "side_by_side" | "overlap"
+	Zoom               int      `json:"zoom"`                 // 25 | 50 | 75 | 100
+	ShowWeekNumbers    bool     `json:"show_week_numbers"`
+	DimPastEvents      bool     `json:"dim_past_events"`
+	MergeDuplicates    bool     `json:"merge_duplicates"`
+	HideWeekends       bool     `json:"hide_weekends"`
+	ShowDeclinedEvents bool     `json:"show_declined_events"`
+	DefaultMeetingMin  int      `json:"default_meeting_min"`
+	SpeedyMeetings     bool     `json:"speedy_meetings"`
+	InternalDomains    []string `json:"internal_domains"`
+}
+
+func DefaultCalendarPrefs() CalendarPrefs {
+	return CalendarPrefs{
+		EventLayout:        "side_by_side",
+		Zoom:               50,
+		ShowWeekNumbers:    false,
+		DimPastEvents:      true,
+		MergeDuplicates:    true,
+		HideWeekends:       false,
+		ShowDeclinedEvents: false,
+		DefaultMeetingMin:  30,
+		SpeedyMeetings:     false,
+		InternalDomains:    []string{},
+	}
+}
+
+func NormalizeCalendarPrefs(p CalendarPrefs) CalendarPrefs {
+	if p.EventLayout != "overlap" && p.EventLayout != "side_by_side" {
+		p.EventLayout = "side_by_side"
+	}
+	switch p.Zoom {
+	case 25, 50, 75, 100:
+	default:
+		p.Zoom = 50
+	}
+	if p.DefaultMeetingMin < 5 || p.DefaultMeetingMin > 240 {
+		p.DefaultMeetingMin = 30
+	}
+	if p.InternalDomains == nil {
+		p.InternalDomains = []string{}
+	}
+	return p
+}
+
 type Account struct {
-	ID             string `json:"id"`
-	Issuer         string `json:"issuer"`
-	Subject        string `json:"subject"`
-	Slug           string `json:"slug"`
-	Email          string `json:"email"`
-	Name           string `json:"name"`
-	Timezone       string `json:"timezone"`
-	WelcomeMessage string `json:"welcome_message"`
-	BrandColor     string `json:"brand_color"`
-	BookingTheme   string `json:"booking_theme"` // "auto" | "light" | "dark"
-	HideBranding   bool   `json:"hide_branding"`
-	LogoURL        string `json:"logo_url"`
-	TimeFormat     string `json:"time_format"` // "12h" | "24h"
-	PasswordHash   string `json:"-"`
-	IsOwner        bool   `json:"is_owner"`
-	CreatedAt      int64  `json:"created_at"`
-	UpdatedAt      int64  `json:"updated_at"`
+	ID             string        `json:"id"`
+	Issuer         string        `json:"issuer"`
+	Subject        string        `json:"subject"`
+	Slug           string        `json:"slug"`
+	Email          string        `json:"email"`
+	Name           string        `json:"name"`
+	Timezone       string        `json:"timezone"`
+	WelcomeMessage string        `json:"welcome_message"`
+	BrandColor     string        `json:"brand_color"`
+	BookingTheme   string        `json:"booking_theme"` // "auto" | "light" | "dark"
+	HideBranding   bool          `json:"hide_branding"`
+	LogoURL        string        `json:"logo_url"`
+	TimeFormat     string        `json:"time_format"` // "12h" | "24h"
+	CalendarPrefs  CalendarPrefs `json:"calendar_prefs"`
+	PasswordHash   string        `json:"-"`
+	IsOwner        bool          `json:"is_owner"`
+	CreatedAt      int64         `json:"created_at"`
+	UpdatedAt      int64         `json:"updated_at"`
 }
 
 type Resource struct {

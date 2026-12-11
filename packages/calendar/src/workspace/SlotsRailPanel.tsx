@@ -68,10 +68,10 @@ const HOLD_COLORS = [
   { hex: "#64748b", label: "Slate" },
 ];
 
-const DURATIONS = [15, 20, 30, 45, 60, 90, 120];
+const DURATIONS = [15, 20, 25, 30, 40, 45, 50, 60, 80, 90, 120];
 const PREFS_KEY = "visical-slots-prefs-v1";
 
-function loadSlotsPrefs(defaultName: string): SlotsPrefs {
+function loadSlotsPrefs(defaultName: string, defaultDurationMin = 30): SlotsPrefs {
   const base: SlotsPrefs = {
     linkStyle: "plaintext_url",
     dateFormat: "default",
@@ -82,7 +82,7 @@ function loadSlotsPrefs(defaultName: string): SlotsPrefs {
     holdBusy: "free",
     titleTemplate: defaultName ? `${defaultName} <> {{invitee_name}}` : "Meeting <> {{invitee_name}}",
     attendees: "",
-    durationMin: 30,
+    durationMin: defaultDurationMin,
     conferencing: "",
     location: "",
     calendarId: "",
@@ -243,9 +243,15 @@ export function SlotsRailPanel({
   onToast,
   onError,
 }: SlotsRailPanelProps) {
-  const [prefs, setPrefs] = useState<SlotsPrefs>(() =>
-    loadSlotsPrefs(account.name || account.slug || ""),
-  );
+  const [prefs, setPrefs] = useState<SlotsPrefs>(() => {
+    const rawMin = account.calendar_prefs?.default_meeting_min || 30;
+    const defMin = account.calendar_prefs?.speedy_meetings
+      ? rawMin >= 60
+        ? rawMin - 10
+        : Math.max(5, rawMin - 5)
+      : rawMin;
+    return loadSlotsPrefs(account.name || account.slug || "", defMin);
+  });
 
   // Per-offer transient fields (reset per invitee rather than persisted)
   const [inviteeEmail, setInviteeEmail] = useState("");

@@ -223,26 +223,52 @@ func emailDomain(email string) string {
 	return parts[1]
 }
 
-// isInternalEvent returns true when every non-empty participant shares the host's domain
-// (or there are no external attendees).
-func isInternalEvent(ev store.CalendarEvent, hostEmail string) bool {
-	hostDom := emailDomain(hostEmail)
-	if hostDom == "" {
+// isInternalEvent returns true when every non-empty participant matches either the host's
+// email domain or any domain/email configured in account.CalendarPrefs.InternalDomains.
+func isInternalEvent(ev store.CalendarEvent, host *store.Account) bool {
+	if host == nil {
+		return false
+	}
+	allowedDomains := map[string]bool{}
+	allowedEmails := map[string]bool{}
+	if d := emailDomain(host.Email); d != "" {
+		allowedDomains[d] = true
+	}
+	for _, entry := range host.CalendarPrefs.InternalDomains {
+		e := strings.ToLower(strings.TrimSpace(entry))
+		e = strings.TrimPrefix(e, "@")
+		if e == "" {
+			continue
+		}
+		if strings.Contains(e, "@") {
+			allowedEmails[e] = true
+		} else {
+			allowedDomains[e] = true
+		}
+	}
+	if len(allowedDomains) == 0 && len(allowedEmails) == 0 {
 		return false
 	}
 	if len(ev.Attendees) == 0 {
 		return true
 	}
+	isAllowed := func(rawEmail string) bool {
+		em := strings.ToLower(strings.TrimSpace(rawEmail))
+		if em == "" {
+			return true
+		}
+		if allowedEmails[em] {
+			return true
+		}
+		return allowedDomains[emailDomain(em)]
+	}
 	for _, a := range ev.Attendees {
-		d := emailDomain(a.Email)
-		if d != "" && d != hostDom {
+		if !isAllowed(a.Email) {
 			return false
 		}
 	}
-	if ev.OrganizerEmail != "" {
-		if d := emailDomain(ev.OrganizerEmail); d != "" && d != hostDom {
-			return false
-		}
+	if !isAllowed(ev.OrganizerEmail) {
+		return false
 	}
 	return true
 }
@@ -389,7 +415,7 @@ func (s *Server) computeSlotOfferAvailability(ctx context.Context, acc *store.Ac
 				if offer.IgnoreFlexibleMeetings && (ev.Status == "tentative" || ev.RSVPStatus == "tentative") {
 					continue
 				}
-				if offer.IgnoreInternalConflicts && isInternalEvent(ev, acc.Email) {
+				if offer.IgnoreInternalConflicts && isInternalEvent(ev, acc) {
 					continue
 				}
 				insts, expErr := calrrule.Expand(ev.StartUTC, ev.EndUTC, ev.Timezone, ev.RRule, ev.ExDates, minStart-3600, maxEnd+3600)
