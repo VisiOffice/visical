@@ -17,6 +17,10 @@ function forwardToBackend(request, path, search = "") {
     "X-Goog-Channel-ID",
     "X-Goog-Channel-Token",
     "X-Goog-Resource-State",
+    "Idempotency-Key",
+    "X-Request-Id",
+    "Mcp-Session-Id",
+    "MCP-Protocol-Version",
   ]) {
     const value = request.headers.get(key);
     if (value !== null) headers.set(key, value);
@@ -56,7 +60,10 @@ export default {
       url.pathname.startsWith("/api/") ||
       url.pathname.startsWith("/auth/") ||
       url.pathname.startsWith("/oauth/") ||
+      url.pathname === "/mcp" ||
       url.pathname === "/.well-known/oauth-authorization-server" ||
+      url.pathname === "/.well-known/oauth-protected-resource" ||
+      url.pathname === "/.well-known/oauth-protected-resource/mcp" ||
       url.pathname === "/openapi.yaml"
     ) {
       return forwardToBackend(request, url.pathname, url.search);

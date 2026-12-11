@@ -87,6 +87,10 @@ function proxyTo(origin, request, path, search = "") {
     "X-Goog-Channel-ID",
     "X-Goog-Channel-Token",
     "X-Goog-Resource-State",
+    "Idempotency-Key",
+    "X-Request-Id",
+    "Mcp-Session-Id",
+    "MCP-Protocol-Version",
   ]) {
     const val = request.headers.get(key);
     if (val !== null) headers.set(key, val);
@@ -254,12 +258,15 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname;
 
-    // 1. Forward API, Auth, OAuth, and OpenAPI directly to api.visical.app (same-origin for root booking links).
+    // 1. Forward API, Auth, OAuth, MCP, and OpenAPI directly to api.visical.app (same-origin for root booking links).
     if (
       pathname.startsWith("/api/") ||
       pathname.startsWith("/auth/") ||
       pathname.startsWith("/oauth/") ||
+      pathname === "/mcp" ||
       pathname === "/.well-known/oauth-authorization-server" ||
+      pathname === "/.well-known/oauth-protected-resource" ||
+      pathname === "/.well-known/oauth-protected-resource/mcp" ||
       pathname === "/openapi.yaml"
     ) {
       return proxyTo(apiOrigin, request, pathname, url.search);

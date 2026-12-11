@@ -258,6 +258,57 @@ valid := subtle.ConstantTimeCompare([]byte(sigV1), []byte(expected)) == 1`}</cod
     </div>
   </section>
 
+  <!-- MCP: REMOTE OAUTH & LOCAL STDIO -->
+  <section id="mcp" class="section border-t border-slate-200 dark:border-slate-800/70">
+    <div class="container-wide space-y-6">
+      <div class="max-w-2xl">
+        <span class="text-xs font-mono uppercase tracking-wider text-violet-400">Model Context Protocol (MCP)</span>
+        <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Remote OAuth 2.0 MCP &amp; local stdio
+        </h2>
+        <p class="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-400">
+          Connect Claude, ChatGPT, Cursor, or VS Code directly to <code class="font-mono text-xs">https://api.visical.app/mcp</code> using standard MCP OAuth 2.0 discovery (RFC 9728 + RFC 8414 + RFC 7591 Dynamic Client Registration + PKCE S256) — or run <code class="font-mono text-xs">visical mcp</code> locally over stdio.
+        </p>
+      </div>
+
+      <div class="grid lg:grid-cols-2 gap-6">
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500 flex justify-between">
+            <span>Remote Streamable HTTP MCP (OAuth 2.0)</span>
+            <span class="text-teal-500">Zero local install</span>
+          </div>
+          <pre class="p-4 text-xs font-mono text-teal-300 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`// Point any OAuth-capable MCP client at:
+https://api.visical.app/mcp
+
+// Discovery endpoints (automatic):
+// 1. /.well-known/oauth-protected-resource
+// 2. /.well-known/oauth-authorization-server
+// 3. POST /oauth/register (public PKCE S256 client)
+// 4. GET  /oauth/authorize -> user consent -> POST /oauth/token`}</code></pre>
+        </div>
+
+        <div class="surface-card p-0 overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-500 flex justify-between">
+            <span>Local stdio MCP (personal or agent token)</span>
+            <span class="text-violet-400">visical mcp</span>
+          </div>
+          <pre class="p-4 text-xs font-mono text-violet-200 bg-slate-950 overflow-x-auto leading-relaxed"><code>{`{
+  "mcpServers": {
+    "visical": {
+      "command": "visical",
+      "args": ["mcp"],
+      "env": {
+        "VISICAL_URL": "https://api.visical.app",
+        "VISICAL_TOKEN": "vcal_propose_..."
+      }
+    }
+  }
+}`}</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- INTERACTIVE OPENAPI EXPLORER -->
   <section id="interactive-reference" class="section border-t border-slate-200 dark:border-slate-800/70">
     <div class="container-wide space-y-4">

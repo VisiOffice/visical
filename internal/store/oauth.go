@@ -66,6 +66,12 @@ type OAuthClient struct {
 	RevokedAt        int64    `json:"revoked_at,omitempty"`
 }
 
+// IsPublic reports whether this OAuth client is a public PKCE client
+// (token_endpoint_auth_method="none", no client_secret).
+func (c *OAuthClient) IsPublic() bool {
+	return c != nil && c.ClientSecretHash == ""
+}
+
 type OAuthGrant struct {
 	ID         string `json:"id"`
 	AccountID  string `json:"account_id"`

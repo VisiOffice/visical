@@ -124,6 +124,9 @@ func (s *Server) oauthIssuer() string {
 
 func (s *Server) registerOAuthProtocolRoutes() {
 	s.mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.handleOAuthMetadata)
+	s.mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.handleOAuthProtectedResourceMetadata)
+	s.mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", s.handleOAuthProtectedResourceMetadata)
+	s.mux.HandleFunc("POST /oauth/register", s.handleOAuthRegister)
 	s.mux.HandleFunc("GET /oauth/authorize", s.handleOAuthAuthorizeGet)
 	s.mux.HandleFunc("POST /oauth/authorize", s.handleOAuthAuthorizePost)
 	s.mux.HandleFunc("POST /oauth/token", s.handleOAuthToken)
@@ -243,12 +246,24 @@ func ValidateOAuthRedirectURI(raw string, production bool) error {
 	}
 }
 
+// ValidatePublicOAuthRedirectURI validates redirect URIs for public PKCE clients
+// (RFC 8252 §7.3): https:// anywhere, or loopback http://localhost / http://127.0.0.1 / http://[::1].
+func ValidatePublicOAuthRedirectURI(raw string) error {
+	return ValidateOAuthRedirectURI(raw, false)
+}
+
 func (s *Server) matchRegisteredRedirectURI(cli *store.OAuthClient, redirectURI string) bool {
 	if redirectURI == "" {
 		return false
 	}
-	if err := ValidateOAuthRedirectURI(redirectURI, s.cfg.Production); err != nil {
-		return false
+	if cli.IsPublic() {
+		if err := ValidatePublicOAuthRedirectURI(redirectURI); err != nil {
+			return false
+		}
+	} else {
+		if err := ValidateOAuthRedirectURI(redirectURI, s.cfg.Production); err != nil {
+			return false
+		}
 	}
 	for _, reg := range cli.RedirectURIs {
 		if reg == redirectURI {
@@ -335,7 +350,11 @@ p{margin:0;color:#93a6b8;font-size:14px;line-height:1.5}
 		html.EscapeString(title), html.EscapeString(title), html.EscapeString(detail))
 }
 
-// --- RFC 8414 Metadata ---
+// --- RFC 8414 & RFC 9728 Metadata ---
+
+func (s *Server) mcpResourceURL(r *http.Request) string {
+	return strings.TrimRight(s.cfg.PublicURL, "/") + "/mcp"
+}
 
 func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 	issuer := s.oauthIssuer()
@@ -345,13 +364,137 @@ func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 		"authorization_endpoint":                     issuer + "/oauth/authorize",
 		"token_endpoint":                             issuer + "/oauth/token",
 		"revocation_endpoint":                        issuer + "/oauth/revoke",
+		"registration_endpoint":                      issuer + "/oauth/register",
 		"response_types_supported":                   []string{"code"},
 		"grant_types_supported":                      []string{"authorization_code", "refresh_token"},
-		"token_endpoint_auth_methods_supported":      []string{"client_secret_basic"},
-		"revocation_endpoint_auth_methods_supported": []string{"client_secret_basic"},
+		"token_endpoint_auth_methods_supported":      []string{"client_secret_basic", "none"},
+		"revocation_endpoint_auth_methods_supported": []string{"client_secret_basic", "none"},
 		"code_challenge_methods_supported":           []string{"S256"},
 		"scopes_supported":                           store.AllOAuthScopes(),
 		"authorization_response_iss_parameter_supported": true,
+	})
+}
+
+func (s *Server) handleOAuthProtectedResourceMetadata(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"resource":                 s.mcpResourceURL(r),
+		"authorization_servers":    []string{s.oauthIssuer()},
+		"scopes_supported":         store.AllOAuthScopes(),
+		"bearer_methods_supported": []string{"header"},
+		"resource_documentation":   strings.TrimRight(s.cfg.PublicURL, "/") + "/docs#mcp",
+	})
+}
+
+// --- RFC 7591 Dynamic Client Registration (Public PKCE MCP Clients) ---
+
+func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
+	setOAuthNoStore(w)
+	if s.oauthRegLimiter != nil {
+		if allowed, retryAfter := s.oauthRegLimiter.allow(apiRateBucketKey(r), s.nowFunc()); !allowed {
+			w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
+			writeOAuthErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "too many dynamic client registrations")
+			return
+		}
+	}
+
+	var in struct {
+		ClientName              string   `json:"client_name"`
+		RedirectURIs            []string `json:"redirect_uris"`
+		TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+		GrantTypes              []string `json:"grant_types"`
+		ResponseTypes           []string `json:"response_types"`
+		Scope                   string   `json:"scope"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeOAuthErr(w, http.StatusBadRequest, "invalid_client_metadata", "invalid JSON registration payload")
+		return
+	}
+
+	name := strings.TrimSpace(in.ClientName)
+	if name == "" {
+		name = "MCP Client"
+	}
+	if len(name) > 80 {
+		name = name[:80]
+	}
+
+	if len(in.RedirectURIs) == 0 || len(in.RedirectURIs) > 10 {
+		writeOAuthErr(w, http.StatusBadRequest, "invalid_redirect_uri", "between 1 and 10 redirect_uris are required")
+		return
+	}
+	seenURI := map[string]bool{}
+	cleanURIs := make([]string, 0, len(in.RedirectURIs))
+	for _, rawURI := range in.RedirectURIs {
+		u := strings.TrimSpace(rawURI)
+		if err := ValidatePublicOAuthRedirectURI(u); err != nil {
+			writeOAuthErr(w, http.StatusBadRequest, "invalid_redirect_uri", err.Error())
+			return
+		}
+		if !seenURI[u] {
+			seenURI[u] = true
+			cleanURIs = append(cleanURIs, u)
+		}
+	}
+
+	authMethod := strings.TrimSpace(in.TokenEndpointAuthMethod)
+	if authMethod == "" {
+		authMethod = "none"
+	}
+	if authMethod != "none" {
+		writeOAuthErr(w, http.StatusBadRequest, "invalid_client_metadata", "dynamic registration only supports public PKCE clients (token_endpoint_auth_method=none)")
+		return
+	}
+
+	if len(in.GrantTypes) > 0 {
+		for _, gt := range in.GrantTypes {
+			if gt != "authorization_code" && gt != "refresh_token" {
+				writeOAuthErr(w, http.StatusBadRequest, "invalid_client_metadata", "unsupported grant_type "+gt)
+				return
+			}
+		}
+	}
+	if len(in.ResponseTypes) > 0 {
+		for _, rt := range in.ResponseTypes {
+			if rt != "code" {
+				writeOAuthErr(w, http.StatusBadRequest, "invalid_client_metadata", "unsupported response_type "+rt)
+				return
+			}
+		}
+	}
+
+	allowedScopes := strings.Join(store.AllOAuthScopes(), " ")
+	if strings.TrimSpace(in.Scope) != "" {
+		parsed, err := parseAndValidateOAuthScopes(in.Scope, allowedScopes)
+		if err != nil {
+			writeOAuthErr(w, http.StatusBadRequest, "invalid_client_metadata", err.Error())
+			return
+		}
+		allowedScopes = strings.Join(parsed, " ")
+	}
+
+	now := s.nowFunc().Unix()
+	cli := &store.OAuthClient{
+		Name:             name,
+		ClientSecretHash: "", // empty hash => public PKCE client (no client_secret)
+		RedirectURIs:     cleanURIs,
+		AllowedScopes:    allowedScopes,
+		CreatedAt:        now,
+	}
+	if err := s.store.CreateOAuthClient(r.Context(), cli); err != nil {
+		writeOAuthErr(w, http.StatusInternalServerError, "server_error", "could not register OAuth client")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"client_id":                  cli.ClientID,
+		"client_id_issued_at":        cli.CreatedAt,
+		"client_name":                cli.Name,
+		"redirect_uris":              cli.RedirectURIs,
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"response_types":             []string{"code"},
+		"token_endpoint_auth_method": "none",
+		"scope":                      cli.AllowedScopes,
 	})
 }
 
@@ -726,7 +869,20 @@ func (s *Server) parseOAuthFormAndClient(w http.ResponseWriter, r *http.Request)
 	}
 
 	clientID, clientSecret, ok := r.BasicAuth()
-	if !ok || clientID == "" || clientSecret == "" {
+	if !ok {
+		// Allow public PKCE clients (token_endpoint_auth_method="none") authenticated via form client_id.
+		bodyClientID := strings.TrimSpace(vals.Get("client_id"))
+		if bodyClientID != "" {
+			cli, err := s.store.GetOAuthClientByClientID(r.Context(), bodyClientID)
+			if err == nil && cli.IsPublic() {
+				return cli, vals, true
+			}
+		}
+		w.Header().Set("WWW-Authenticate", `Basic realm="VisiCal OAuth"`)
+		writeOAuthErr(w, http.StatusUnauthorized, "invalid_client", "HTTP Basic client authentication is required")
+		return nil, nil, false
+	}
+	if clientID == "" || clientSecret == "" {
 		w.Header().Set("WWW-Authenticate", `Basic realm="VisiCal OAuth"`)
 		writeOAuthErr(w, http.StatusUnauthorized, "invalid_client", "HTTP Basic client authentication is required")
 		return nil, nil, false
@@ -745,7 +901,7 @@ func (s *Server) parseOAuthFormAndClient(w http.ResponseWriter, r *http.Request)
 	}
 
 	cli, err := s.store.GetOAuthClientByClientID(r.Context(), clientID)
-	if err != nil {
+	if err != nil || cli.IsPublic() {
 		w.Header().Set("WWW-Authenticate", `Basic realm="VisiCal OAuth"`)
 		writeOAuthErr(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
 		return nil, nil, false

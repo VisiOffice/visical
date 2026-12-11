@@ -8,12 +8,12 @@ VisiCal acts as an OAuth 2.0 Authorization Server for one user's VisiCal account
 
 ## 1. Security & Trust Model
 
-- **No shared master key.** Each OAuth client has its own `client_id` (`vco_...`) and secret (`vcs_...`, stored SHA-256 hashed and compared in constant time).
+- **No shared master key.** Confidential OAuth clients have their own `client_id` (`vco_...`) and secret (`vcs_...`, stored SHA-256 hashed and compared in constant time). Public MCP / native clients register via RFC 7591 (`POST /oauth/register`) with `token_endpoint_auth_method: "none"` and mandatory PKCE `S256`.
 - **No VisiGrid ID tokens as bearer credentials.** VisiCal rejects JWTs on `Authorization: Bearer`. Only VisiCal-issued OAuth access tokens (`vc_at_...`) and personal API tokens (`vcal_...`, fallback for self-hosters) are accepted.
 - **No third-party cookies.** Consent runs same-origin on VisiCal's app origin (`https://cal.visioffice.app` hosted, or the self-hosted origin).
 - **PKCE S256 required.** `code_challenge_method=S256` is mandatory; `plain` and missing challenges are rejected.
 - **RFC 9207 `iss` parameter.** Included on both success and error authorization redirects.
-- **HTTP Basic client authentication only** on `/oauth/token` and `/oauth/revoke`. Sending `client_secret` in the form body, JSON body, or query string is rejected (`400 invalid_request`).
+- **Strict client authentication** on `/oauth/token` and `/oauth/revoke`: confidential clients must use HTTP Basic (`client_secret_basic`), public PKCE clients send `client_id` in the form body (`none`), and sending `client_secret` in the form body, JSON body, or query string is always rejected (`400 invalid_request`).
 
 ---
 
@@ -33,15 +33,18 @@ Response (`200 OK`):
   "authorization_endpoint": "https://cal.visioffice.app/oauth/authorize",
   "token_endpoint": "https://cal.visioffice.app/oauth/token",
   "revocation_endpoint": "https://cal.visioffice.app/oauth/revoke",
+  "registration_endpoint": "https://cal.visioffice.app/oauth/register",
   "response_types_supported": ["code"],
   "grant_types_supported": ["authorization_code", "refresh_token"],
-  "token_endpoint_auth_methods_supported": ["client_secret_basic"],
-  "revocation_endpoint_auth_methods_supported": ["client_secret_basic"],
+  "token_endpoint_auth_methods_supported": ["client_secret_basic", "none"],
+  "revocation_endpoint_auth_methods_supported": ["client_secret_basic", "none"],
   "code_challenge_methods_supported": ["S256"],
-  "scopes_supported": ["calendar:read", "calendar:write"],
+  "scopes_supported": ["automations:read", "automations:write", "bookings:propose", "bookings:read", "bookings:write", "calendar:read", "calendar:write", "profile:read", "scheduling:read", "scheduling:write"],
   "authorization_response_iss_parameter_supported": true
 }
 ```
+
+For remote **MCP (Model Context Protocol)** clients connecting to `POST /mcp`, VisiCal also exposes RFC 9728 Protected Resource Metadata at `GET /.well-known/oauth-protected-resource` (and `/.well-known/oauth-protected-resource/mcp`) and RFC 7591 Dynamic Client Registration for public PKCE clients at `POST /oauth/register`.
 
 > **Hosted note:** Both `https://cal.visioffice.app/.well-known/oauth-authorization-server` and `https://visical.app/.well-known/oauth-authorization-server` return the discovery document with `issuer: "https://cal.visioffice.app"`, which is where the user's VisiCal browser session cookie lives.
 

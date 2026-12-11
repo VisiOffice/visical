@@ -54,6 +54,7 @@ type Server struct {
 	webhookHTTPClient *http.Client
 	nowFunc           func() time.Time
 	oauthLimiter      *oauthRateLimiter
+	oauthRegLimiter   *oauthRateLimiter
 	apiLimiter        *apiRateLimiter
 	idempotency       *idempotencyStore
 }
@@ -72,10 +73,11 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 		box:          box,
 		cfg:          cfg,
 		mux:          http.NewServeMux(),
-		nowFunc:      func() time.Time { return time.Now().UTC() },
-		oauthLimiter: newOAuthRateLimiter(oauthDefaultRateMax, oauthDefaultRateWindow),
-		apiLimiter:   newAPIRateLimiter(apiDefaultRateLimit, apiDefaultRateWindow),
-		idempotency:  newIdempotencyStore(),
+		nowFunc:         func() time.Time { return time.Now().UTC() },
+		oauthLimiter:    newOAuthRateLimiter(oauthDefaultRateMax, oauthDefaultRateWindow),
+		oauthRegLimiter: newOAuthRateLimiter(10, time.Minute),
+		apiLimiter:      newAPIRateLimiter(apiDefaultRateLimit, apiDefaultRateWindow),
+		idempotency:     newIdempotencyStore(),
 	}
 	if s.cal != nil {
 		s.cal.SetOnBookingChanged(func(ctx context.Context, eventType string, b *store.Booking) {
@@ -106,6 +108,7 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 
 	s.auth.MountOIDCRoutes(s.mux)
 	s.registerOAuthProtocolRoutes()
+	s.registerMCPRoutes()
 	s.registerAPIRoutes()
 
 	// Health probe for kamal-proxy / load balancers.
@@ -147,11 +150,17 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.Header().Set("X-Request-Id", reqID)
 
-		// CORS for public booking & embed endpoints so <Booking> works on any site.
-		if strings.HasPrefix(r.URL.Path, "/api/v1/public/") {
+		// CORS for public booking, OAuth discovery/token/register, and remote MCP endpoints.
+		if strings.HasPrefix(r.URL.Path, "/api/v1/public/") ||
+			strings.HasPrefix(r.URL.Path, "/.well-known/") ||
+			r.URL.Path == "/oauth/register" ||
+			r.URL.Path == "/oauth/token" ||
+			r.URL.Path == "/oauth/revoke" ||
+			r.URL.Path == "/mcp" {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Request-Id")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Request-Id, Mcp-Session-Id, MCP-Protocol-Version")
+			w.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate, X-Request-Id, Mcp-Session-Id")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
 				return
