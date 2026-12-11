@@ -170,9 +170,23 @@ func (m *Manager) TurnstileSiteKey() string { return m.cfg.TurnstileSiteKey }
 
 func (m *Manager) Issuer() string { return strings.TrimRight(m.cfg.OIDCIssuer, "/") }
 
+func (m *Manager) sessionCookieName() string {
+	if m.cfg.Production {
+		return "__Host-" + SessionCookieName
+	}
+	return SessionCookieName
+}
+
+func (m *Manager) mfaCookieName() string {
+	if m.cfg.Production {
+		return "__Host-" + MFACookieName
+	}
+	return MFACookieName
+}
+
 func (m *Manager) SetMFACookie(w http.ResponseWriter, challengeID string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     MFACookieName,
+		Name:     m.mfaCookieName(),
 		Value:    challengeID,
 		Path:     "/",
 		HttpOnly: true,
@@ -183,6 +197,17 @@ func (m *Manager) SetMFACookie(w http.ResponseWriter, challengeID string) {
 }
 
 func (m *Manager) ClearMFACookie(w http.ResponseWriter) {
+	if m.cfg.Production {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "__Host-" + MFACookieName,
+			Value:    "",
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   -1,
+		})
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     MFACookieName,
 		Value:    "",
@@ -195,7 +220,7 @@ func (m *Manager) ClearMFACookie(w http.ResponseWriter) {
 }
 
 func (m *Manager) MFAChallenge(r *http.Request) string {
-	if c, err := r.Cookie(MFACookieName); err == nil {
+	if c, err := r.Cookie(m.mfaCookieName()); err == nil {
 		return c.Value
 	}
 	return ""
@@ -310,7 +335,7 @@ func (m *Manager) IssueLocalSession(ctx context.Context, w http.ResponseWriter, 
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
+		Name:     m.sessionCookieName(),
 		Value:    raw,
 		Path:     "/",
 		HttpOnly: true,
@@ -322,8 +347,13 @@ func (m *Manager) IssueLocalSession(ctx context.Context, w http.ResponseWriter, 
 }
 
 func (m *Manager) ClearLocalSession(ctx context.Context, w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
+	if c, err := r.Cookie(m.sessionCookieName()); err == nil && c.Value != "" {
 		_ = m.store.DeleteSessionByTokenHash(ctx, HashToken(c.Value))
+	}
+	if m.cfg.Production {
+		if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
+			_ = m.store.DeleteSessionByTokenHash(ctx, HashToken(c.Value))
+		}
 	}
 	if m.oidc != nil {
 		if sess, ok := m.oidc.Current(r); ok {
@@ -406,8 +436,8 @@ func (m *Manager) AuthenticateBrowser(r *http.Request) (*Principal, error) {
 		}
 	}
 
-	// Built-in local / headless trusted session cookie
-	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
+	// Built-in local / headless trusted session cookie (strictly __Host- in production)
+	if c, err := r.Cookie(m.sessionCookieName()); err == nil && c.Value != "" {
 		sess, err := m.store.GetSessionByTokenHash(ctx, HashToken(c.Value))
 		if err == nil && sess.ExpiresAt > m.nowUnix() {
 			acc, err := m.store.GetAccountByID(ctx, sess.AccountID)

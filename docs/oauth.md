@@ -10,7 +10,7 @@ VisiCal acts as an OAuth 2.0 Authorization Server for one user's VisiCal account
 
 - **No shared master key.** Each OAuth client has its own `client_id` (`vco_...`) and secret (`vcs_...`, stored SHA-256 hashed and compared in constant time).
 - **No VisiGrid ID tokens as bearer credentials.** VisiCal rejects JWTs on `Authorization: Bearer`. Only VisiCal-issued OAuth access tokens (`vc_at_...`) and personal API tokens (`vcal_...`, fallback for self-hosters) are accepted.
-- **No third-party cookies.** Consent runs same-origin on VisiCal's app origin (`https://app.visical.app` hosted, or the self-hosted origin).
+- **No third-party cookies.** Consent runs same-origin on VisiCal's app origin (`https://cal.visioffice.app` hosted, or the self-hosted origin).
 - **PKCE S256 required.** `code_challenge_method=S256` is mandatory; `plain` and missing challenges are rejected.
 - **RFC 9207 `iss` parameter.** Included on both success and error authorization redirects.
 - **HTTP Basic client authentication only** on `/oauth/token` and `/oauth/revoke`. Sending `client_secret` in the form body, JSON body, or query string is rejected (`400 invalid_request`).
@@ -19,7 +19,7 @@ VisiCal acts as an OAuth 2.0 Authorization Server for one user's VisiCal account
 
 ## 2. Discovery (RFC 8414)
 
-Clients discover endpoints from a user-supplied VisiCal base URL (e.g. `https://app.visical.app`, `https://visical.app`, or a self-hosted origin like `https://cal.example.com`):
+Clients discover endpoints from a user-supplied VisiCal base URL (e.g. `https://cal.visioffice.app`, `https://visical.app`, or a self-hosted origin like `https://cal.example.com`):
 
 ```http
 GET /.well-known/oauth-authorization-server
@@ -29,10 +29,10 @@ Response (`200 OK`):
 
 ```json
 {
-  "issuer": "https://app.visical.app",
-  "authorization_endpoint": "https://app.visical.app/oauth/authorize",
-  "token_endpoint": "https://app.visical.app/oauth/token",
-  "revocation_endpoint": "https://app.visical.app/oauth/revoke",
+  "issuer": "https://cal.visioffice.app",
+  "authorization_endpoint": "https://cal.visioffice.app/oauth/authorize",
+  "token_endpoint": "https://cal.visioffice.app/oauth/token",
+  "revocation_endpoint": "https://cal.visioffice.app/oauth/revoke",
   "response_types_supported": ["code"],
   "grant_types_supported": ["authorization_code", "refresh_token"],
   "token_endpoint_auth_methods_supported": ["client_secret_basic"],
@@ -43,7 +43,7 @@ Response (`200 OK`):
 }
 ```
 
-> **Hosted note:** Both `https://app.visical.app/.well-known/oauth-authorization-server` and `https://visical.app/.well-known/oauth-authorization-server` return the discovery document with `issuer: "https://app.visical.app"`, which is where the user's VisiCal browser session cookie lives.
+> **Hosted note:** Both `https://cal.visioffice.app/.well-known/oauth-authorization-server` and `https://visical.app/.well-known/oauth-authorization-server` return the discovery document with `issuer: "https://cal.visioffice.app"`, which is where the user's VisiCal browser session cookie lives.
 
 ---
 
@@ -135,12 +135,12 @@ Behavior:
 5. **Callback redirect (success):**
    ```text
    302 Found
-   Location: <redirect_uri>?code=vc_ac_...&state=<state>&iss=https%3A%2F%2Fapp.visical.app
+   Location: <redirect_uri>?code=vc_ac_...&state=<state>&iss=https%3A%2F%2Fcal.visioffice.app
    ```
 6. **Callback redirect (denied / error):**
    ```text
    302 Found
-   Location: <redirect_uri>?error=access_denied&error_description=...&state=<state>&iss=https%3A%2F%2Fapp.visical.app
+   Location: <redirect_uri>?error=access_denied&error_description=...&state=<state>&iss=https%3A%2F%2Fcal.visioffice.app
    ```
    Clients **must** verify that `iss` equals the discovered `issuer` and `state` matches the original transaction.
 
@@ -226,7 +226,7 @@ All API errors return JSON with a stable `error` code:
 
 ## 7. API Endpoints for Visi Mail
 
-All endpoints below are rooted at the VisiCal API/app origin (e.g. `https://app.visical.app`).
+All endpoints below are rooted at the VisiCal API/app origin (e.g. `https://cal.visioffice.app`).
 
 ### 7.1 Who am I
 

@@ -773,7 +773,7 @@ export function SettingsTab({
           <div className="list-row">
             <div>
               <div className="row-title">Dashboard appearance</div>
-              <div className="row-sub">Theme for app.visical.app (independent of your public booking page theme).</div>
+              <div className="row-sub">Theme for cal.visioffice.app (independent of your public booking page theme).</div>
             </div>
             <div className="segmented">
               <button

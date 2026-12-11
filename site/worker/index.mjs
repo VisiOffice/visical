@@ -1,4 +1,4 @@
-const appOrigin = "https://app.visical.app";
+const appOrigin = "https://cal.visioffice.app";
 const apiOrigin = "https://api.visical.app";
 
 // Must stay aligned with internal/server/slugs.go so marketing routes never collide with user slugs.
@@ -265,7 +265,7 @@ export default {
       return proxyTo(apiOrigin, request, pathname, url.search);
     }
 
-    // 2. Forward Vite SPA assets (/assets/*) needed by root booking pages to app.visical.app.
+    // 2. Forward Vite SPA assets (/assets/*) needed by root booking pages to cal.visioffice.app.
     // Astro marketing assets live under /_astro/* so there is zero collision.
     if (pathname.startsWith("/assets/")) {
       return proxyTo(appOrigin, request, pathname, url.search);

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Deploy the VisiCal Go API to visiapi (visihub-api, 5.78.104.194) behind kamal-proxy
 # at api.visical.app, using its own `visical` schema inside visigrid-production-db.
-# The React frontend deploys separately to Cloudflare Workers at app.visical.app (`pnpm --filter @visical/web deploy`).
+# The React frontend deploys separately to Cloudflare Workers at cal.visioffice.app (`pnpm --filter @visical/web run deploy`), with app.visical.app redirecting to cal.visioffice.app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 API_HOST="${VISICAL_API_HOST:-api.visical.app}"
 PUBLIC_URL="${VISICAL_PUBLIC_URL:-https://visical.app}"
-APP_URL="${VISICAL_APP_URL:-https://app.visical.app}"
+APP_URL="${VISICAL_APP_URL:-https://cal.visioffice.app}"
+ALT_APP_URLS="${VISICAL_ALT_APP_URLS:-https://app.visical.app}"
 REMOTE_HOST="${VISICAL_REMOTE:-visiapi}"
 
 remote=(ssh -o ConnectTimeout=10)
@@ -61,6 +62,7 @@ activate=$(cat <<'REMOTE'
   IFS= read -r -d "" VISICAL_ENCRYPTION_KEY
   IFS= read -r -d "" VISICAL_PUBLIC_URL
   IFS= read -r -d "" VISICAL_APP_URL
+  IFS= read -r -d "" VISICAL_ALT_APP_URLS
   IFS= read -r -d "" VISICAL_OIDC_ISSUER
   IFS= read -r -d "" VISICAL_OIDC_CLIENT_ID
   IFS= read -r -d "" VISICAL_OIDC_CLIENT_SECRET
@@ -78,7 +80,7 @@ activate=$(cat <<'REMOTE'
   IFS= read -r -d "" VISICAL_TWILIO_ACCOUNT_SID
   IFS= read -r -d "" VISICAL_TWILIO_AUTH_TOKEN
   IFS= read -r -d "" VISICAL_TWILIO_FROM_NUMBER
-  export DATABASE_URL VISICAL_ENCRYPTION_KEY VISICAL_PUBLIC_URL VISICAL_APP_URL \
+  export DATABASE_URL VISICAL_ENCRYPTION_KEY VISICAL_PUBLIC_URL VISICAL_APP_URL VISICAL_ALT_APP_URLS \
     VISICAL_OIDC_ISSUER VISICAL_OIDC_CLIENT_ID VISICAL_OIDC_CLIENT_SECRET VISICAL_TRUSTED_AUTH VISICAL_TURNSTILE_SITE_KEY \
     VISICAL_EMAIL_FROM VISICAL_RESEND_API_KEY VISICAL_SES_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY \
     VISICAL_GOOGLE_CLIENT_ID VISICAL_GOOGLE_CLIENT_SECRET VISICAL_MICROSOFT_CLIENT_ID VISICAL_MICROSOFT_CLIENT_SECRET \
@@ -91,7 +93,7 @@ activate=$(cat <<'REMOTE'
   docker run -d --name "$candidate" --label visical.service=api --network kamal \
     --restart unless-stopped --read-only --tmpfs /tmp:mode=1777,size=64m \
     --cap-drop ALL --security-opt no-new-privileges \
-    -e DATABASE_URL -e VISICAL_ENCRYPTION_KEY -e VISICAL_PUBLIC_URL -e VISICAL_APP_URL \
+    -e DATABASE_URL -e VISICAL_ENCRYPTION_KEY -e VISICAL_PUBLIC_URL -e VISICAL_APP_URL -e VISICAL_ALT_APP_URLS \
     -e VISICAL_OIDC_ISSUER -e VISICAL_OIDC_CLIENT_ID -e VISICAL_OIDC_CLIENT_SECRET -e VISICAL_TRUSTED_AUTH -e VISICAL_TURNSTILE_SITE_KEY \
     -e VISICAL_EMAIL_FROM -e VISICAL_RESEND_API_KEY -e VISICAL_SES_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
     -e VISICAL_GOOGLE_CLIENT_ID -e VISICAL_GOOGLE_CLIENT_SECRET -e VISICAL_MICROSOFT_CLIENT_ID -e VISICAL_MICROSOFT_CLIENT_SECRET \
@@ -115,6 +117,7 @@ printf "%s\0" \
   "$VISICAL_ENCRYPTION_KEY" \
   "$PUBLIC_URL" \
   "$APP_URL" \
+  "$ALT_APP_URLS" \
   "${VISICAL_OIDC_ISSUER:-}" \
   "${VISICAL_OIDC_CLIENT_ID:-}" \
   "${VISICAL_OIDC_CLIENT_SECRET:-}" \

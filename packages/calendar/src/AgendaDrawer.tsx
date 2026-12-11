@@ -87,7 +87,7 @@ export function AgendaDrawer({
   authToken,
   timezone,
   theme = "auto",
-  appUrl = "https://app.visical.app",
+  appUrl = "https://cal.visioffice.app",
   onEventClick,
   className,
 }: AgendaDrawerProps) {

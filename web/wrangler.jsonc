@@ -5,12 +5,13 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
+    { "pattern": "cal.visioffice.app", "custom_domain": true },
     { "pattern": "app.visical.app", "custom_domain": true }
   ],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/auth/*", "/oauth/*", "/.well-known/*", "/openapi.yaml", "/embed/*"]
+    "run_worker_first": true
   }
 }

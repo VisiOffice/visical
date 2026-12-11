@@ -111,6 +111,13 @@ func (s *Server) SetOAuthTokenRateLimit(limit int, window time.Duration) {
 	s.oauthLimiter = newOAuthRateLimiter(limit, window)
 }
 
+func (s *Server) oauthCSRFCookie() string {
+	if s.cfg.Production {
+		return "__Host-" + oauthCSRFCookieName
+	}
+	return oauthCSRFCookieName
+}
+
 func (s *Server) oauthIssuer() string {
 	return strings.TrimRight(s.cfg.AppURL, "/")
 }
@@ -424,11 +431,12 @@ func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Render consent card (first connect, previously revoked, or scopes grew).
+	// __Host- cookies require Path="/", Secure=true, and no Domain attribute.
 	csrfToken := randomOAuthToken("")
 	http.SetCookie(w, &http.Cookie{
-		Name:     oauthCSRFCookieName,
+		Name:     s.oauthCSRFCookie(),
 		Value:    csrfToken,
-		Path:     "/oauth/authorize",
+		Path:     "/",
 		HttpOnly: true,
 		Secure:   s.cfg.Production,
 		SameSite: http.SameSiteLaxMode,
@@ -590,11 +598,12 @@ func (s *Server) handleOAuthAuthorizePost(w http.ResponseWriter, r *http.Request
 	}
 
 	// Verify CSRF cookie and clear it.
-	csrfCookie, cErr := r.Cookie(oauthCSRFCookieName)
+	csrfName := s.oauthCSRFCookie()
+	csrfCookie, cErr := r.Cookie(csrfName)
 	http.SetCookie(w, &http.Cookie{
-		Name:     oauthCSRFCookieName,
+		Name:     csrfName,
 		Value:    "",
-		Path:     "/oauth/authorize",
+		Path:     "/",
 		HttpOnly: true,
 		Secure:   s.cfg.Production,
 		SameSite: http.SameSiteLaxMode,

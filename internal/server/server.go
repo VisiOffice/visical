@@ -25,9 +25,10 @@ import (
 )
 
 type Config struct {
-	PublicURL     string // runtime site address for booking links, e.g. https://visical.app
-	AppURL        string // host app origin for OAuth redirects, e.g. https://app.visical.app (defaults to PublicURL)
-	WebDir        string // optional built SPA directory
+	PublicURL     string   // runtime site address for booking links, e.g. https://visical.app
+	AppURL        string   // host app origin for OAuth redirects, e.g. https://cal.visioffice.app (defaults to PublicURL)
+	AltAppURLs    []string // optional legacy/alternate app origins accepted during domain transitions (e.g. https://app.visical.app)
+	WebDir        string   // optional built SPA directory
 	Production    bool   // enforces https-only redirect URIs and Secure cookies
 	Calendar      *calendar.Service
 	Notify        *notify.Service
@@ -99,6 +100,9 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 		s.cfg.AppURL = s.cfg.PublicURL
 	}
 	s.cfg.AppURL = strings.TrimRight(s.cfg.AppURL, "/")
+	for i := range s.cfg.AltAppURLs {
+		s.cfg.AltAppURLs[i] = strings.TrimRight(strings.TrimSpace(s.cfg.AltAppURLs[i]), "/")
+	}
 
 	s.auth.MountOIDCRoutes(s.mux)
 	s.registerOAuthProtocolRoutes()
