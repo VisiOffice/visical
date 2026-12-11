@@ -651,6 +651,10 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	if !s.browserWriteAllowed(r) {
+		writeErrCode(w, http.StatusForbidden, "origin_denied", "this request must come from the VisiCal app")
+		return
+	}
 	s.auth.ClearLocalSession(r.Context(), w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

@@ -151,12 +151,21 @@ type Dispatcher struct {
 }
 
 func NewDispatcher(tools []Tool, invoke InvokeFunc) *Dispatcher {
-	m := make(map[string]Tool, len(tools))
-	for _, t := range tools {
+	return NewScopedDispatcher(tools, tools, invoke)
+}
+
+// NewScopedDispatcher exposes only visibleTools in tools/list while keeping allTools
+// dispatchable on tools/call so unauthorized tool calls still receive real API scope errors.
+func NewScopedDispatcher(allTools, visibleTools []Tool, invoke InvokeFunc) *Dispatcher {
+	m := make(map[string]Tool, len(allTools))
+	for _, t := range allTools {
 		m[t.Name] = t
 	}
+	if visibleTools == nil {
+		visibleTools = []Tool{}
+	}
 	return &Dispatcher{
-		tools:   tools,
+		tools:   visibleTools,
 		toolMap: m,
 		invoke:  invoke,
 	}
