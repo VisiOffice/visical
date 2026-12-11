@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Booking } from "@visioffice/booking";
-import { apiFetch, type Account, type CustomDomainItem, type EventType } from "../api";
+import { apiFetch, type Account, type CustomDomainItem, type EventType, type OAuthGrantItem } from "../api";
 
 interface SettingsTabProps {
   account: Account;
@@ -49,6 +49,26 @@ export function SettingsTab({
   const [newDomain, setNewDomain] = useState("");
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [grants, setGrants] = useState<OAuthGrantItem[]>([]);
+  const [grantsLoading, setGrantsLoading] = useState(true);
+  const [revokingGrantId, setRevokingGrantId] = useState<string | null>(null);
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
+
+  async function loadGrants() {
+    setGrantsLoading(true);
+    try {
+      const res = await apiFetch<{ grants: OAuthGrantItem[] }>("/api/v1/oauth/grants");
+      setGrants(res.grants || []);
+    } catch {
+      // ignore initial load error
+    } finally {
+      setGrantsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadGrants();
+  }, []);
 
   useEffect(() => {
     setName(account.name || "");
@@ -131,6 +151,47 @@ export function SettingsTab({
       onError(err instanceof Error ? err.message : "Export failed");
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function revokeGrant(grant: OAuthGrantItem) {
+    onError(null);
+    onNotice(null);
+    setRevokingGrantId(grant.id);
+    try {
+      await apiFetch(`/api/v1/oauth/grants/${grant.id}`, { method: "DELETE" });
+      await loadGrants();
+      onNotice(`Revoked access for ${grant.client_name || grant.client_id}.`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not revoke connected app");
+    } finally {
+      setRevokingGrantId(null);
+    }
+  }
+
+  async function signOutEverywhere() {
+    onError(null);
+    onNotice(null);
+    setLoggingOutAll(true);
+    try {
+      await apiFetch("/api/v1/auth/logout-all", { method: "POST" });
+      await onRefresh();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not sign out everywhere");
+    } finally {
+      setLoggingOutAll(false);
+    }
+  }
+
+  function formatTimestamp(sec?: number) {
+    if (!sec) return "Never";
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(sec * 1000));
+    } catch {
+      return new Date(sec * 1000).toISOString();
     }
   }
 
@@ -326,7 +387,60 @@ export function SettingsTab({
         </div>
       </div>
 
-      {/* 3. Custom Domains */}
+      {/* 3. Connected Apps (OAuth) */}
+      <div className="panel">
+        <div className="panel-head">
+          <div>
+            <h2 className="panel-title">Connected apps</h2>
+            <div className="muted" style={{ fontSize: 12, marginTop: 1 }}>
+              Apps granted scoped OAuth access to your VisiCal calendar. Revoking stops access immediately.
+            </div>
+          </div>
+          <span className="badge">{grants.length} connected</span>
+        </div>
+        <div>
+          {grantsLoading ? (
+            <div className="panel-pad muted" style={{ fontSize: 12.5 }}>
+              Loading connected apps…
+            </div>
+          ) : grants.length === 0 ? (
+            <div className="empty-state">
+              No apps are connected to your VisiCal account yet.
+            </div>
+          ) : (
+            grants.map((g) => (
+              <div className="list-row" key={g.id}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span className="row-title">{g.client_name || g.client_id}</span>
+                    {g.scopes
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .map((sc) => (
+                        <span className="badge badge-accent mono" key={sc} style={{ fontSize: 11 }}>
+                          {sc}
+                        </span>
+                      ))}
+                  </div>
+                  <div className="row-sub" style={{ marginTop: 2 }}>
+                    Connected {formatTimestamp(g.created_at)} · Last used {formatTimestamp(g.last_used_at)}
+                  </div>
+                </div>
+                <Button
+                  className="btn btn-sm btn-danger"
+                  type="button"
+                  disabled={revokingGrantId === g.id}
+                  onClick={() => revokeGrant(g)}
+                >
+                  {revokingGrantId === g.id ? "Revoking…" : "Revoke"}
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* 4. Custom Domains */}
       <div className="panel">
         <div className="panel-head">
           <div>
@@ -397,6 +511,16 @@ export function SettingsTab({
                 Light
               </button>
             </div>
+          </div>
+
+          <div className="list-row">
+            <div>
+              <div className="row-title">Sign out everywhere</div>
+              <div className="row-sub">End every active browser session across all devices immediately.</div>
+            </div>
+            <Button className="btn btn-danger" type="button" onClick={signOutEverywhere} disabled={loggingOutAll}>
+              {loggingOutAll ? "Signing out…" : "Sign out everywhere"}
+            </Button>
           </div>
 
           <div className="list-row">

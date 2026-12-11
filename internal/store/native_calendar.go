@@ -487,3 +487,24 @@ func (s *SQLiteStore) DeleteSyncedEventsForCalendar(ctx context.Context, account
 		accountID, calendarSource, calendarID)
 	return err
 }
+
+func (s *SQLiteStore) FindCalendarEventsByExternalKey(ctx context.Context, accountID, externalKey string) ([]CalendarEvent, error) {
+	rows, err := s.query(ctx, `
+		SELECT `+calEventCols+`
+		FROM calendar_events
+		WHERE account_id = ? AND external_event_id = ?
+		ORDER BY updated_at DESC`, accountID, externalKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CalendarEvent{}
+	for rows.Next() {
+		ev, err := scanCalendarEvent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *ev)
+	}
+	return out, rows.Err()
+}

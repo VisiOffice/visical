@@ -68,6 +68,16 @@ paths:
       operationId: update_me
       summary: Update host slug, name, or timezone
       x-scope: act
+  /api/v1/oauth/grants:
+    get:
+      operationId: list_oauth_grants
+      summary: List connected OAuth applications for the signed-in account
+      x-scope: read
+  /api/v1/oauth/grants/{id}:
+    delete:
+      operationId: revoke_oauth_grant
+      summary: Revoke a connected OAuth application grant and immediately invalidate its tokens
+      x-scope: act
   /api/v1/schedules:
     get:
       operationId: list_schedules
@@ -183,6 +193,11 @@ paths:
       operationId: reschedule_booking_by_token
       summary: Reschedule a booking using the invitee reschedule token
       x-auth: public
+  /api/v1/slots/free:
+    get:
+      operationId: get_free_slots
+      summary: Compute free time slots for a duration and date range with formatted email text
+      x-scope: read
   /api/v1/slots/format:
     post:
       operationId: format_slots_text
@@ -338,6 +353,11 @@ paths:
       operationId: rsvp_event
       summary: Update RSVP status (accepted, tentative, or declined) on a calendar event
       x-scope: act
+  /api/v1/invites/lookup:
+    get:
+      operationId: lookup_invite
+      summary: Look up an existing calendar invitation by RFC 5545 UID and optional RECURRENCE-ID
+      x-scope: read
   /api/v1/invites/ingest:
     post:
       operationId: ingest_ics_invite

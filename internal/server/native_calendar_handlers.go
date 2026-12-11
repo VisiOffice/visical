@@ -249,8 +249,12 @@ func (s *Server) handleDeleteNativeCalendar(w http.ResponseWriter, r *http.Reque
 type expandedEventResp struct {
 	ID              string                `json:"id"`
 	EventID         string                `json:"event_id"`
+	UID             string                `json:"uid,omitempty"`
+	RecurrenceID    string                `json:"recurrence_id,omitempty"`
 	CalendarSource  string                `json:"calendar_source"`
 	CalendarID      string                `json:"calendar_id"`
+	CalendarName    string                `json:"calendar_name,omitempty"`
+	CalendarColor   string                `json:"calendar_color,omitempty"`
 	Title           string                `json:"title"`
 	Description     string                `json:"description,omitempty"`
 	Location        string                `json:"location,omitempty"`
@@ -268,6 +272,72 @@ type expandedEventResp struct {
 	Attendees       []store.EventAttendee `json:"attendees"`
 	RSVPStatus      string                `json:"rsvp_status"`
 	BookingID       string                `json:"booking_id,omitempty"`
+}
+
+type calendarDisplayMeta struct {
+	Name  string
+	Color string
+}
+
+func (s *Server) calendarMetaMap(ctx context.Context, accountID string) map[string]calendarDisplayMeta {
+	meta := map[string]calendarDisplayMeta{}
+	if nativeCals, err := s.store.ListNativeCalendars(ctx, accountID); err == nil {
+		for _, c := range nativeCals {
+			color := c.Color
+			if color == "" {
+				color = "#14b8a6"
+			}
+			meta[c.ID] = calendarDisplayMeta{Name: c.Name, Color: color}
+		}
+	}
+	if conns, err := s.store.ListConnections(ctx, accountID); err == nil {
+		connProvider := map[string]string{}
+		for _, conn := range conns {
+			connProvider[conn.ID] = conn.Provider
+		}
+		if extCals, err := s.store.ListCalendarsByAccount(ctx, accountID); err == nil {
+			for _, c := range extCals {
+				color := "#6366f1"
+				switch connProvider[c.ConnectionID] {
+				case "google":
+					color = "#4285f4"
+				case "microsoft":
+					color = "#0ea5e9"
+				}
+				meta[c.ID] = calendarDisplayMeta{Name: c.Name, Color: color}
+			}
+		}
+	}
+	return meta
+}
+
+func extractEventUIDAndRecurrenceID(ev store.CalendarEvent) (uid, recurrenceID string) {
+	ext := strings.TrimSpace(ev.ExternalEventID)
+	if idx := strings.Index(ext, "#rec:"); idx > 0 {
+		uid = ext[:idx]
+		recurrenceID = ext[idx+len("#rec:"):]
+		if ev.RecurrenceID != "" && !strings.Contains(ev.RecurrenceID, "@") {
+			recurrenceID = ev.RecurrenceID
+		}
+		return uid, recurrenceID
+	}
+	if ext != "" {
+		uid = ext
+	} else {
+		uid = ev.ID + "@visical"
+	}
+	if ev.RecurrenceID != "" {
+		if at := strings.LastIndexByte(ev.RecurrenceID, '@'); at > 0 {
+			if origStart, err := strconv.ParseInt(ev.RecurrenceID[at+1:], 10, 64); err == nil && origStart > 0 {
+				recurrenceID = time.Unix(origStart, 0).UTC().Format("20060102T150405Z")
+			} else {
+				recurrenceID = ev.RecurrenceID
+			}
+		} else {
+			recurrenceID = ev.RecurrenceID
+		}
+	}
+	return uid, recurrenceID
 }
 
 func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -312,6 +382,8 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request, p *aut
 		}
 	}
 
+	calMeta := s.calendarMetaMap(r.Context(), p.Account.ID)
+
 	expanded := make([]expandedEventResp, 0, len(rawEvents))
 	for _, ev := range rawEvents {
 		exdates := ev.ExDates
@@ -327,6 +399,8 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request, p *aut
 		if err != nil {
 			continue
 		}
+		evUID, evRecID := extractEventUIDAndRecurrenceID(ev)
+		cm := calMeta[ev.CalendarID]
 		for _, inst := range insts {
 			occID := ev.ID
 			if ev.RRule != "" {
@@ -335,8 +409,12 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request, p *aut
 			expanded = append(expanded, expandedEventResp{
 				ID:             occID,
 				EventID:        ev.ID,
+				UID:            evUID,
+				RecurrenceID:   evRecID,
 				CalendarSource: ev.CalendarSource,
 				CalendarID:     ev.CalendarID,
+				CalendarName:   cm.Name,
+				CalendarColor:  cm.Color,
 				Title:          ev.Title,
 				Description:    ev.Description,
 				Location:       ev.Location,
@@ -876,11 +954,80 @@ func (s *Server) handleIngestICSInvite(w http.ResponseWriter, r *http.Request, p
 	})
 }
 
+func (s *Server) handleLookupInvite(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	uid := strings.TrimSpace(r.URL.Query().Get("uid"))
+	if uid == "" {
+		writeErr(w, http.StatusBadRequest, "uid query parameter is required")
+		return
+	}
+	recurrenceID := strings.TrimSpace(r.URL.Query().Get("recurrence_id"))
+	extKey := uid
+	if recurrenceID != "" {
+		extKey = uid + "#rec:" + recurrenceID
+	}
+
+	calMeta := s.calendarMetaMap(r.Context(), p.Account.ID)
+
+	matches, err := s.store.FindCalendarEventsByExternalKey(r.Context(), p.Account.ID, extKey)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(matches) > 0 {
+		ev := matches[0]
+		cm := calMeta[ev.CalendarID]
+		evUID, evRecID := extractEventUIDAndRecurrenceID(ev)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"found":          true,
+			"uid":            evUID,
+			"recurrence_id":  evRecID,
+			"event_id":       ev.ID,
+			"rsvp_status":    ev.RSVPStatus,
+			"calendar_id":    ev.CalendarID,
+			"calendar_name":  cm.Name,
+			"calendar_color": cm.Color,
+			"event":          ev,
+		})
+		return
+	}
+
+	resp := map[string]any{
+		"found":         false,
+		"uid":           uid,
+		"recurrence_id": recurrenceID,
+		"rsvp_status":   "needs_action",
+	}
+	// If looking up a specific occurrence that has no override row yet, also report
+	// whether the parent recurring series is already on the calendar.
+	if recurrenceID != "" {
+		if parentMatches, pErr := s.store.FindCalendarEventsByExternalKey(r.Context(), p.Account.ID, uid); pErr == nil && len(parentMatches) > 0 {
+			resp["series_found"] = true
+			resp["series_event_id"] = parentMatches[0].ID
+			resp["series_rsvp_status"] = parentMatches[0].RSVPStatus
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	var in struct {
-		ICS        string `json:"ics"`
-		Status     string `json:"status"` // accepted | tentative | declined
-		CalendarID string `json:"calendar_id"`
+		ICS            string                `json:"ics"`
+		UID            string                `json:"uid"`
+		RecurrenceID   string                `json:"recurrence_id"`
+		Status         string                `json:"status"` // accepted | tentative | declined
+		CalendarID     string                `json:"calendar_id"`
+		Title          string                `json:"title"`
+		Description    string                `json:"description"`
+		Location       string                `json:"location"`
+		MeetingURL     string                `json:"meeting_url"`
+		StartUTC       int64                 `json:"start_utc"`
+		EndUTC         int64                 `json:"end_utc"`
+		AllDay         bool                  `json:"all_day"`
+		Timezone       string                `json:"timezone"`
+		RRule          string                `json:"rrule"`
+		OrganizerName  string                `json:"organizer_name"`
+		OrganizerEmail string                `json:"organizer_email"`
+		Attendees      []store.EventAttendee `json:"attendees"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -891,10 +1038,117 @@ func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *
 		writeErr(w, http.StatusBadRequest, "status must be 'accepted', 'tentative', or 'declined'")
 		return
 	}
-	parsed, err := notify.ParseICSInvite(in.ICS)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid ics invite: "+err.Error())
-		return
+
+	var parsed *notify.ParsedInvite
+	if strings.TrimSpace(in.ICS) != "" {
+		var err error
+		parsed, err = notify.ParseICSInvite(in.ICS)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid ics invite: "+err.Error())
+			return
+		}
+	} else {
+		uid := strings.TrimSpace(in.UID)
+		if uid == "" {
+			writeErr(w, http.StatusBadRequest, "either ics or uid is required")
+			return
+		}
+		recID := strings.TrimSpace(in.RecurrenceID)
+		var recStart int64
+		var recAllDay bool
+		if recID != "" {
+			var err error
+			recStart, recAllDay, err = notify.ParseRecurrenceIDTimestamp(recID)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, "invalid recurrence_id: "+err.Error())
+				return
+			}
+		}
+		extKey := uid
+		if recID != "" {
+			extKey = uid + "#rec:" + recID
+		}
+		var existing *store.CalendarEvent
+		if matches, mErr := s.store.FindCalendarEventsByExternalKey(r.Context(), p.Account.ID, extKey); mErr == nil && len(matches) > 0 {
+			existing = &matches[0]
+		} else if recID != "" {
+			if pMatches, pErr := s.store.FindCalendarEventsByExternalKey(r.Context(), p.Account.ID, uid); pErr == nil && len(pMatches) > 0 {
+				existing = &pMatches[0]
+			}
+		}
+
+		parsed = &notify.ParsedInvite{
+			Method:             "REQUEST",
+			UID:                uid,
+			RecurrenceID:       recID,
+			RecurrenceStartUTC: recStart,
+			RecurrenceAllDay:   recAllDay,
+			Title:              strings.TrimSpace(in.Title),
+			Description:        strings.TrimSpace(in.Description),
+			Location:           strings.TrimSpace(in.Location),
+			MeetingURL:         strings.TrimSpace(in.MeetingURL),
+			StartUTC:           in.StartUTC,
+			EndUTC:             in.EndUTC,
+			AllDay:             in.AllDay,
+			Timezone:           strings.TrimSpace(in.Timezone),
+			RRule:              strings.TrimSpace(in.RRule),
+			OrganizerName:      strings.TrimSpace(in.OrganizerName),
+			OrganizerEmail:     strings.TrimSpace(in.OrganizerEmail),
+			Attendees:          in.Attendees,
+		}
+		if existing != nil {
+			if parsed.Title == "" {
+				parsed.Title = existing.Title
+			}
+			if parsed.Description == "" {
+				parsed.Description = existing.Description
+			}
+			if parsed.Location == "" {
+				parsed.Location = existing.Location
+			}
+			if parsed.MeetingURL == "" {
+				parsed.MeetingURL = existing.MeetingURL
+			}
+			if parsed.StartUTC <= 0 {
+				if recStart > 0 && existing.EndUTC > existing.StartUTC {
+					parsed.StartUTC = recStart
+					parsed.EndUTC = recStart + (existing.EndUTC - existing.StartUTC)
+				} else {
+					parsed.StartUTC = existing.StartUTC
+					parsed.EndUTC = existing.EndUTC
+				}
+			} else if parsed.EndUTC <= parsed.StartUTC && existing.EndUTC > existing.StartUTC {
+				parsed.EndUTC = parsed.StartUTC + (existing.EndUTC - existing.StartUTC)
+			}
+			if parsed.Timezone == "" {
+				parsed.Timezone = existing.Timezone
+			}
+			if parsed.OrganizerName == "" {
+				parsed.OrganizerName = existing.OrganizerName
+			}
+			if parsed.OrganizerEmail == "" {
+				parsed.OrganizerEmail = existing.OrganizerEmail
+			}
+			if len(parsed.Attendees) == 0 {
+				parsed.Attendees = existing.Attendees
+			}
+			if in.CalendarID == "" && existing.CalendarSource == "native" {
+				in.CalendarID = existing.CalendarID
+			}
+		}
+		if parsed.StartUTC <= 0 || parsed.EndUTC <= parsed.StartUTC {
+			writeErr(w, http.StatusBadRequest, "start_utc and end_utc are required when event is not yet on the calendar")
+			return
+		}
+		if parsed.Title == "" {
+			parsed.Title = "Untitled event"
+		}
+		if parsed.Timezone == "" {
+			parsed.Timezone = p.Account.Timezone
+		}
+		if parsed.Timezone == "" {
+			parsed.Timezone = "UTC"
+		}
 	}
 
 	// Update owner's attendee entry inside the event's attendee list.
@@ -959,6 +1213,7 @@ func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *
 		CalendarSource:  "native",
 		CalendarID:      calID,
 		ExternalEventID: parsed.ExternalKey(),
+		RecurrenceID:    parsed.RecurrenceID,
 		Title:           parsed.Title,
 		Description:     parsed.Description,
 		Location:        parsed.Location,

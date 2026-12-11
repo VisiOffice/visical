@@ -37,6 +37,8 @@ export default {
     if (
       url.pathname.startsWith("/api/") ||
       url.pathname.startsWith("/auth/") ||
+      url.pathname.startsWith("/oauth/") ||
+      url.pathname === "/.well-known/oauth-authorization-server" ||
       url.pathname === "/openapi.yaml"
     ) {
       return forwardToBackend(request, url.pathname, url.search);

@@ -28,6 +28,7 @@ type Config struct {
 	PublicURL     string // runtime site address for booking links, e.g. https://visical.app
 	AppURL        string // host app origin for OAuth redirects, e.g. https://app.visical.app (defaults to PublicURL)
 	WebDir        string // optional built SPA directory
+	Production    bool   // enforces https-only redirect URIs and Secure cookies
 	Calendar      *calendar.Service
 	Notify        *notify.Service
 	EncryptionBox *crypto.Box
@@ -51,6 +52,7 @@ type Server struct {
 	routes            []RegisteredRoute
 	webhookHTTPClient *http.Client
 	nowFunc           func() time.Time
+	oauthLimiter      *oauthRateLimiter
 }
 
 func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *Server {
@@ -59,15 +61,16 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 		box, _ = crypto.NewRandomBox()
 	}
 	s := &Server{
-		store:   st,
-		engine:  eng,
-		auth:    authMgr,
-		cal:     cfg.Calendar,
-		notify:  cfg.Notify,
-		box:     box,
-		cfg:     cfg,
-		mux:     http.NewServeMux(),
-		nowFunc: func() time.Time { return time.Now().UTC() },
+		store:        st,
+		engine:       eng,
+		auth:         authMgr,
+		cal:          cfg.Calendar,
+		notify:       cfg.Notify,
+		box:          box,
+		cfg:          cfg,
+		mux:          http.NewServeMux(),
+		nowFunc:      func() time.Time { return time.Now().UTC() },
+		oauthLimiter: newOAuthRateLimiter(oauthDefaultRateMax, oauthDefaultRateWindow),
 	}
 	if s.cal != nil {
 		s.cal.SetOnBookingChanged(func(ctx context.Context, eventType string, b *store.Booking) {
@@ -94,6 +97,7 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 	s.cfg.AppURL = strings.TrimRight(s.cfg.AppURL, "/")
 
 	s.auth.MountOIDCRoutes(s.mux)
+	s.registerOAuthProtocolRoutes()
 	s.registerAPIRoutes()
 
 	// Health probe for kamal-proxy / load balancers.
@@ -159,16 +163,67 @@ func (s *Server) handlePublic(method, path string, h http.HandlerFunc) {
 	s.mux.HandleFunc(method+" "+path, h)
 }
 
+func (s *Server) authenticateRequest(w http.ResponseWriter, r *http.Request) (*auth.Principal, bool) {
+	p, err := s.auth.Authenticate(r)
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalidToken) {
+			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+			writeJSON(w, http.StatusUnauthorized, map[string]string{
+				"error":             "invalid_token",
+				"error_description": "access token is invalid, expired, or revoked",
+			})
+			return nil, false
+		}
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return nil, false
+	}
+	return p, true
+}
+
 func (s *Server) handleAuthed(method, path, requiredScope string, h func(w http.ResponseWriter, r *http.Request, p *auth.Principal)) {
 	s.routes = append(s.routes, RegisteredRoute{Method: method, Path: path})
 	s.mux.HandleFunc(method+" "+path, func(w http.ResponseWriter, r *http.Request) {
-		p, err := s.auth.Authenticate(r)
-		if err != nil {
-			writeErr(w, http.StatusUnauthorized, "unauthorized")
+		p, ok := s.authenticateRequest(w, r)
+		if !ok {
+			return
+		}
+		if p.ActorType == "oauth" {
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error":             "insufficient_scope",
+				"error_description": "OAuth tokens cannot access this endpoint",
+			})
 			return
 		}
 		if !p.AllowsScope(requiredScope) {
 			writeErr(w, http.StatusForbidden, "token scope "+p.Scope+" does not allow this action (requires "+requiredScope+")")
+			return
+		}
+		h(w, r, p)
+	})
+}
+
+func (s *Server) handleOAuthAuthed(method, path, legacyScope, oauthScope string, h func(w http.ResponseWriter, r *http.Request, p *auth.Principal)) {
+	s.routes = append(s.routes, RegisteredRoute{Method: method, Path: path})
+	s.mux.HandleFunc(method+" "+path, func(w http.ResponseWriter, r *http.Request) {
+		p, ok := s.authenticateRequest(w, r)
+		if !ok {
+			return
+		}
+		if p.ActorType == "oauth" {
+			if !p.HasOAuthScope(oauthScope) {
+				w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error="insufficient_scope", scope="%s"`, oauthScope))
+				writeJSON(w, http.StatusForbidden, map[string]string{
+					"error":             "insufficient_scope",
+					"error_description": "token requires scope " + oauthScope,
+				})
+				return
+			}
+			h(w, r, p)
+			return
+		}
+		if !p.AllowsScope(legacyScope) {
+			writeErr(w, http.StatusForbidden, "token scope "+p.Scope+" does not allow this action (requires "+legacyScope+")")
 			return
 		}
 		h(w, r, p)
@@ -190,8 +245,12 @@ func (s *Server) registerAPIRoutes() {
 	s.handleAuthed("POST", "/api/v1/auth/logout-all", store.ScopeAct, s.handleAuthLogoutAll)
 
 	// Account
-	s.handleAuthed("GET", "/api/v1/me", store.ScopeRead, s.handleGetMe)
+	s.handleOAuthAuthed("GET", "/api/v1/me", store.ScopeRead, "*", s.handleGetMe)
 	s.handleAuthed("PATCH", "/api/v1/me", store.ScopeAct, s.handleUpdateMe)
+
+	// Connected OAuth apps (host-only management in Settings)
+	s.handleAuthed("GET", "/api/v1/oauth/grants", store.ScopeRead, s.handleListOAuthGrants)
+	s.handleAuthed("DELETE", "/api/v1/oauth/grants/{id}", store.ScopeAct, s.handleRevokeOAuthGrant)
 
 	// Schedules
 	s.handleAuthed("GET", "/api/v1/schedules", store.ScopeRead, s.handleListSchedules)
@@ -226,8 +285,9 @@ func (s *Server) registerAPIRoutes() {
 	s.handlePublic("POST", "/api/v1/public/bookings/cancel/{token}", s.handleCancelBookingByToken)
 	s.handlePublic("POST", "/api/v1/public/bookings/reschedule/{token}", s.handleRescheduleBookingByToken)
 
-	// Slots formatter (Vimcal drag & paste)
-	s.handleAuthed("POST", "/api/v1/slots/format", store.ScopePropose, s.handleFormatSlotsText)
+	// Slots availability & formatter (Vimcal drag & paste; slots:format folded into calendar:read)
+	s.handleOAuthAuthed("GET", "/api/v1/slots/free", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleGetFreeSlots)
+	s.handleOAuthAuthed("POST", "/api/v1/slots/format", store.ScopePropose, store.OAuthScopeCalendarRead, s.handleFormatSlotsText)
 
 	// Bookings management
 	s.handleAuthed("GET", "/api/v1/bookings", store.ScopeRead, s.handleListBookings)
@@ -259,22 +319,23 @@ func (s *Server) registerAPIRoutes() {
 	s.handleAuthed("DELETE", "/api/v1/custom-domains/{id}", store.ScopeAct, s.handleDeleteCustomDomain)
 
 	// Native calendars, unified events & secret .ics subscription feed
-	s.handleAuthed("GET", "/api/v1/native-calendars", store.ScopeRead, s.handleListNativeCalendars)
+	s.handleOAuthAuthed("GET", "/api/v1/native-calendars", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleListNativeCalendars)
 	s.handleAuthed("POST", "/api/v1/native-calendars", store.ScopeAct, s.handleCreateNativeCalendar)
 	s.handleAuthed("PATCH", "/api/v1/native-calendars/{id}", store.ScopeAct, s.handleUpdateNativeCalendar)
 	s.handleAuthed("DELETE", "/api/v1/native-calendars/{id}", store.ScopeAct, s.handleDeleteNativeCalendar)
-	s.handleAuthed("GET", "/api/v1/events", store.ScopeRead, s.handleListEvents)
-	s.handleAuthed("POST", "/api/v1/events", store.ScopeAct, s.handleCreateEvent)
-	s.handleAuthed("GET", "/api/v1/events/{id}", store.ScopeRead, s.handleGetEvent)
-	s.handleAuthed("PATCH", "/api/v1/events/{id}", store.ScopeAct, s.handleUpdateEvent)
-	s.handleAuthed("DELETE", "/api/v1/events/{id}", store.ScopeAct, s.handleDeleteEvent)
-	s.handleAuthed("POST", "/api/v1/events/{id}/rsvp", store.ScopeAct, s.handleRSVPEvent)
-	s.handleAuthed("POST", "/api/v1/invites/ingest", store.ScopeRead, s.handleIngestICSInvite)
-	s.handleAuthed("POST", "/api/v1/invites/rsvp", store.ScopeAct, s.handleRSVPICSInvite)
+	s.handleOAuthAuthed("GET", "/api/v1/events", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleListEvents)
+	s.handleOAuthAuthed("POST", "/api/v1/events", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleCreateEvent)
+	s.handleOAuthAuthed("GET", "/api/v1/events/{id}", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleGetEvent)
+	s.handleOAuthAuthed("PATCH", "/api/v1/events/{id}", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleUpdateEvent)
+	s.handleOAuthAuthed("DELETE", "/api/v1/events/{id}", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleDeleteEvent)
+	s.handleOAuthAuthed("POST", "/api/v1/events/{id}/rsvp", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleRSVPEvent)
+	s.handleOAuthAuthed("GET", "/api/v1/invites/lookup", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleLookupInvite)
+	s.handleOAuthAuthed("POST", "/api/v1/invites/ingest", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleIngestICSInvite)
+	s.handleOAuthAuthed("POST", "/api/v1/invites/rsvp", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleRSVPICSInvite)
 	s.handlePublic("GET", "/api/v1/public/feeds/{token}", s.handleGetPublicCalendarFeed)
 
 	// Calendar connections & push webhooks
-	s.handleAuthed("GET", "/api/v1/connections", store.ScopeRead, s.handleListConnections)
+	s.handleOAuthAuthed("GET", "/api/v1/connections", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleListConnections)
 	s.handleAuthed("POST", "/api/v1/connections/{provider}/start", store.ScopeAct, s.handleStartCalendarConnect)
 	s.handlePublic("GET", "/api/v1/connections/{provider}/callback", s.handleFinishCalendarConnect)
 	s.handleAuthed("DELETE", "/api/v1/connections/{id}", store.ScopeAct, s.handleDeleteConnection)
@@ -1844,7 +1905,220 @@ func (s *Server) rescheduleBooking(ctx context.Context, b *store.Booking, newSta
 	return updated, http.StatusOK, nil
 }
 
-// --- Slots text formatter (Vimcal idea) ---
+// --- Slots availability & text formatter (Vimcal idea) ---
+
+func formatSlotLines(slots []core.Interval, loc *time.Location, use24Hour bool, baseLink string) (plain string, markdown string) {
+	timeFmt := "3:04 PM"
+	if use24Hour {
+		timeFmt = "15:04"
+	}
+	plainLines := make([]string, 0, len(slots))
+	markdownLines := make([]string, 0, len(slots))
+	for _, sl := range slots {
+		st := time.Unix(sl.StartUTC, 0).In(loc)
+		en := time.Unix(sl.EndUTC, 0).In(loc)
+		label := fmt.Sprintf("%s %s–%s (%s)", st.Format("Mon, Jan 2"), st.Format(timeFmt), en.Format(timeFmt), st.Format("MST"))
+		if baseLink != "" {
+			link := fmt.Sprintf("%s?slot=%d", baseLink, sl.StartUTC)
+			plainLines = append(plainLines, fmt.Sprintf("- %s: %s", label, link))
+			markdownLines = append(markdownLines, fmt.Sprintf("- [%s](%s)", label, link))
+		} else {
+			plainLines = append(plainLines, "- "+label)
+			markdownLines = append(markdownLines, "- "+label)
+		}
+	}
+	return strings.Join(plainLines, "\n"), strings.Join(markdownLines, "\n")
+}
+
+func (s *Server) handleGetFreeSlots(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	q := r.URL.Query()
+	now := s.nowFunc()
+
+	tzName := strings.TrimSpace(q.Get("timezone"))
+	if tzName == "" {
+		tzName = p.Account.Timezone
+	}
+	if tzName == "" {
+		tzName = "UTC"
+	}
+	loc, err := time.LoadLocation(tzName)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid timezone")
+		return
+	}
+
+	defaultStart := now.In(loc)
+	defaultStart = time.Date(defaultStart.Year(), defaultStart.Month(), defaultStart.Day(), 0, 0, 0, 0, loc).UTC()
+	rangeStart, err := parseTimeParam(q.Get("start"), defaultStart)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid start parameter (RFC3339 or unix seconds)")
+		return
+	}
+	rangeEnd, err := parseTimeParam(q.Get("end"), rangeStart.Add(7*24*time.Hour))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid end parameter (RFC3339 or unix seconds)")
+		return
+	}
+	if !rangeEnd.After(rangeStart) || rangeEnd.Sub(rangeStart) > 60*24*time.Hour {
+		writeErr(w, http.StatusBadRequest, "range must be positive and at most 60 days")
+		return
+	}
+
+	durationMin := int32(30)
+	if raw := strings.TrimSpace(q.Get("duration_min")); raw != "" {
+		d, err := strconv.Atoi(raw)
+		if err != nil || d < 5 || d > 480 {
+			writeErr(w, http.StatusBadRequest, "duration_min must be between 5 and 480")
+			return
+		}
+		durationMin = int32(d)
+	}
+	stepMin := durationMin
+	if stepMin > 30 {
+		stepMin = 30
+	}
+	if raw := strings.TrimSpace(q.Get("step_min")); raw != "" {
+		st, err := strconv.Atoi(raw)
+		if err != nil || st < 5 || st > 240 {
+			writeErr(w, http.StatusBadRequest, "step_min must be between 5 and 240")
+			return
+		}
+		stepMin = int32(st)
+	}
+
+	use24h := p.Account.TimeFormat == "24h"
+	if raw := strings.TrimSpace(q.Get("use_24h")); raw != "" {
+		use24h = raw == "1" || strings.EqualFold(raw, "true")
+	}
+
+	// Resolve schedule: optional event_type_id -> event type's schedule + booking link;
+	// otherwise account's default schedule (or Mon-Fri 9:00-17:00 fallback).
+	var sch *store.Schedule
+	var baseLink string
+	var bufBefore, bufAfter, minNotice, maxAdvance, maxPerDay int32
+	maxAdvance = 60
+
+	if etID := strings.TrimSpace(q.Get("event_type_id")); etID != "" {
+		et, err := s.store.GetEventTypeByID(r.Context(), etID)
+		if err != nil || !s.checkEventTypeOwnership(r.Context(), p, et) {
+			writeErr(w, http.StatusNotFound, "event type not found")
+			return
+		}
+		if et.ScheduleID != "" {
+			sch, _ = s.store.GetScheduleByID(r.Context(), et.ScheduleID)
+		}
+		bufBefore = et.BufferBeforeMin
+		bufAfter = et.BufferAfterMin
+		minNotice = et.MinNoticeMin
+		if et.MaxAdvanceDays > 0 {
+			maxAdvance = et.MaxAdvanceDays
+		}
+		maxPerDay = et.MaxBookingsPerDay
+		if q.Get("duration_min") == "" && et.DurationMin > 0 {
+			durationMin = et.DurationMin
+		}
+		if q.Get("step_min") == "" && et.StepMin > 0 {
+			stepMin = et.StepMin
+		}
+		baseLink = fmt.Sprintf("%s/%s/%s", s.cfg.PublicURL, s.ownerSlugForEventType(r.Context(), et), et.Slug)
+	}
+
+	if sch == nil {
+		if schedules, err := s.store.ListSchedules(r.Context(), store.OwnerAccount, p.Account.ID); err == nil && len(schedules) > 0 {
+			for i := range schedules {
+				if schedules[i].IsDefault {
+					sch = &schedules[i]
+					break
+				}
+			}
+			if sch == nil {
+				sch = &schedules[0]
+			}
+		}
+	}
+	if sch == nil {
+		sch = &store.Schedule{
+			Timezone: tzName,
+			Weekly: []core.WeeklyWindow{
+				{Weekday: 1, StartMin: 9 * 60, EndMin: 17 * 60},
+				{Weekday: 2, StartMin: 9 * 60, EndMin: 17 * 60},
+				{Weekday: 3, StartMin: 9 * 60, EndMin: 17 * 60},
+				{Weekday: 4, StartMin: 9 * 60, EndMin: 17 * 60},
+				{Weekday: 5, StartMin: 9 * 60, EndMin: 17 * 60},
+			},
+		}
+	}
+
+	padStart := rangeStart.Add(-24 * time.Hour)
+	padEnd := rangeEnd.Add(24 * time.Hour)
+	existing, err := s.store.ListActiveBookingsInRange(r.Context(), store.OwnerAccount, p.Account.ID, padStart.Unix(), padEnd.Unix(), now.Unix())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	extBusy, err := s.allBusyIntervals(r.Context(), store.OwnerAccount, p.Account.ID, padStart, padEnd)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "failed to read connected calendar availability: "+err.Error())
+		return
+	}
+
+	busy := make([]core.Interval, 0, len(existing)+len(extBusy))
+	existingIntervals := make([]core.Interval, 0, len(existing))
+	for _, b := range existing {
+		iv := core.Interval{StartUTC: b.StartUTC, EndUTC: b.EndUTC}
+		busy = append(busy, iv)
+		existingIntervals = append(existingIntervals, iv)
+	}
+	busy = append(busy, extBusy...)
+
+	slots, err := s.engine.ComputeSlots(r.Context(), core.Request{
+		RangeStart:        rangeStart,
+		RangeEnd:          rangeEnd,
+		Now:               now,
+		HostTimezone:      sch.Timezone,
+		DurationMin:       durationMin,
+		StepMin:           stepMin,
+		BufferBeforeMin:   bufBefore,
+		BufferAfterMin:    bufAfter,
+		MinNoticeMin:      minNotice,
+		MaxAdvanceDays:    maxAdvance,
+		MaxBookingsPerDay: maxPerDay,
+		Weekly:            sch.Weekly,
+		Overrides:         sch.Overrides,
+		Busy:              busy,
+		ExistingBookings:  existingIntervals,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if slots == nil {
+		slots = []core.Interval{}
+	}
+
+	textLimit := 20
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
+			textLimit = n
+		}
+	}
+	forFormat := slots
+	if len(forFormat) > textLimit {
+		forFormat = forFormat[:textLimit]
+	}
+	plain, md := formatSlotLines(forFormat, loc, use24h, baseLink)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"start_utc":    rangeStart.Unix(),
+		"end_utc":      rangeEnd.Unix(),
+		"duration_min": durationMin,
+		"timezone":     tzName,
+		"slots":        slots,
+		"text":         plain,
+		"markdown":     md,
+		"count":        len(slots),
+	})
+}
 
 func (s *Server) handleFormatSlotsText(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 	var in struct {
@@ -1879,30 +2153,11 @@ func (s *Server) handleFormatSlotsText(w http.ResponseWriter, r *http.Request, p
 		}
 	}
 
-	timeFmt := "3:04 PM"
-	if in.Use24Hour {
-		timeFmt = "15:04"
-	}
-
-	var plainLines []string
-	var markdownLines []string
-	for _, sl := range in.Slots {
-		st := time.Unix(sl.StartUTC, 0).In(loc)
-		en := time.Unix(sl.EndUTC, 0).In(loc)
-		label := fmt.Sprintf("%s %s–%s (%s)", st.Format("Mon, Jan 2"), st.Format(timeFmt), en.Format(timeFmt), st.Format("MST"))
-		if baseLink != "" {
-			link := fmt.Sprintf("%s?slot=%d", baseLink, sl.StartUTC)
-			plainLines = append(plainLines, fmt.Sprintf("- %s: %s", label, link))
-			markdownLines = append(markdownLines, fmt.Sprintf("- [%s](%s)", label, link))
-		} else {
-			plainLines = append(plainLines, "- "+label)
-			markdownLines = append(markdownLines, "- "+label)
-		}
-	}
+	plain, md := formatSlotLines(in.Slots, loc, in.Use24Hour, baseLink)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"text":     strings.Join(plainLines, "\n"),
-		"markdown": strings.Join(markdownLines, "\n"),
+		"text":     plain,
+		"markdown": md,
 		"count":    len(in.Slots),
 	})
 }

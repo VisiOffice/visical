@@ -20,16 +20,26 @@ const (
 	DefaultSessionTTL = 30 * 24 * time.Hour
 )
 
+var (
+	ErrUnauthenticated = errors.New("unauthenticated")
+	ErrInvalidToken    = errors.New("invalid_token")
+)
+
 type Principal struct {
 	Account      *store.Account
-	ActorType    string // "host" | "token" | "client"
+	ActorType    string   // "host" | "token" | "client" | "oauth"
 	ActorID      string
-	Scope        string // "read" | "propose" | "act"
+	Scope        string   // "read" | "propose" | "act" (host / agent token / embed client)
+	OAuthScopes  []string // non-empty when ActorType == "oauth"
+	OAuthGrantID string
 	EventTypeIDs []string
-	ClientID     string // non-empty when authenticated via embedding product credential
+	ClientID     string // non-empty when authenticated via embedding product or OAuth client
 }
 
 func (p *Principal) AllowsScope(required string) bool {
+	if p.ActorType == "oauth" {
+		return false
+	}
 	switch required {
 	case "", store.ScopeRead:
 		return p.Scope == store.ScopeRead || p.Scope == store.ScopePropose || p.Scope == store.ScopeAct
@@ -40,6 +50,21 @@ func (p *Principal) AllowsScope(required string) bool {
 	default:
 		return false
 	}
+}
+
+func (p *Principal) HasOAuthScope(required string) bool {
+	if p.ActorType != "oauth" {
+		return false
+	}
+	if required == "*" {
+		return len(p.OAuthScopes) > 0
+	}
+	for _, sc := range p.OAuthScopes {
+		if sc == required {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Principal) AllowsEventType(eventTypeID string) bool {
@@ -330,54 +355,25 @@ func (m *Manager) ClearAllSessions(ctx context.Context, w http.ResponseWriter, r
 	return total, nil
 }
 
-// Authenticate inspects Bearer agent tokens, Basic embedding client credentials,
-// OIDC webauth sessions, and local owner session cookies.
-func (m *Manager) Authenticate(r *http.Request) (*Principal, error) {
+func (m *Manager) nowUnix() int64 {
+	if m.cfg.Now != nil {
+		return m.cfg.Now().UTC().Unix()
+	}
+	return store.NowUnix()
+}
+
+// SetNowFunc overrides the clock used for token/session expiry checks (for tests).
+func (m *Manager) SetNowFunc(fn func() time.Time) {
+	m.cfg.Now = fn
+}
+
+// AuthenticateBrowser authenticates ONLY a browser session cookie (OIDC webauth
+// session or local/trusted session cookie). Used by /oauth/authorize so bearer
+// tokens and client credentials can never drive interactive OAuth consent.
+func (m *Manager) AuthenticateBrowser(r *http.Request) (*Principal, error) {
 	ctx := r.Context()
 
-	// 1. Agent Bearer token: Authorization: Bearer vcal_...
-	if hdr := r.Header.Get("Authorization"); hdr != "" {
-		if strings.HasPrefix(hdr, "Bearer ") {
-			raw := strings.TrimSpace(strings.TrimPrefix(hdr, "Bearer "))
-			tok, err := m.store.GetAgentTokenByHash(ctx, HashToken(raw))
-			if err != nil {
-				return nil, errors.New("invalid agent token")
-			}
-			acc, err := m.store.GetAccountByID(ctx, tok.AccountID)
-			if err != nil {
-				return nil, errors.New("token account not found")
-			}
-			_ = m.store.TouchAgentToken(ctx, tok.ID, store.NowUnix())
-			return &Principal{
-				Account:      acc,
-				ActorType:    "token",
-				ActorID:      tok.ID,
-				Scope:        tok.Scope,
-				EventTypeIDs: tok.EventTypeIDs,
-			}, nil
-		}
-
-		// 2. Embedding product Basic auth: client_id:client_secret
-		if clientID, clientSecret, ok := r.BasicAuth(); ok && clientID != "" {
-			cli, err := m.store.GetEmbedClientByClientID(ctx, clientID)
-			if err != nil || !CheckPassword(cli.ClientSecretHash, clientSecret) {
-				return nil, errors.New("invalid client credentials")
-			}
-			acc, err := m.store.GetAccountByID(ctx, cli.OwnerAccountID)
-			if err != nil {
-				return nil, errors.New("client owner not found")
-			}
-			return &Principal{
-				Account:   acc,
-				ActorType: "client",
-				ActorID:   cli.ID,
-				Scope:     store.ScopeAct,
-				ClientID:  cli.ClientID,
-			}, nil
-		}
-	}
-
-	// 3. OIDC session via VisiOffice/webauth
+	// OIDC session via VisiOffice/webauth
 	if m.oidc != nil {
 		if sess, ok := m.oidc.Current(r); ok {
 			acc, err := m.FindOrProvisionAccount(ctx, sess.Identity.Issuer, sess.Identity.Subject, sess.Identity.Email, sess.Identity.Name)
@@ -393,10 +389,10 @@ func (m *Manager) Authenticate(r *http.Request) (*Principal, error) {
 		}
 	}
 
-	// 4. Built-in local owner session cookie
+	// Built-in local / headless trusted session cookie
 	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
 		sess, err := m.store.GetSessionByTokenHash(ctx, HashToken(c.Value))
-		if err == nil && sess.ExpiresAt > store.NowUnix() {
+		if err == nil && sess.ExpiresAt > m.nowUnix() {
 			acc, err := m.store.GetAccountByID(ctx, sess.AccountID)
 			if err == nil {
 				return &Principal{
@@ -409,7 +405,82 @@ func (m *Manager) Authenticate(r *http.Request) (*Principal, error) {
 		}
 	}
 
-	return nil, errors.New("unauthenticated")
+	return nil, ErrUnauthenticated
+}
+
+// Authenticate inspects Bearer OAuth/agent tokens, Basic embedding client credentials,
+// OIDC webauth sessions, and local owner session cookies.
+func (m *Manager) Authenticate(r *http.Request) (*Principal, error) {
+	ctx := r.Context()
+
+	// 1. Bearer token: OAuth access token (vc_at_...) or Agent API token (vcal_...)
+	if hdr := r.Header.Get("Authorization"); hdr != "" {
+		if strings.HasPrefix(hdr, "Bearer ") {
+			raw := strings.TrimSpace(strings.TrimPrefix(hdr, "Bearer "))
+			if raw == "" {
+				return nil, ErrInvalidToken
+			}
+			if strings.HasPrefix(raw, "vc_at_") {
+				now := m.nowUnix()
+				tok, err := m.store.GetOAuthAccessTokenByHash(ctx, HashToken(raw), now)
+				if err != nil {
+					return nil, ErrInvalidToken
+				}
+				acc, err := m.store.GetAccountByID(ctx, tok.AccountID)
+				if err != nil {
+					return nil, ErrInvalidToken
+				}
+				_ = m.store.TouchOAuthGrant(ctx, tok.GrantID, now)
+				return &Principal{
+					Account:      acc,
+					ActorType:    "oauth",
+					ActorID:      tok.GrantID,
+					OAuthScopes:  strings.Fields(tok.Scopes),
+					OAuthGrantID: tok.GrantID,
+					ClientID:     tok.ClientID,
+				}, nil
+			}
+
+			tok, err := m.store.GetAgentTokenByHash(ctx, HashToken(raw))
+			if err != nil {
+				return nil, ErrInvalidToken
+			}
+			acc, err := m.store.GetAccountByID(ctx, tok.AccountID)
+			if err != nil {
+				return nil, ErrInvalidToken
+			}
+			_ = m.store.TouchAgentToken(ctx, tok.ID, m.nowUnix())
+			return &Principal{
+				Account:      acc,
+				ActorType:    "token",
+				ActorID:      tok.ID,
+				Scope:        tok.Scope,
+				EventTypeIDs: tok.EventTypeIDs,
+			}, nil
+		}
+
+		// 2. Embedding product Basic auth: client_id:client_secret
+		if clientID, clientSecret, ok := r.BasicAuth(); ok && clientID != "" {
+			cli, err := m.store.GetEmbedClientByClientID(ctx, clientID)
+			if err != nil || !CheckPassword(cli.ClientSecretHash, clientSecret) {
+				return nil, ErrInvalidToken
+			}
+			acc, err := m.store.GetAccountByID(ctx, cli.OwnerAccountID)
+			if err != nil {
+				return nil, ErrInvalidToken
+			}
+			return &Principal{
+				Account:   acc,
+				ActorType: "client",
+				ActorID:   cli.ID,
+				Scope:     store.ScopeAct,
+				ClientID:  cli.ClientID,
+			}, nil
+		}
+	}
+
+	// 3 & 4. Browser session (webauth OIDC or local/headless session cookie)
+	return m.AuthenticateBrowser(r)
 }
 
 func defaultSlugFromEmail(email string) string {

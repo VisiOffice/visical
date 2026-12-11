@@ -52,6 +52,7 @@ const RESERVED_PUBLIC_FIRST_SEGMENTS = new Set([
   "embed",
   "login",
   "logout",
+  "oauth",
   "route",
   "settings",
   "setup",
@@ -302,6 +303,11 @@ function HostApp() {
       const status = await apiFetch<NonNullable<typeof authStatus>>("/api/v1/auth/status");
       setAuthStatus(status);
       if (!status.signed_in) return;
+      const nextParam = new URLSearchParams(window.location.search).get("next");
+      if (nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") && !nextParam.includes("\\")) {
+        window.location.assign(nextParam);
+        return;
+      }
       const [ets, schs, conns, bks, rss, toks, doms, whs, aud] = await Promise.all([
         apiFetch<{ event_types: EventType[] }>("/api/v1/event-types"),
         apiFetch<{ schedules: ScheduleItem[] }>("/api/v1/schedules"),

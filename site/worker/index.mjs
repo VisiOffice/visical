@@ -33,6 +33,7 @@ const RESERVED_FIRST_SEGMENTS = new Set([
   "login",
   "logout",
   "mcp",
+  "oauth",
   "og-image.png",
   "open-source",
   "openapi.yaml",
@@ -244,8 +245,14 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname;
 
-    // 1. Forward API, Auth, and OpenAPI directly to api.visical.app (same-origin for root booking links).
-    if (pathname.startsWith("/api/") || pathname.startsWith("/auth/") || pathname === "/openapi.yaml") {
+    // 1. Forward API, Auth, OAuth, and OpenAPI directly to api.visical.app (same-origin for root booking links).
+    if (
+      pathname.startsWith("/api/") ||
+      pathname.startsWith("/auth/") ||
+      pathname.startsWith("/oauth/") ||
+      pathname === "/.well-known/oauth-authorization-server" ||
+      pathname === "/openapi.yaml"
+    ) {
       return proxyTo(apiOrigin, request, pathname, url.search);
     }
 

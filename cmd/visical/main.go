@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"flag"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +34,8 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		runServe(os.Args[2:])
+	case "oauth-client":
+		runOAuthClient(os.Args[2:])
 	case "cli":
 		os.Exit(cli.Run(os.Args[2:], os.Stdout, os.Stderr))
 	case "mcp":
@@ -50,9 +55,10 @@ func printUsage() {
 	fmt.Println("VisiCal — open-source scheduling engine")
 	fmt.Println("")
 	fmt.Println("Usage:")
-	fmt.Println("  visical serve [flags]   Start the VisiCal HTTP server (SQLite default)")
-	fmt.Println("  visical cli <cmd>       Invoke any VisiCal API operation from the terminal")
-	fmt.Println("  visical mcp             Run the Model Context Protocol (MCP) server over stdio")
+	fmt.Println("  visical serve [flags]          Start the VisiCal HTTP server (SQLite default)")
+	fmt.Println("  visical oauth-client <action>  Manage OAuth 2.0 clients (create, list, revoke)")
+	fmt.Println("  visical cli <cmd>              Invoke any VisiCal API operation from the terminal")
+	fmt.Println("  visical mcp                    Run the Model Context Protocol (MCP) server over stdio")
 }
 
 func envOr(key, fallback string) string {
@@ -188,6 +194,7 @@ func runServe(args []string) {
 		PublicURL:     *publicURL,
 		AppURL:        authOrigin,
 		WebDir:        *webDir,
+		Production:    *production,
 		Calendar:      calSvc,
 		Notify:        notifySvc,
 		EncryptionBox: box,
@@ -238,4 +245,129 @@ func runServe(args []string) {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
+}
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(v string) error {
+	for _, part := range strings.Split(v, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			*s = append(*s, trimmed)
+		}
+	}
+	return nil
+}
+
+func runOAuthClient(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: visical oauth-client <create|list|revoke> [flags]")
+		os.Exit(2)
+	}
+	ctx := context.Background()
+	switch args[0] {
+	case "create":
+		fs := flag.NewFlagSet("oauth-client create", flag.ExitOnError)
+		dbPath := fs.String("db", envOr("DATABASE_URL", envOr("VISICAL_DB", "visical.db")), "Database URL (postgres://...) or SQLite file path")
+		name := fs.String("name", "", "Human-readable application name (e.g. \"Visi Mail\")")
+		var redirectURIs stringSliceFlag
+		fs.Var(&redirectURIs, "redirect-uri", "Exact redirect URI (repeatable or comma-separated)")
+		scopes := fs.String("scopes", store.OAuthScopeCalendarRead+" "+store.OAuthScopeCalendarWrite, "Space-separated allowed scopes")
+		production := fs.Bool("production", os.Getenv("VISICAL_PRODUCTION") == "1", "Enforce https-only redirect URIs")
+		_ = fs.Parse(args[1:])
+
+		if strings.TrimSpace(*name) == "" {
+			log.Fatalf("--name is required")
+		}
+		if len(redirectURIs) == 0 {
+			log.Fatalf("at least one --redirect-uri is required")
+		}
+		for _, uri := range redirectURIs {
+			if err := server.ValidateOAuthRedirectURI(uri, *production); err != nil {
+				log.Fatalf("invalid redirect URI %q: %v", uri, err)
+			}
+		}
+		for _, sc := range strings.Fields(*scopes) {
+			if sc != store.OAuthScopeCalendarRead && sc != store.OAuthScopeCalendarWrite {
+				log.Fatalf("unsupported scope %q (allowed: %s, %s)", sc, store.OAuthScopeCalendarRead, store.OAuthScopeCalendarWrite)
+			}
+		}
+
+		st, err := store.Open(ctx, *dbPath)
+		if err != nil {
+			log.Fatalf("open database: %v", err)
+		}
+		defer st.Close()
+
+		var rawSecBytes [32]byte
+		if _, err := rand.Read(rawSecBytes[:]); err != nil {
+			log.Fatalf("generate secret: %v", err)
+		}
+		rawSecret := "vcs_" + base64.RawURLEncoding.EncodeToString(rawSecBytes[:])
+
+		cli := &store.OAuthClient{
+			Name:             strings.TrimSpace(*name),
+			ClientSecretHash: auth.HashToken(rawSecret),
+			RedirectURIs:     []string(redirectURIs),
+			AllowedScopes:    strings.Join(strings.Fields(*scopes), " "),
+		}
+		if err := st.CreateOAuthClient(ctx, cli); err != nil {
+			log.Fatalf("create oauth client: %v", err)
+		}
+		fmt.Printf("Created OAuth client %q\n", cli.Name)
+		fmt.Printf("  client_id:     %s\n", cli.ClientID)
+		fmt.Printf("  client_secret: %s\n", rawSecret)
+		fmt.Printf("  redirect_uris: %s\n", strings.Join(cli.RedirectURIs, ", "))
+		fmt.Printf("  scopes:        %s\n", cli.AllowedScopes)
+		fmt.Println("")
+		fmt.Println("Save client_secret now (e.g. in VisiPass). It is stored hashed and will not be shown again.")
+
+	case "list":
+		fs := flag.NewFlagSet("oauth-client list", flag.ExitOnError)
+		dbPath := fs.String("db", envOr("DATABASE_URL", envOr("VISICAL_DB", "visical.db")), "Database URL (postgres://...) or SQLite file path")
+		_ = fs.Parse(args[1:])
+
+		st, err := store.Open(ctx, *dbPath)
+		if err != nil {
+			log.Fatalf("open database: %v", err)
+		}
+		defer st.Close()
+
+		clients, err := st.ListOAuthClients(ctx)
+		if err != nil {
+			log.Fatalf("list oauth clients: %v", err)
+		}
+		if len(clients) == 0 {
+			fmt.Println("No active OAuth clients.")
+			return
+		}
+		for _, c := range clients {
+			fmt.Printf("%s  %s  scopes=[%s]  redirects=[%s]\n",
+				c.ClientID, c.Name, c.AllowedScopes, strings.Join(c.RedirectURIs, ", "))
+		}
+
+	case "revoke":
+		fs := flag.NewFlagSet("oauth-client revoke", flag.ExitOnError)
+		dbPath := fs.String("db", envOr("DATABASE_URL", envOr("VISICAL_DB", "visical.db")), "Database URL (postgres://...) or SQLite file path")
+		clientID := fs.String("client-id", "", "OAuth client_id to revoke")
+		_ = fs.Parse(args[1:])
+
+		if strings.TrimSpace(*clientID) == "" {
+			log.Fatalf("--client-id is required")
+		}
+		st, err := store.Open(ctx, *dbPath)
+		if err != nil {
+			log.Fatalf("open database: %v", err)
+		}
+		defer st.Close()
+
+		if err := st.RevokeOAuthClient(ctx, strings.TrimSpace(*clientID), store.NowUnix()); err != nil {
+			log.Fatalf("revoke oauth client: %v", err)
+		}
+		fmt.Printf("Revoked OAuth client %s and all its grants/tokens.\n", *clientID)
+
+	default:
+		fmt.Fprintf(os.Stderr, "unknown oauth-client action %q (expected create, list, or revoke)\n", args[0])
+		os.Exit(2)
+	}
 }

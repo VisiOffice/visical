@@ -45,6 +45,20 @@ func (p *ParsedInvite) ExternalKey() string {
 	return p.UID
 }
 
+// ParseRecurrenceIDTimestamp parses an RFC 5545 RECURRENCE-ID value (e.g.
+// "20260713T160000Z", "20260713", or RFC3339) into UTC unix seconds and an all-day flag.
+func ParseRecurrenceIDTimestamp(raw string) (int64, bool, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return 0, false, nil
+	}
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t.UTC().Unix(), false, nil
+	}
+	utc, allDay, _, err := parseICSDateTime(v, map[string]string{})
+	return utc, allDay, err
+}
+
 var meetingURLPattern = regexp.MustCompile(`https://(?:meet\.google\.com/[a-zA-Z0-9-]+|teams\.microsoft\.com/l/meetup-join/[^\s<>"]+|(?:[a-z0-9-]+\.)?zoom\.us/j/[^\s<>"]+)`)
 
 func unfoldICS(raw string) []string {

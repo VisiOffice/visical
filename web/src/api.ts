@@ -185,6 +185,17 @@ export interface AuditItem {
   created_at: number;
 }
 
+export interface OAuthGrantItem {
+  id: string;
+  account_id: string;
+  client_id: string;
+  client_name?: string;
+  scopes: string;
+  last_used_at?: number;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface RoutingField {
   id: string;
   label: string;

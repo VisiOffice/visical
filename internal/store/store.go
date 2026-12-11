@@ -553,6 +553,7 @@ type Store interface {
 	DeleteSyncedCalendarEventByExternalID(ctx context.Context, accountID, calendarSource, calendarID, externalEventID string) error
 	DeleteSyncedEventsForCalendar(ctx context.Context, accountID, calendarSource, calendarID string) error
 	GetCalendarEventByID(ctx context.Context, id string) (*CalendarEvent, error)
+	FindCalendarEventsByExternalKey(ctx context.Context, accountID, externalKey string) ([]CalendarEvent, error)
 	ListCalendarEventsInRange(ctx context.Context, accountID, calendarID string, rangeStartUTC, rangeEndUTC int64) ([]CalendarEvent, error)
 	ListCalendarEventsByCalendar(ctx context.Context, calendarID string) ([]CalendarEvent, error)
 	UpdateCalendarEvent(ctx context.Context, ev *CalendarEvent, actor Actor) error
@@ -588,6 +589,39 @@ type Store interface {
 	// Audit & undo
 	ListAudit(ctx context.Context, accountID string, limit int) ([]AuditEntry, error)
 	UndoAudit(ctx context.Context, auditID, accountID string, actor Actor) (*AuditEntry, error)
+
+	// OAuth 2.0 Authorization Server
+	CreateOAuthClient(ctx context.Context, c *OAuthClient) error
+	GetOAuthClientByClientID(ctx context.Context, clientID string) (*OAuthClient, error)
+	ListOAuthClients(ctx context.Context) ([]OAuthClient, error)
+	RevokeOAuthClient(ctx context.Context, clientID string, nowUTC int64) error
+
+	GetActiveOAuthGrant(ctx context.Context, accountID, clientID string) (*OAuthGrant, error)
+	CreateOAuthGrant(ctx context.Context, g *OAuthGrant) error
+	UpdateOAuthGrantScopes(ctx context.Context, grantID, scopes string, nowUTC int64) error
+	ListOAuthGrantsByAccount(ctx context.Context, accountID string) ([]OAuthGrant, error)
+	TouchOAuthGrant(ctx context.Context, grantID string, nowUTC int64) error
+	RevokeOAuthGrant(ctx context.Context, grantID, accountID string, nowUTC int64) error
+
+	CreateOAuthAuthCode(ctx context.Context, c *OAuthAuthCode) error
+	ExchangeOAuthAuthCodeAtomic(
+		ctx context.Context,
+		codeHash string,
+		nowUTC int64,
+		verify func(c *OAuthAuthCode) error,
+		buildTokens func(c *OAuthAuthCode) (*OAuthAccessToken, *OAuthRefreshToken, error),
+	) (*OAuthAuthCode, error)
+
+	GetOAuthAccessTokenByHash(ctx context.Context, hash string, nowUTC int64) (*OAuthAccessToken, error)
+	RotateOAuthRefreshTokenAtomic(
+		ctx context.Context,
+		tokenHash string,
+		clientID string,
+		nowUTC int64,
+		graceWindowSec int64,
+		buildNext func(rt *OAuthRefreshToken) (*OAuthAccessToken, *OAuthRefreshToken, string, error),
+	) (*OAuthRotateResult, error)
+	RevokeOAuthTokenByHash(ctx context.Context, clientID, tokenHash string, nowUTC int64) error
 }
 
 func NewID(prefix string) string {
