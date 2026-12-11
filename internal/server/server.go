@@ -217,7 +217,32 @@ func (s *Server) authenticateRequest(w http.ResponseWriter, r *http.Request) (*a
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return nil, false
 	}
+	if p.ActorType == "host" && !s.browserWriteAllowed(r) {
+		writeErrCode(w, http.StatusForbidden, "origin_denied", "this request must come from the VisiCal app")
+		return nil, false
+	}
 	return p, true
+}
+
+// browserWriteAllowed guards cookie-authenticated writes. In production the
+// app shares its site with every other *.visioffice.app app, and SameSite=Lax
+// sends the session cookie on their requests too; so a POST, PUT, PATCH or
+// DELETE on a browser session must carry the app's own Origin, and
+// Sec-Fetch-Site, when the browser sends it, must be same-origin. Bearer,
+// API-key and client credentials are not cookies and are not checked.
+func (s *Server) browserWriteAllowed(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	if !s.cfg.Production {
+		return true
+	}
+	if r.Header.Get("Origin") != s.cfg.AppURL {
+		return false
+	}
+	site := r.Header.Get("Sec-Fetch-Site")
+	return site == "" || site == "same-origin"
 }
 
 func (s *Server) handleAuthed(method, path, requiredScope string, h func(w http.ResponseWriter, r *http.Request, p *auth.Principal)) {

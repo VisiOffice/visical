@@ -1,0 +1,106 @@
+package server_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/VisiOffice/visical/internal/auth"
+	"github.com/VisiOffice/visical/internal/core"
+	"github.com/VisiOffice/visical/internal/crypto"
+	"github.com/VisiOffice/visical/internal/server"
+	"github.com/VisiOffice/visical/internal/store"
+)
+
+// On *.visioffice.app every sibling app is same-site, so the Lax session
+// cookie rides along on their requests. A cookie-authenticated write must
+// carry VisiCal's own Origin; reads and bearer credentials are unaffected.
+func TestProductionBrowserWritesRequireAppOrigin(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng, err := core.NewEngine(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close(ctx)
+	box, err := crypto.NewRandomBox()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := auth.NewManager(ctx, st, auth.Config{PublicOrigin: "https://cal.visioffice.app", Production: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	const app = "https://cal.visioffice.app"
+	handler := server.New(st, eng, mgr, server.Config{
+		PublicURL: "https://visical.app", AppURL: app, Production: true, EncryptionBox: box,
+	}).Handler()
+
+	body, _ := json.Marshal(map[string]any{
+		"email": "rob@visioffice.app", "password": "correct-horse-battery-staple",
+		"name": "Robert", "slug": "rob", "timezone": "America/Chicago",
+	})
+	req := httptest.NewRequest(http.MethodPost, app+"/api/v1/auth/setup", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("setup: %d %s", rec.Code, rec.Body.String())
+	}
+	var session *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "__Host-visical_session" {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("no session cookie")
+	}
+
+	do := func(method, path string, headers map[string]string) int {
+		var b *bytes.Reader
+		if method == http.MethodPatch {
+			b = bytes.NewReader([]byte(`{"name":"Changed"}`))
+		} else {
+			b = bytes.NewReader(nil)
+		}
+		r := httptest.NewRequest(method, app+path, b)
+		r.Header.Set("Content-Type", "text/plain") // what a cross-site form can send
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		r.AddCookie(session)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+
+	for name, h := range map[string]map[string]string{
+		"no Origin":         nil,
+		"sibling app":       {"Origin": "https://drive.visioffice.app"},
+		"old host":          {"Origin": "https://app.visical.app"},
+		"own Origin, cross": {"Origin": app, "Sec-Fetch-Site": "same-site"},
+		"lookalike":         {"Origin": "https://cal.visioffice.app.evil.example"},
+	} {
+		if code := do(http.MethodPatch, "/api/v1/me", h); code != http.StatusForbidden {
+			t.Errorf("%s: PATCH /api/v1/me = %d, want 403", name, code)
+		}
+	}
+	if code := do(http.MethodPatch, "/api/v1/me", map[string]string{"Origin": app, "Sec-Fetch-Site": "same-origin"}); code == http.StatusForbidden || code >= 500 {
+		t.Errorf("own Origin: PATCH /api/v1/me = %d, want success", code)
+	}
+	if code := do(http.MethodPatch, "/api/v1/me", map[string]string{"Origin": app}); code == http.StatusForbidden {
+		t.Errorf("own Origin without Sec-Fetch-Site: PATCH = %d, want allowed", code)
+	}
+	if code := do(http.MethodGet, "/api/v1/tokens", nil); code != http.StatusOK {
+		t.Errorf("GET without Origin = %d, want 200", code)
+	}
+}
