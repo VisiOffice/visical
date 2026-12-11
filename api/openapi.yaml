@@ -347,6 +347,11 @@ components:
       properties:
         event_type_id: { type: string }
         timezone: { type: string, example: America/Chicago }
+        use_24h: { type: boolean }
+        grouped: { type: boolean }
+        link_style: { type: string, enum: [plaintext_url, plaintext_only, hyperlinked] }
+        date_format: { type: string, enum: [default, short, 24h] }
+        booking_url: { type: string, format: uri }
         slots:
           type: array
           items:
@@ -355,6 +360,51 @@ components:
             properties:
               start_utc: { type: integer, format: int64 }
               end_utc: { type: integer, format: int64 }
+    CreateSlotOfferRequest:
+      type: object
+      required: [windows]
+      properties:
+        title: { type: string, example: "Robert O'Neill <> {{invitee_name}}" }
+        description: { type: string }
+        duration_min: { type: integer, default: 30 }
+        timezone: { type: string, example: America/Chicago }
+        windows:
+          type: array
+          items:
+            type: object
+            required: [start_utc, end_utc]
+            properties:
+              start_utc: { type: integer, format: int64 }
+              end_utc: { type: integer, format: int64 }
+        conferencing: { type: string, enum: ["", none, google_meet, teams, custom] }
+        location: { type: string }
+        calendar_id: { type: string }
+        invitee_name: { type: string }
+        invitee_email: { type: string, format: email }
+        link_style: { type: string, enum: [plaintext_url, plaintext_only, hyperlinked] }
+        date_format: { type: string, enum: [default, short, 24h] }
+        ignore_all_conflicts: { type: boolean }
+        ignore_internal_conflicts: { type: boolean }
+        ignore_flexible_meetings: { type: boolean }
+        create_holds: { type: boolean }
+        hold_title: { type: string, default: Hold }
+        hold_color: { type: string, default: "#0ea5e9" }
+        hold_busy: { type: string, enum: [free, busy], default: free }
+    BookSlotOfferRequest:
+      type: object
+      required: [start_utc, invitee_name, invitee_email]
+      properties:
+        start_utc: { type: integer, format: int64 }
+        invitee_name: { type: string }
+        invitee_email: { type: string, format: email }
+        invitee_timezone: { type: string }
+        guests:
+          type: array
+          items: { type: string, format: email }
+        notes: { type: string }
+        answers:
+          type: object
+          additionalProperties: { type: string }
     CreateWebhookRequest:
       type: object
       required: [url]
@@ -898,6 +948,89 @@ paths:
             schema: { $ref: "#/components/schemas/FormatSlotsRequest" }
       responses:
         "200": { description: Formatted email text and links }
+  /api/v1/slot-offers:
+    get:
+      tags: [Slots]
+      operationId: list_slot_offers
+      summary: List Vimcal-style ad-hoc slot offers and their active holds
+      x-scope: read
+      x-oauth-scope: calendar:read
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:read] }]
+      parameters:
+        - name: status
+          in: query
+          description: Filter by status (open, booked, released, all)
+          schema: { type: string }
+      responses:
+        "200": { description: Slot offers list }
+    post:
+      tags: [Slots]
+      operationId: create_slot_offer
+      summary: Create an ad-hoc bookable slot offer with grouped email snippet and optional auto-releasing holds
+      x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSlotOfferRequest" }
+      responses:
+        "201": { description: Created slot offer, short booking URL, formatted email text, and holds count }
+  /api/v1/slot-offers/{id}:
+    delete:
+      tags: [Slots]
+      operationId: release_slot_offer
+      summary: Release a slot offer and delete all linked calendar hold events
+      x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Slot offer released and holds deleted }
+  /api/v1/public/slot-offers/{owner_slug}/{token}:
+    get:
+      tags: [Public Booking]
+      operationId: get_public_slot_offer
+      summary: Get public metadata and currently available times for a one-off slot offer
+      security: []
+      parameters:
+        - name: owner_slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Public slot offer details and open slots }
+  /api/v1/public/slot-offers/{owner_slug}/{token}/book:
+    post:
+      tags: [Public Booking]
+      operationId: book_public_slot_offer
+      summary: Book a slot from a one-off slot offer and automatically release remaining holds
+      security: []
+      parameters:
+        - name: owner_slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookSlotOfferRequest" }
+      responses:
+        "201": { description: Confirmed calendar event and released holds count }
   /api/v1/bookings:
     get:
       tags: [Bookings]

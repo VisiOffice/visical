@@ -457,6 +457,10 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request, p *aut
 		}
 		evUID, evRecID := extractEventUIDAndRecurrenceID(ev)
 		cm := calMeta[ev.CalendarID]
+		evColor := cm.Color
+		if ev.Color != "" {
+			evColor = ev.Color
+		}
 		for _, inst := range insts {
 			occID := ev.ID
 			if ev.RRule != "" {
@@ -470,7 +474,7 @@ func (s *Server) handleListEvents(w http.ResponseWriter, r *http.Request, p *aut
 				CalendarSource: ev.CalendarSource,
 				CalendarID:     ev.CalendarID,
 				CalendarName:   cm.Name,
-				CalendarColor:  cm.Color,
+				CalendarColor:  evColor,
 				Title:          ev.Title,
 				Description:    ev.Description,
 				Location:       ev.Location,

@@ -69,6 +69,9 @@ export function SlotsTab({ account, eventTypes, onError }: SlotsTabProps) {
         event_type_id: activeET.id,
         timezone: account.timezone,
         use_24h: use24h,
+        grouped: true,
+        link_style: "plaintext_url",
+        date_format: use24h ? "24h" : "default",
         slots: chosen,
       }),
     })

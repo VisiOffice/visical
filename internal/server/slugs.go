@@ -61,6 +61,7 @@ var reservedSlugs = map[string]struct{}{
 	"static":      {},
 	"status":      {},
 	"support":     {},
+	"t":           {},
 	"teams":       {},
 	"terms":       {},
 	"visical":     {},

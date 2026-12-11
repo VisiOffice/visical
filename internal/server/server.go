@@ -321,9 +321,14 @@ func (s *Server) registerAPIRoutes() {
 	s.handlePublic("POST", "/api/v1/public/bookings/cancel/{token}", s.handleCancelBookingByToken)
 	s.handlePublic("POST", "/api/v1/public/bookings/reschedule/{token}", s.handleRescheduleBookingByToken)
 
-	// Slots availability & formatter (Vimcal drag & paste; slots:format folded into calendar:read)
+	// Slots availability, formatter & Vimcal-style Slot Offers
 	s.handleOAuthAuthed("GET", "/api/v1/slots/free", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleGetFreeSlots)
 	s.handleOAuthAuthed("POST", "/api/v1/slots/format", store.ScopePropose, store.OAuthScopeCalendarRead, s.handleFormatSlotsText)
+	s.handleOAuthAuthed("GET", "/api/v1/slot-offers", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleListSlotOffers)
+	s.handleOAuthAuthed("POST", "/api/v1/slot-offers", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleCreateSlotOffer)
+	s.handleOAuthAuthed("DELETE", "/api/v1/slot-offers/{id}", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleDeleteSlotOffer)
+	s.handlePublic("GET", "/api/v1/public/slot-offers/{owner_slug}/{token}", s.handleGetPublicSlotOffer)
+	s.handlePublic("POST", "/api/v1/public/slot-offers/{owner_slug}/{token}/book", s.handleBookPublicSlotOffer)
 
 	// Bookings management
 	s.handleOAuthAuthed("GET", "/api/v1/bookings", store.ScopeRead, store.OAuthScopeBookingsRead, s.handleListBookings)
@@ -2188,6 +2193,10 @@ func (s *Server) handleFormatSlotsText(w http.ResponseWriter, r *http.Request, p
 		Timezone    string          `json:"timezone"`
 		Use24Hour   bool            `json:"use_24h"`
 		Slots       []core.Interval `json:"slots"`
+		Grouped     bool            `json:"grouped"`
+		LinkStyle   string          `json:"link_style"`
+		DateFormat  string          `json:"date_format"`
+		BookingURL  string          `json:"booking_url"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -2213,6 +2222,25 @@ func (s *Server) handleFormatSlotsText(w http.ResponseWriter, r *http.Request, p
 			}
 			baseLink = fmt.Sprintf("%s/%s/%s", s.cfg.PublicURL, ownerSlug, et.Slug)
 		}
+	}
+
+	if in.Grouped || in.LinkStyle != "" || in.DateFormat != "" || in.BookingURL != "" {
+		df := in.DateFormat
+		if df == "" && in.Use24Hour {
+			df = "24h"
+		}
+		link := strings.TrimSpace(in.BookingURL)
+		if link == "" {
+			link = baseLink
+		}
+		plain, md, htmlOut := formatGroupedSlotOffer(in.Slots, loc, in.LinkStyle, df, link)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"text":     plain,
+			"markdown": md,
+			"html":     htmlOut,
+			"count":    len(in.Slots),
+		})
+		return
 	}
 
 	plain, md := formatSlotLines(in.Slots, loc, in.Use24Hour, baseLink)

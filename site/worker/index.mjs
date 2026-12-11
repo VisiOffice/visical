@@ -60,6 +60,7 @@ const RESERVED_FIRST_SEGMENTS = new Set([
   "static",
   "status",
   "support",
+  "t",
   "teams",
   "terms",
   "visical",
@@ -102,7 +103,7 @@ function proxyTo(origin, request, path, search = "") {
 
 function isRootBookingPath(pathname) {
   const parts = pathname.split("/").filter(Boolean);
-  if (parts.length === 3 && (parts[0] === "embed" || parts[0] === "route")) return true;
+  if (parts.length === 3 && (parts[0] === "embed" || parts[0] === "route" || parts[0] === "t")) return true;
   if (parts.length === 3 && parts[0] === "bookings" && (parts[1] === "cancel" || parts[1] === "reschedule")) {
     return true;
   }

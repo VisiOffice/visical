@@ -38,6 +38,9 @@ var migration0007 string
 //go:embed migrations/0008_oauth.sql
 var migration0008 string
 
+//go:embed migrations/0009_slot_offers.sql
+var migration0009 string
+
 type SQLiteStore struct {
 	db      *sql.DB
 	dialect sqlDialect
@@ -162,6 +165,18 @@ func (s *SQLiteStore) migrate(ctx context.Context) error {
 			return err
 		}
 		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (8, ?)`, NowUnix()); err != nil {
+			return err
+		}
+	}
+	var v9 int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 9`).Scan(&v9); err != nil {
+		return err
+	}
+	if v9 == 0 {
+		if _, err := s.db.ExecContext(ctx, migration0009); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (9, ?)`, NowUnix()); err != nil {
 			return err
 		}
 	}

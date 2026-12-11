@@ -66,6 +66,109 @@ func (s *Service) SendCustomEmail(ctx context.Context, to, replyTo, subject, bod
 	})
 }
 
+// SendSlotOfferBooked emails the invitee, extra attendees, and host a calendar invite (.ics)
+// when an ad-hoc Slot Offer is booked.
+func (s *Service) SendSlotOfferBooked(ctx context.Context, host *store.Account, ev *store.CalendarEvent, inviteeName, inviteeEmail, inviteeTZ string) error {
+	if host == nil || ev == nil || strings.TrimSpace(inviteeEmail) == "" {
+		return nil
+	}
+	hostName := strings.TrimSpace(host.Name)
+	if hostName == "" {
+		hostName = host.Email
+	}
+	hostEmail := strings.TrimSpace(host.Email)
+	if inviteeTZ == "" {
+		inviteeTZ = host.Timezone
+	}
+	if inviteeTZ == "" {
+		inviteeTZ = "UTC"
+	}
+
+	loc := strings.TrimSpace(ev.MeetingURL)
+	if loc == "" {
+		loc = strings.TrimSpace(ev.Location)
+	}
+	var extras []ICSAttendee
+	for _, a := range ev.Attendees {
+		if strings.EqualFold(a.Email, inviteeEmail) || strings.EqualFold(a.Email, hostEmail) {
+			continue
+		}
+		extras = append(extras, ICSAttendee{Name: a.Name, Email: a.Email})
+	}
+
+	ics := BuildICS(ICSInput{
+		UID:            ev.ID + "@visical",
+		Sequence:       0,
+		Method:         "REQUEST",
+		Summary:        ev.Title,
+		Description:    ev.Description,
+		Location:       loc,
+		StartUTC:       time.Unix(ev.StartUTC, 0).UTC(),
+		EndUTC:         time.Unix(ev.EndUTC, 0).UTC(),
+		OrganizerName:  hostName,
+		OrganizerEmail: hostEmail,
+		AttendeeName:   inviteeName,
+		AttendeeEmail:  inviteeEmail,
+		ExtraAttendees: extras,
+		NowUTC:         s.cfg.Now(),
+	})
+	att := Attachment{
+		Filename:    "invite.ics",
+		ContentType: "text/calendar; charset=utf-8; method=REQUEST",
+		Content:     []byte(ics),
+	}
+
+	invWhen := formatRangeInTZ(ev.StartUTC, ev.EndUTC, inviteeTZ)
+	locLine := ""
+	locHTML := ""
+	if loc != "" {
+		locLine = "\nLocation: " + loc
+		if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
+			locHTML = fmt.Sprintf("<br/><strong>Location:</strong> <a href=\"%s\">%s</a>", html.EscapeString(loc), html.EscapeString(loc))
+		} else {
+			locHTML = fmt.Sprintf("<br/><strong>Location:</strong> %s", html.EscapeString(loc))
+		}
+	}
+
+	_ = s.sender.Send(ctx, Message{
+		From:        s.cfg.From,
+		To:          inviteeEmail,
+		ReplyTo:     hostEmail,
+		Subject:     fmt.Sprintf("Confirmed: %s", ev.Title),
+		Text:        fmt.Sprintf("Hi %s,\n\nConfirmed: %s\nWhen: %s%s\n", inviteeName, ev.Title, invWhen, locLine),
+		HTML:        fmt.Sprintf("<p>Hi %s,</p><p>Confirmed: <strong>%s</strong></p><p><strong>When:</strong> %s%s</p>", html.EscapeString(inviteeName), html.EscapeString(ev.Title), html.EscapeString(invWhen), locHTML),
+		Attachments: []Attachment{att},
+	})
+	for _, ex := range extras {
+		gName := ex.Name
+		if gName == "" {
+			gName = ex.Email
+		}
+		_ = s.sender.Send(ctx, Message{
+			From:        s.cfg.From,
+			To:          ex.Email,
+			ReplyTo:     hostEmail,
+			Subject:     fmt.Sprintf("Invitation: %s", ev.Title),
+			Text:        fmt.Sprintf("Hi %s,\n\nYou're invited to: %s\nWhen: %s%s\n", gName, ev.Title, invWhen, locLine),
+			HTML:        fmt.Sprintf("<p>Hi %s,</p><p>You're invited to: <strong>%s</strong></p><p><strong>When:</strong> %s%s</p>", html.EscapeString(gName), html.EscapeString(ev.Title), html.EscapeString(invWhen), locHTML),
+			Attachments: []Attachment{att},
+		})
+	}
+	if hostEmail != "" {
+		hostWhen := formatRangeInTZ(ev.StartUTC, ev.EndUTC, host.Timezone)
+		_ = s.sender.Send(ctx, Message{
+			From:        s.cfg.From,
+			To:          hostEmail,
+			ReplyTo:     inviteeEmail,
+			Subject:     fmt.Sprintf("Slot booked: %s", ev.Title),
+			Text:        fmt.Sprintf("Hi %s,\n\n%s (%s) booked %s.\nWhen: %s%s\n", hostName, inviteeName, inviteeEmail, ev.Title, hostWhen, locLine),
+			HTML:        fmt.Sprintf("<p>Hi %s,</p><p><strong>%s</strong> (%s) booked <strong>%s</strong>.</p><p><strong>When:</strong> %s%s</p>", html.EscapeString(hostName), html.EscapeString(inviteeName), html.EscapeString(inviteeEmail), html.EscapeString(ev.Title), html.EscapeString(hostWhen), locHTML),
+			Attachments: []Attachment{att},
+		})
+	}
+	return nil
+}
+
 func formatRangeInTZ(startUTC, endUTC int64, tz string) string {
 	loc, err := time.LoadLocation(tz)
 	if err != nil || loc == nil {

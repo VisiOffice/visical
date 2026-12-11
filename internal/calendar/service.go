@@ -564,6 +564,12 @@ func (s *Service) SyncCalendarEvents(ctx context.Context, conn *store.Connection
 
 // CreateExternalEvent writes a new event to a connected Google/Microsoft calendar and caches it locally.
 func (s *Service) CreateExternalEvent(ctx context.Context, accountID, calendarRowID string, ev *store.CalendarEvent) error {
+	return s.CreateExternalEventWithConference(ctx, accountID, calendarRowID, ev, "")
+}
+
+// CreateExternalEventWithConference writes a new event to a connected Google/Microsoft calendar
+// with an optional conferencing request ("google_meet" or "teams") and caches it locally.
+func (s *Service) CreateExternalEventWithConference(ctx context.Context, accountID, calendarRowID string, ev *store.CalendarEvent, createConference string) error {
 	cal, err := s.store.GetCalendarByID(ctx, calendarRowID)
 	if err != nil {
 		return err
@@ -585,16 +591,17 @@ func (s *Service) CreateExternalEvent(ctx context.Context, accountID, calendarRo
 		atts = append(atts, EventAttendee{Name: a.Name, Email: a.Email})
 	}
 	created, err := p.CreateEvent(ctx, accessToken, cal.ExternalID, EventInput{
-		Summary:     ev.Title,
-		Description: ev.Description,
-		Location:    ev.Location,
-		StartUTC:    time.Unix(ev.StartUTC, 0).UTC(),
-		EndUTC:      time.Unix(ev.EndUTC, 0).UTC(),
-		AllDay:      ev.AllDay,
-		Timezone:    ev.Timezone,
-		RRule:       ev.RRule,
-		Busy:        ev.Busy,
-		Attendees:   atts,
+		Summary:          ev.Title,
+		Description:      ev.Description,
+		Location:         ev.Location,
+		StartUTC:         time.Unix(ev.StartUTC, 0).UTC(),
+		EndUTC:           time.Unix(ev.EndUTC, 0).UTC(),
+		AllDay:           ev.AllDay,
+		Timezone:         ev.Timezone,
+		RRule:            ev.RRule,
+		Busy:             ev.Busy,
+		Attendees:        atts,
+		CreateConference: createConference,
 	})
 	if err != nil {
 		return err

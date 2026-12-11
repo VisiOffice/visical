@@ -21,6 +21,7 @@ import { EventTypeEditor } from "./components/EventTypeEditor";
 import { PublicBookingStandalone, PublicHostPage } from "./components/PublicHostPage";
 import { PublicManageBooking } from "./components/PublicManageBooking";
 import { PublicRoutingPage } from "./components/PublicRoutingPage";
+import { PublicSlotOfferPage } from "./components/PublicSlotOfferPage";
 import { SchedulesTab } from "./components/SchedulesTab";
 import { SettingsTab } from "./components/SettingsTab";
 import { SlotsTab } from "./components/SlotsTab";
@@ -120,11 +121,15 @@ const RESERVED_PUBLIC_FIRST_SEGMENTS = new Set([
   "signin",
   "signup",
   "slots",
+  "t",
   "workflows",
 ]);
 
 function parsePublicRoute(pathname: string) {
   const parts = pathname.split("/").filter(Boolean);
+  if (parts.length === 3 && parts[0] === "t") {
+    return { kind: "slot-offer" as const, ownerSlug: parts[1], token: parts[2] };
+  }
   if (parts.length === 3 && parts[0] === "route") {
     return { kind: "routing" as const, ownerSlug: parts[1], formSlug: parts[2] };
   }
@@ -248,6 +253,10 @@ export function App() {
   const urlSlot = searchParams.get("slot");
   const initialSlotUTC = urlSlot ? Number(urlSlot) : undefined;
   const singleUseToken = searchParams.get("token") || undefined;
+
+  if (route?.kind === "slot-offer") {
+    return <PublicSlotOfferPage ownerSlug={route.ownerSlug} token={route.token} />;
+  }
 
   if (route?.kind === "routing") {
     return <PublicRoutingPage ownerSlug={route.ownerSlug} formSlug={route.formSlug} />;

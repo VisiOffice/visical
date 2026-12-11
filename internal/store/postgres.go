@@ -33,6 +33,9 @@ var pgMigration0006 string
 //go:embed migrations/postgres/0007_oauth.sql
 var pgMigration0007 string
 
+//go:embed migrations/postgres/0008_slot_offers.sql
+var pgMigration0008 string
+
 type sqlDialect int
 
 const (
@@ -170,6 +173,18 @@ func (s *SQLiteStore) migratePostgres(ctx context.Context) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (7, $1) ON CONFLICT DO NOTHING`, NowUnix()); err != nil {
+			return err
+		}
+	}
+	var v8 int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 8`).Scan(&v8); err != nil {
+		return err
+	}
+	if v8 == 0 {
+		if _, err := tx.ExecContext(ctx, pgMigration0008); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (8, $1) ON CONFLICT DO NOTHING`, NowUnix()); err != nil {
 			return err
 		}
 	}

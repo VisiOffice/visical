@@ -28,6 +28,7 @@ import {
   saveEventTemplate,
   type EventTemplate,
 } from "./eventTemplates";
+import { SlotsRailPanel } from "./SlotsRailPanel";
 
 const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "color", "file", "image"]);
 
@@ -407,10 +408,7 @@ export function CalendarWorkspace({
 
   // Slots overlay mode (Vimcal S key!)
   const [slotsMode, setSlotsMode] = useState(false);
-  const [slotsETId, setSlotsETId] = useState<string>(() => eventTypes[0]?.id || "");
   const [pickedSlots, setPickedSlots] = useState<Array<{ start_utc: number; end_utc: number }>>([]);
-  const [formattedSnippet, setFormattedSnippet] = useState("");
-  const [copiedSnippet, setCopiedSnippet] = useState(false);
 
   // Command Palette (Cmd+K) & Docked Right-Hand Inspector (Create / Edit / View)
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -514,12 +512,6 @@ export function CalendarWorkspace({
     }
   }, [view]);
 
-  useEffect(() => {
-    if (!slotsETId && eventTypes.length > 0) {
-      setSlotsETId(eventTypes[0].id);
-    }
-  }, [eventTypes, slotsETId]);
-
   // Unified calendar metadata list (Native + Google + Microsoft), with Main Calendar flag mapped from check_conflicts
   const allCalendars = useMemo<UnifiedCalendarMeta[]>(() => {
     const list: UnifiedCalendarMeta[] = [];
@@ -620,30 +612,6 @@ export function CalendarWorkspace({
   useEffect(() => {
     loadCalendarData();
   }, [loadCalendarData]);
-
-  // Format picked Slots whenever pickedSlots or slotsETId changes
-  useEffect(() => {
-    if (!slotsMode || pickedSlots.length === 0 || !slotsETId) {
-      setFormattedSnippet("");
-      return;
-    }
-    let cancelled = false;
-    apiFetch<{ text: string }>("/api/v1/slots/format", {
-      method: "POST",
-      body: JSON.stringify({
-        event_type_id: slotsETId,
-        timezone: primaryTZ,
-        slots: pickedSlots,
-      }),
-    })
-      .then((res) => {
-        if (!cancelled) setFormattedSnippet(res.text || "");
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [slotsMode, pickedSlots, slotsETId, primaryTZ]);
 
   const visibleEvents = useMemo(
     () => events.filter((ev) => !hiddenCalIds[ev.calendar_id]),
@@ -2621,7 +2589,10 @@ export function CalendarWorkspace({
                                 }}
                                 title="Click to remove offered slot"
                               >
-                                <span>Offered · {formatClock(sl.start_utc, primaryTZ, hour12)}</span>
+                                <span>
+                                  {formatClock(sl.start_utc, primaryTZ, hour12)} –{" "}
+                                  {formatClock(sl.end_utc, primaryTZ, hour12)}
+                                </span>
                                 <span>&times;</span>
                               </div>
                             );
@@ -3324,6 +3295,20 @@ export function CalendarWorkspace({
               </div>
             </div>
           </aside>
+        ) : slotsMode ? (
+          <SlotsRailPanel
+            account={account}
+            primaryTZ={primaryTZ}
+            pickedSlots={pickedSlots}
+            allCalendars={allCalendars}
+            eventTypes={eventTypes}
+            apiFetch={apiFetch}
+            onClearSlots={() => setPickedSlots([])}
+            onExitSlotsMode={() => setSlotsMode(false)}
+            onRefreshEvents={loadCalendarData}
+            onToast={flashToast}
+            onError={onError}
+          />
         ) : showRail ? (
           <aside className="vcal-rail">
             {/* Compact Mini-Month Calendar Picker */}
@@ -3426,55 +3411,6 @@ export function CalendarWorkspace({
                 )}
               </div>
             )}
-
-            {slotsMode ? (
-              <div className="vcal-rail-section">
-                <div className="vcal-rail-head">
-                  <strong>Email Slots</strong>
-                  {pickedSlots.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => setPickedSlots([])}
-                    >
-                      Clear ({pickedSlots.length})
-                    </button>
-                  )}
-                </div>
-                {eventTypes.length > 0 && (
-                  <select
-                    className="input"
-                    value={slotsETId}
-                    onChange={(e) => setSlotsETId(e.target.value)}
-                  >
-                    {eventTypes.map((et) => (
-                      <option key={et.id} value={et.id}>
-                        {et.name} ({et.duration_min}m)
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {pickedSlots.length === 0 ? (
-                  <p className="muted" style={{ fontSize: 12, margin: 0 }}>
-                    Drag across open gaps on your calendar to offer one-click bookable times.
-                  </p>
-                ) : (
-                  <>
-                    <pre className="vcal-snippet-box">{formattedSnippet || "Formatting…"}</pre>
-                    <button type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(formattedSnippet).catch(() => {});
-                        setCopiedSnippet(true);
-                        window.setTimeout(() => setCopiedSnippet(false), 1600);
-                      }}
-                    >
-                      {copiedSnippet ? "Copied snippet!" : "Copy for email"}
-                    </button>
-                  </>
-                )}
-              </div>
-            ) : null}
 
             {/* Main Calendars (cross-account priority calendars) */}
             <div className="vcal-rail-section">

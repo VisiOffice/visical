@@ -300,8 +300,57 @@ type CalendarEvent struct {
 	Attendees       []EventAttendee `json:"attendees"`
 	RSVPStatus      string          `json:"rsvp_status"` // accepted | tentative | declined | needs_action
 	BookingID       string          `json:"booking_id,omitempty"`
+	Color           string          `json:"color,omitempty"`
 	CreatedAt       int64           `json:"created_at"`
 	UpdatedAt       int64           `json:"updated_at"`
+}
+
+const (
+	SlotOfferOpen     = "open"
+	SlotOfferBooked   = "booked"
+	SlotOfferReleased = "released"
+	SlotOfferExpired  = "expired"
+)
+
+type SlotOffer struct {
+	ID                       string          `json:"id"`
+	AccountID                string          `json:"account_id"`
+	Token                    string          `json:"token"`
+	EventTypeID              string          `json:"event_type_id,omitempty"`
+	Title                    string          `json:"title"`
+	Description              string          `json:"description,omitempty"`
+	DurationMin              int             `json:"duration_min"`
+	Timezone                 string          `json:"timezone"`
+	Windows                  []core.Interval `json:"windows"`
+	Conferencing             string          `json:"conferencing,omitempty"` // "" | google_meet | teams | custom
+	Location                 string          `json:"location,omitempty"`
+	CalendarID               string          `json:"calendar_id,omitempty"`
+	Attendees                []EventAttendee `json:"attendees"`
+	InviteeName              string          `json:"invitee_name,omitempty"`
+	InviteeEmail             string          `json:"invitee_email,omitempty"`
+	Questions                []Question      `json:"questions"`
+	LinkStyle                string          `json:"link_style"`  // plaintext_url | plaintext_only | hyperlinked
+	DateFormat               string          `json:"date_format"` // default | short | 24h
+	IgnoreAllConflicts       bool            `json:"ignore_all_conflicts"`
+	IgnoreInternalConflicts  bool            `json:"ignore_internal_conflicts"`
+	IgnoreFlexibleMeetings   bool            `json:"ignore_flexible_meetings"`
+	CheckConflictCalendarIDs []string        `json:"check_conflict_calendar_ids"`
+	CreateHolds              bool            `json:"create_holds"`
+	HoldTitle                string          `json:"hold_title,omitempty"`
+	HoldColor                string          `json:"hold_color,omitempty"`
+	HoldBusy                 string          `json:"hold_busy,omitempty"` // free | busy
+	HoldAttendees            []EventAttendee `json:"hold_attendees"`
+	HoldEventIDs             []string        `json:"hold_event_ids"`
+	Status                   string          `json:"status"` // open | booked | released | expired
+	BookedEventID            string          `json:"booked_event_id,omitempty"`
+	BookedStartUTC           int64           `json:"booked_start_utc,omitempty"`
+	BookedEndUTC             int64           `json:"booked_end_utc,omitempty"`
+	BookedByName             string          `json:"booked_by_name,omitempty"`
+	BookedByEmail            string          `json:"booked_by_email,omitempty"`
+	BookedAt                 int64           `json:"booked_at,omitempty"`
+	ExpiresAt                int64           `json:"expires_at,omitempty"`
+	CreatedAt                int64           `json:"created_at"`
+	UpdatedAt                int64           `json:"updated_at"`
 }
 
 type SingleUseLink struct {
@@ -540,6 +589,16 @@ type Store interface {
 	GetSingleUseLinkByToken(ctx context.Context, token string) (*SingleUseLink, error)
 	ConsumeSingleUseLink(ctx context.Context, token, eventTypeID, bookingID string, nowUTC int64) (bool, error)
 	DeleteSingleUseLink(ctx context.Context, id string, actor Actor) error
+
+	// Slot Offers (Vimcal-style ad-hoc time offers + auto-releasing holds)
+	CreateSlotOffer(ctx context.Context, offer *SlotOffer, actor Actor) error
+	ListSlotOffers(ctx context.Context, accountID, status string, limit int) ([]SlotOffer, error)
+	GetSlotOfferByID(ctx context.Context, id string) (*SlotOffer, error)
+	GetSlotOfferByToken(ctx context.Context, token string) (*SlotOffer, error)
+	UpdateSlotOfferHoldIDs(ctx context.Context, id string, holdIDs []string) error
+	BookSlotOfferAtomic(ctx context.Context, id, bookedEventID string, startUTC, endUTC int64, inviteeName, inviteeEmail string, nowUTC int64) (bool, error)
+	SetSlotOfferBookedEventID(ctx context.Context, id, bookedEventID string) error
+	ReleaseSlotOffer(ctx context.Context, id, accountID string, actor Actor) (*SlotOffer, error)
 
 	// Native calendars & unified calendar events
 	EnsureDefaultNativeCalendar(ctx context.Context, accountID, timezone string) (*NativeCalendar, error)
