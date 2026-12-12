@@ -904,14 +904,17 @@ export function CalendarWorkspace({
     const params = new URLSearchParams(window.location.search);
     const evId = params.get("event")?.trim();
     if (!evId || deepLinkedEventRef.current === evId) return;
-    deepLinkedEventRef.current = evId;
+    // Mark the link handled only once its fetch settles: the time zone loads
+    // after first render and re-runs this effect, cancelling the first fetch.
     let cancelled = false;
     (async () => {
       try {
         const raw = await apiFetch<
           Omit<CalendarEventItem, "event_id"> & { id: string; event_id?: string }
         >(`/api/v1/events/${encodeURIComponent(evId)}`);
-        if (cancelled || !raw?.id) return;
+        if (cancelled) return;
+        deepLinkedEventRef.current = evId;
+        if (!raw?.id) return;
         const item: CalendarEventItem = {
           ...raw,
           event_id: raw.event_id || raw.id,
@@ -934,6 +937,7 @@ export function CalendarWorkspace({
         window.history.replaceState(null, "", qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
       } catch {
         // Event not found or inaccessible; keep calendar open normally.
+        if (!cancelled) deepLinkedEventRef.current = evId;
       }
     })();
     return () => {
