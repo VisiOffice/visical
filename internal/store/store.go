@@ -11,9 +11,9 @@ import (
 )
 
 var (
-	ErrNotFound     = errors.New("not found")
-	ErrConflict     = errors.New("conflict")
-	ErrSlotConflict = errors.New("slot is no longer available")
+	ErrNotFound      = errors.New("not found")
+	ErrConflict      = errors.New("conflict")
+	ErrSlotConflict  = errors.New("slot is no longer available")
 	ErrAlreadyUndone = errors.New("audit entry already undone")
 )
 
@@ -68,8 +68,8 @@ type Calendar struct {
 }
 
 type CalendarPrefs struct {
-	EventLayout        string   `json:"event_layout"`         // "side_by_side" | "overlap"
-	Zoom               int      `json:"zoom"`                 // 25 | 50 | 75 | 100
+	EventLayout        string   `json:"event_layout"` // "side_by_side" | "overlap"
+	Zoom               int      `json:"zoom"`         // 25 | 50 | 75 | 100
 	ShowWeekNumbers    bool     `json:"show_week_numbers"`
 	DimPastEvents      bool     `json:"dim_past_events"`
 	MergeDuplicates    bool     `json:"merge_duplicates"`
@@ -168,22 +168,22 @@ type Question struct {
 }
 
 type EventType struct {
-	ID                string     `json:"id"`
-	OwnerType         string     `json:"owner_type"`
-	OwnerID           string     `json:"owner_id"`
-	ScheduleID        string     `json:"schedule_id"`
-	Slug              string     `json:"slug"`
-	Name              string     `json:"name"`
-	Description       string     `json:"description"`
-	DurationMin       int32      `json:"duration_min"`
-	StepMin           int32      `json:"step_min"`
-	BufferBeforeMin   int32      `json:"buffer_before_min"`
-	BufferAfterMin    int32      `json:"buffer_after_min"`
-	MinNoticeMin      int32      `json:"min_notice_min"`
-	MaxAdvanceDays    int32      `json:"max_advance_days"`
-	MaxBookingsPerDay int32      `json:"max_bookings_per_day"`
-	LocationType      string     `json:"location_type"`
-	LocationValue     string     `json:"location_value"`
+	ID                 string     `json:"id"`
+	OwnerType          string     `json:"owner_type"`
+	OwnerID            string     `json:"owner_id"`
+	ScheduleID         string     `json:"schedule_id"`
+	Slug               string     `json:"slug"`
+	Name               string     `json:"name"`
+	Description        string     `json:"description"`
+	DurationMin        int32      `json:"duration_min"`
+	StepMin            int32      `json:"step_min"`
+	BufferBeforeMin    int32      `json:"buffer_before_min"`
+	BufferAfterMin     int32      `json:"buffer_after_min"`
+	MinNoticeMin       int32      `json:"min_notice_min"`
+	MaxAdvanceDays     int32      `json:"max_advance_days"`
+	MaxBookingsPerDay  int32      `json:"max_bookings_per_day"`
+	LocationType       string     `json:"location_type"`
+	LocationValue      string     `json:"location_value"`
 	Questions          []Question `json:"questions"`
 	RequiresApproval   bool       `json:"requires_approval"`
 	HoldExpiryMin      int32      `json:"hold_expiry_min"`
@@ -191,8 +191,8 @@ type EventType struct {
 	FollowupOffsetMin  int32      `json:"followup_offset_min"`
 	RedirectURL        string     `json:"redirect_url"`
 	Active             bool       `json:"active"`
-	CreatedAt         int64      `json:"created_at"`
-	UpdatedAt         int64      `json:"updated_at"`
+	CreatedAt          int64      `json:"created_at"`
+	UpdatedAt          int64      `json:"updated_at"`
 }
 
 type Attendee struct {
@@ -348,6 +348,8 @@ type CalendarEvent struct {
 	RSVPStatus      string          `json:"rsvp_status"` // accepted | tentative | declined | needs_action
 	BookingID       string          `json:"booking_id,omitempty"`
 	Color           string          `json:"color,omitempty"`
+	Sequence        int             `json:"sequence,omitempty"`
+	DTStampUTC      int64           `json:"dtstamp_utc,omitempty"`
 	CreatedAt       int64           `json:"created_at"`
 	UpdatedAt       int64           `json:"updated_at"`
 }

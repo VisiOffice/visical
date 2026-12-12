@@ -94,6 +94,8 @@ func runServe(args []string) {
 	sesSecretKey := fs.String("ses-secret-key", envOr("VISICAL_SES_SECRET_ACCESS_KEY", os.Getenv("AWS_SECRET_ACCESS_KEY")), "AWS SES secret access key")
 	sesSessionToken := fs.String("ses-session-token", os.Getenv("AWS_SESSION_TOKEN"), "Optional AWS STS session token")
 	production := fs.Bool("production", os.Getenv("VISICAL_PRODUCTION") == "1", "Enable production cookie/HTTPS rules")
+	mailURL := fs.String("mail-url", os.Getenv("VISICAL_MAIL_URL"), "Optional VisiMail base URL for sending iTIP invite replies")
+	mailSecret := fs.String("mail-secret", os.Getenv("VISICAL_MAIL_SECRET"), "Shared secret for the VisiMail invite-reply hook (VisiMail's VMAIL_VISICAL_SECRET); the hook is off without it")
 	_ = fs.Parse(args)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -119,6 +121,9 @@ func runServe(args []string) {
 	sessionTTL, err := time.ParseDuration(*sessionTTLStr)
 	if err != nil || sessionTTL <= 0 {
 		log.Fatalf("invalid session-ttl %q: %v", *sessionTTLStr, err)
+	}
+	if sec := strings.TrimSpace(*mailSecret); sec != "" && len(sec) < 32 {
+		log.Fatalf("VISICAL_MAIL_SECRET must be at least 32 characters")
 	}
 
 	authMgr, err := auth.NewManager(ctx, st, auth.Config{
@@ -208,6 +213,8 @@ func runServe(args []string) {
 		Calendar:      calSvc,
 		Notify:        notifySvc,
 		EncryptionBox: box,
+		MailURL:       *mailURL,
+		MailSecret:    *mailSecret,
 		DefaultTwilio: notify.TwilioConfig{
 			AccountSID: os.Getenv("VISICAL_TWILIO_ACCOUNT_SID"),
 			AuthToken:  os.Getenv("VISICAL_TWILIO_AUTH_TOKEN"),

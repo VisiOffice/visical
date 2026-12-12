@@ -54,6 +54,8 @@ export interface WorkspaceCalendarEvent {
   id: string;
   event_id: string;
   uid?: string;
+  recurrence_id?: string;
+  sequence?: number;
   calendar_source: "native" | "google" | "microsoft" | string;
   calendar_id: string;
   calendar_name?: string;

@@ -717,15 +717,15 @@ func (s *Server) handleGetSMSSettings(w http.ResponseWriter, r *http.Request, p 
 	usingBYO := cfg.TwilioAccountSID != "" && cfg.TwilioAuthTokenEnc != "" && cfg.TwilioFromNumber != ""
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sms_settings": map[string]any{
-			"twilio_account_sid":     cfg.TwilioAccountSID,
-			"has_twilio_auth_token":  cfg.TwilioAuthTokenEnc != "",
-			"twilio_from_number":     cfg.TwilioFromNumber,
-			"host_phone":             cfg.HostPhone,
-			"using_byo_twilio":       usingBYO,
-			"hosted_sms_available":   s.cfg.DefaultTwilio.Configured(),
-			"sms_month_ym":           curYM,
-			"sms_sent_this_month":    sentThisMonth,
-			"sms_monthly_limit":      cfg.SMSMonthlyLimit,
+			"twilio_account_sid":    cfg.TwilioAccountSID,
+			"has_twilio_auth_token": cfg.TwilioAuthTokenEnc != "",
+			"twilio_from_number":    cfg.TwilioFromNumber,
+			"host_phone":            cfg.HostPhone,
+			"using_byo_twilio":      usingBYO,
+			"hosted_sms_available":  s.cfg.DefaultTwilio.Configured(),
+			"sms_month_ym":          curYM,
+			"sms_sent_this_month":   sentThisMonth,
+			"sms_monthly_limit":     cfg.SMSMonthlyLimit,
 		},
 	})
 }

@@ -215,6 +215,28 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [accepted, tentative, declined] }
+    SaveICSInviteRequest:
+      type: object
+      required: [ics]
+      properties:
+        ics: { type: string, description: Raw RFC 5545 VCALENDAR payload (METHOD:REQUEST or METHOD:CANCEL) }
+        calendar_id: { type: string, description: Optional target native calendar ID (defaults to default native calendar) }
+    InviteConflict:
+      type: object
+      properties:
+        title: { type: string }
+        start_utc: { type: integer, format: int64 }
+        end_utc: { type: integer, format: int64 }
+        source: { type: string, enum: [native, google, microsoft, booking] }
+    SaveICSInviteResponse:
+      type: object
+      properties:
+        event_id: { type: string }
+        action: { type: string, enum: [created, updated, cancelled, unchanged, ignored] }
+        current_rsvp: { type: string, enum: [needs_action, accepted, tentative, declined] }
+        conflicts:
+          type: array
+          items: { $ref: "#/components/schemas/InviteConflict" }
     IngestICSRequest:
       type: object
       required: [ics]
@@ -1477,7 +1499,26 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/RSVPEventRequest" }
       responses:
-        "200": { description: RSVP updated }
+        "200": { description: RSVP updated (includes organizer_notified and optional notice if organizer could not be notified via VisiMail) }
+  /api/v1/invites:
+    post:
+      tags: [Invites]
+      operationId: save_ics_invite
+      summary: Save a pending RFC 5545 .ics invite, apply SEQUENCE/DTSTAMP updates, or apply METHOD:CANCEL
+      x-scope: act
+      x-oauth-scope: calendar:write
+      security: [{ BearerAuth: [] }, { OAuth2: [calendar:write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SaveICSInviteRequest" }
+      responses:
+        "200":
+          description: Invite saved, updated, cancelled, unchanged, or ignored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SaveICSInviteResponse" }
   /api/v1/invites/lookup:
     get:
       tags: [Invites]

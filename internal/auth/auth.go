@@ -27,7 +27,7 @@ var (
 
 type Principal struct {
 	Account      *store.Account
-	ActorType    string   // "host" | "token" | "client" | "oauth"
+	ActorType    string // "host" | "token" | "client" | "oauth"
 	ActorID      string
 	Scope        string   // "read" | "propose" | "act" (host / agent token / embed client)
 	OAuthScopes  []string // non-empty when ActorType == "oauth"

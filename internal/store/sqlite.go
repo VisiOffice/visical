@@ -44,6 +44,9 @@ var migration0009 string
 //go:embed migrations/0010_calendar_prefs.sql
 var migration0010 string
 
+//go:embed migrations/0011_invite_sequence.sql
+var migration0011 string
+
 type SQLiteStore struct {
 	db      *sql.DB
 	dialect sqlDialect
@@ -192,6 +195,18 @@ func (s *SQLiteStore) migrate(ctx context.Context) error {
 			return err
 		}
 		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (10, ?)`, NowUnix()); err != nil {
+			return err
+		}
+	}
+	var v11 int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 11`).Scan(&v11); err != nil {
+		return err
+	}
+	if v11 == 0 {
+		if _, err := s.db.ExecContext(ctx, migration0011); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (11, ?)`, NowUnix()); err != nil {
 			return err
 		}
 	}

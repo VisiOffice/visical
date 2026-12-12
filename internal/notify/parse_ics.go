@@ -18,6 +18,7 @@ type ParsedInvite struct {
 	RecurrenceStartUTC int64                 `json:"recurrence_start_utc,omitempty"`
 	RecurrenceAllDay   bool                  `json:"-"`
 	Sequence           int                   `json:"sequence"`
+	DTStampUTC         int64                 `json:"dtstamp_utc,omitempty"`
 	Title              string                `json:"title"`
 	Description        string                `json:"description,omitempty"`
 	Location           string                `json:"location,omitempty"`
@@ -272,6 +273,10 @@ func ParseICSInvite(raw string) (*ParsedInvite, error) {
 			if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil {
 				inv.Sequence = n
 			}
+		case "DTSTAMP":
+			if ts, _, _, err := parseICSDateTime(val, params); err == nil {
+				inv.DTStampUTC = ts
+			}
 		case "SUMMARY":
 			inv.Title = strings.TrimSpace(unescapeICS(val))
 		case "DESCRIPTION":
@@ -315,9 +320,16 @@ func ParseICSInvite(raw string) (*ParsedInvite, error) {
 		return nil, errors.New("ics payload contains no VEVENT")
 	}
 	if inv.StartUTC == 0 {
-		return nil, errors.New("ics VEVENT missing valid DTSTART")
+		if inv.Method == "CANCEL" {
+			if inv.RecurrenceStartUTC > 0 {
+				inv.StartUTC = inv.RecurrenceStartUTC
+				inv.AllDay = inv.RecurrenceAllDay
+			}
+		} else {
+			return nil, errors.New("ics VEVENT missing valid DTSTART")
+		}
 	}
-	if inv.EndUTC <= inv.StartUTC {
+	if inv.StartUTC > 0 && inv.EndUTC <= inv.StartUTC {
 		if dur > 0 {
 			inv.EndUTC = inv.StartUTC + int64(dur.Seconds())
 		} else if inv.AllDay {

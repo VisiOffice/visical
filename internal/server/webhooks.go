@@ -22,16 +22,16 @@ import (
 )
 
 const (
-	webhookMaxAttempts         = 5
-	webhookReplayTolerance     = 5 * time.Minute
+	webhookMaxAttempts     = 5
+	webhookReplayTolerance = 5 * time.Minute
 )
 
 var webhookRetryBackoffs = []int64{
-	60,        // attempt 1 -> retry in 1m
-	5 * 60,    // attempt 2 -> retry in 5m
-	15 * 60,   // attempt 3 -> retry in 15m
-	60 * 60,   // attempt 4 -> retry in 1h
-	6 * 3600,  // attempt 5 -> exhausted (unused)
+	60,       // attempt 1 -> retry in 1m
+	5 * 60,   // attempt 2 -> retry in 5m
+	15 * 60,  // attempt 3 -> retry in 15m
+	60 * 60,  // attempt 4 -> retry in 1h
+	6 * 3600, // attempt 5 -> exhausted (unused)
 }
 
 func SignWebhookPayload(secret string, timestamp int64, payload []byte) string {

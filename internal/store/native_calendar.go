@@ -182,7 +182,7 @@ func (s *SQLiteStore) DeleteNativeCalendar(ctx context.Context, id, accountID st
 
 // --- Unified Calendar Events ---
 
-const calEventCols = `id, account_id, calendar_source, calendar_id, external_event_id, etag, title, description, location, meeting_url, start_utc, end_utc, all_day, timezone, rrule, exdates_json, recurrence_id, status, busy, organizer_name, organizer_email, attendees_json, rsvp_status, booking_id, color, created_at, updated_at`
+const calEventCols = `id, account_id, calendar_source, calendar_id, external_event_id, etag, title, description, location, meeting_url, start_utc, end_utc, all_day, timezone, rrule, exdates_json, recurrence_id, status, busy, organizer_name, organizer_email, attendees_json, rsvp_status, booking_id, color, sequence, dtstamp_utc, created_at, updated_at`
 
 func scanCalendarEvent(row interface{ Scan(dest ...any) error }) (*CalendarEvent, error) {
 	var ev CalendarEvent
@@ -193,7 +193,7 @@ func scanCalendarEvent(row interface{ Scan(dest ...any) error }) (*CalendarEvent
 		&ev.Title, &ev.Description, &ev.Location, &ev.MeetingURL, &ev.StartUTC, &ev.EndUTC,
 		&allDay, &ev.Timezone, &ev.RRule, &exj, &ev.RecurrenceID, &ev.Status, &ev.Busy,
 		&ev.OrganizerName, &ev.OrganizerEmail, &attj, &ev.RSVPStatus, &ev.BookingID, &ev.Color,
-		&ev.CreatedAt, &ev.UpdatedAt,
+		&ev.Sequence, &ev.DTStampUTC, &ev.CreatedAt, &ev.UpdatedAt,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -248,13 +248,13 @@ func (s *SQLiteStore) CreateCalendarEvent(ctx context.Context, ev *CalendarEvent
 		return err
 	}
 	_, err = s.txExec(ctx, tx, `
-		INSERT INTO calendar_events(id, account_id, calendar_source, calendar_id, external_event_id, etag, title, description, location, meeting_url, start_utc, end_utc, all_day, timezone, rrule, exdates_json, recurrence_id, status, busy, organizer_name, organizer_email, attendees_json, rsvp_status, booking_id, color, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO calendar_events(id, account_id, calendar_source, calendar_id, external_event_id, etag, title, description, location, meeting_url, start_utc, end_utc, all_day, timezone, rrule, exdates_json, recurrence_id, status, busy, organizer_name, organizer_email, attendees_json, rsvp_status, booking_id, color, sequence, dtstamp_utc, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ev.ID, ev.AccountID, ev.CalendarSource, ev.CalendarID, ev.ExternalEventID, ev.ETag,
 		ev.Title, ev.Description, ev.Location, ev.MeetingURL, ev.StartUTC, ev.EndUTC,
 		boolInt(ev.AllDay), ev.Timezone, ev.RRule, string(exj), ev.RecurrenceID, ev.Status, ev.Busy,
 		ev.OrganizerName, ev.OrganizerEmail, string(attj), ev.RSVPStatus, ev.BookingID, ev.Color,
-		ev.CreatedAt, ev.UpdatedAt)
+		ev.Sequence, ev.DTStampUTC, ev.CreatedAt, ev.UpdatedAt)
 	if err != nil {
 		s.rollbackImmediate(tx)
 		return err
@@ -271,12 +271,11 @@ func (s *SQLiteStore) GetCalendarEventByID(ctx context.Context, id string) (*Cal
 }
 
 // ListCalendarEventsInRange returns all single events overlapping [rangeStartUTC, rangeEndUTC)
-// PLUS all recurring master events (rrule != '') starting before rangeEndUTC so the caller can expand RRULEs.
+// PLUS all recurring master events (rrule != ”) starting before rangeEndUTC so the caller can expand RRULEs.
 func (s *SQLiteStore) ListCalendarEventsInRange(ctx context.Context, accountID, calendarID string, rangeStartUTC, rangeEndUTC int64) ([]CalendarEvent, error) {
 	query := `
 		SELECT ` + calEventCols + ` FROM calendar_events
 		WHERE account_id = ?
-		  AND status != 'cancelled'
 		  AND (
 		    (rrule = '' AND start_utc < ? AND end_utc > ?)
 		    OR (rrule != '' AND start_utc < ?)
@@ -348,12 +347,12 @@ func (s *SQLiteStore) UpdateCalendarEvent(ctx context.Context, ev *CalendarEvent
 		SET calendar_id = ?, etag = ?, title = ?, description = ?, location = ?, meeting_url = ?,
 		    start_utc = ?, end_utc = ?, all_day = ?, timezone = ?, rrule = ?, exdates_json = ?,
 		    recurrence_id = ?, status = ?, busy = ?, organizer_name = ?, organizer_email = ?,
-		    attendees_json = ?, rsvp_status = ?, color = ?, updated_at = ?
+		    attendees_json = ?, rsvp_status = ?, color = ?, sequence = ?, dtstamp_utc = ?, updated_at = ?
 		WHERE id = ? AND account_id = ?`,
 		ev.CalendarID, ev.ETag, ev.Title, ev.Description, ev.Location, ev.MeetingURL,
 		ev.StartUTC, ev.EndUTC, boolInt(ev.AllDay), ev.Timezone, ev.RRule, string(exj),
 		ev.RecurrenceID, ev.Status, ev.Busy, ev.OrganizerName, ev.OrganizerEmail,
-		string(attj), ev.RSVPStatus, ev.Color, ev.UpdatedAt, ev.ID, ev.AccountID)
+		string(attj), ev.RSVPStatus, ev.Color, ev.Sequence, ev.DTStampUTC, ev.UpdatedAt, ev.ID, ev.AccountID)
 	if err != nil {
 		s.rollbackImmediate(tx)
 		return err
@@ -436,12 +435,13 @@ func (s *SQLiteStore) UpsertSyncedCalendarEvent(ctx context.Context, ev *Calenda
 			SET etag = ?, title = ?, description = ?, location = ?, meeting_url = ?,
 			    start_utc = ?, end_utc = ?, all_day = ?, timezone = ?, rrule = ?, exdates_json = ?,
 			    recurrence_id = ?, status = ?, busy = ?, organizer_name = ?, organizer_email = ?,
-			    attendees_json = ?, rsvp_status = ?, color = CASE WHEN ? != '' THEN ? ELSE color END, updated_at = ?
+			    attendees_json = ?, rsvp_status = ?, color = CASE WHEN ? != '' THEN ? ELSE color END,
+			    sequence = ?, dtstamp_utc = ?, updated_at = ?
 			WHERE id = ?`,
 			ev.ETag, ev.Title, ev.Description, ev.Location, ev.MeetingURL,
 			ev.StartUTC, ev.EndUTC, boolInt(ev.AllDay), ev.Timezone, ev.RRule, string(exj),
 			ev.RecurrenceID, ev.Status, ev.Busy, ev.OrganizerName, ev.OrganizerEmail,
-			string(attj), ev.RSVPStatus, ev.Color, ev.Color, ev.UpdatedAt, existingID)
+			string(attj), ev.RSVPStatus, ev.Color, ev.Color, ev.Sequence, ev.DTStampUTC, ev.UpdatedAt, existingID)
 	} else {
 		if ev.ID == "" {
 			ev.ID = NewID("cev")
@@ -449,13 +449,13 @@ func (s *SQLiteStore) UpsertSyncedCalendarEvent(ctx context.Context, ev *Calenda
 		ev.CreatedAt = now
 		ev.UpdatedAt = now
 		_, err = s.txExec(ctx, tx, `
-			INSERT INTO calendar_events(id, account_id, calendar_source, calendar_id, external_event_id, etag, title, description, location, meeting_url, start_utc, end_utc, all_day, timezone, rrule, exdates_json, recurrence_id, status, busy, organizer_name, organizer_email, attendees_json, rsvp_status, booking_id, color, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			INSERT INTO calendar_events(id, account_id, calendar_source, calendar_id, external_event_id, etag, title, description, location, meeting_url, start_utc, end_utc, all_day, timezone, rrule, exdates_json, recurrence_id, status, busy, organizer_name, organizer_email, attendees_json, rsvp_status, booking_id, color, sequence, dtstamp_utc, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ev.ID, ev.AccountID, ev.CalendarSource, ev.CalendarID, ev.ExternalEventID, ev.ETag,
 			ev.Title, ev.Description, ev.Location, ev.MeetingURL, ev.StartUTC, ev.EndUTC,
 			boolInt(ev.AllDay), ev.Timezone, ev.RRule, string(exj), ev.RecurrenceID, ev.Status, ev.Busy,
 			ev.OrganizerName, ev.OrganizerEmail, string(attj), ev.RSVPStatus, ev.BookingID, ev.Color,
-			ev.CreatedAt, ev.UpdatedAt)
+			ev.Sequence, ev.DTStampUTC, ev.CreatedAt, ev.UpdatedAt)
 	}
 	if err != nil {
 		s.rollbackImmediate(tx)

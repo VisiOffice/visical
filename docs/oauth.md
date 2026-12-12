@@ -358,7 +358,61 @@ Response when not yet on the calendar (`200 OK`):
 
 (`series_found`, `series_event_id`, and `series_rsvp_status` are included only when `recurrence_id` was requested, no single-occurrence override exists yet, and the parent recurring series is already on the calendar.)
 
-> **Optional conflict check:** Mail can also call `POST /api/v1/invites/ingest` (`calendar:read`) with `{"ics": "<raw .ics>"}` to parse an invitation, check existing RSVP status, and return any overlapping calendar events or VisiCal bookings in `conflicts[]`.
+> **Optional conflict check:** VisiMail can also call `POST /api/v1/invites/ingest` (`calendar:read`) with `{"ics": "<raw .ics>"}` to parse an invitation, check existing RSVP status, and return any overlapping calendar events or VisiCal bookings in `conflicts[]` without saving anything.
+
+---
+
+### 7.3a Save a pending invite, update, or cancellation
+
+- **Endpoint:** `POST /api/v1/invites`
+- **Scope:** `calendar:write`
+- **Auth:** Standard VisiCal OAuth 2.0 Bearer access token (`calendar:write`) or personal API token / browser session.
+
+Saves an incoming `.ics` invitation directly onto the user's calendar as pending (`rsvp_status: "needs_action"`), applies organizer updates, or applies cancellations.
+
+Request body:
+```json
+{
+  "ics": "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:meeting-42@example.com\r\nSEQUENCE:0\r\nDTSTAMP:20260710T120000Z\r\nDTSTART:20260713T160000Z\r\nDTEND:20260713T170000Z\r\nSUMMARY:Design Sync\r\nORGANIZER;CN=Sarah:mailto:sarah@partner.io\r\nEND:VEVENT\r\nEND:VCALENDAR",
+  "calendar_id": ""
+}
+```
+
+Parameters:
+- `ics` (**required**): Raw RFC 5545 `VCALENDAR` payload (`METHOD:REQUEST` or `METHOD:CANCEL`).
+- `calendar_id` (optional): Target native calendar ID. Defaults to the person's default native calendar.
+
+Behavior:
+- **New `METHOD:REQUEST`:** Saves the event keyed by `UID` (or `UID#rec:<RECURRENCE-ID>` for a single occurrence of a recurring series) with `rsvp_status: "needs_action"`, `status: "confirmed"`, `busy: "busy"`, and returns `action: "created"`.
+- **Duplicate invite:** Sending the same invite again (same `SEQUENCE` and same `DTSTAMP`) leaves one event untouched and returns `action: "unchanged"`.
+- **Organizer update (`METHOD:REQUEST` for an existing key):**
+  - Applied only when `SEQUENCE` is higher than the stored `sequence`, or when `SEQUENCE` is equal and `DTSTAMP` is later than the stored `dtstamp_utc`.
+  - Updates time, title, location, description, meeting link, and attendees.
+  - If the time (`start_utc`, `end_utc`, or `all_day`) changed, resets `rsvp_status` to `"needs_action"`. Otherwise preserves the existing answer.
+  - Older `SEQUENCE` (or equal `SEQUENCE` with earlier `DTSTAMP`) is not applied and returns `action: "ignored"`.
+- **Cancellation (`METHOD:CANCEL`):**
+  - Series cancel (`RECURRENCE-ID` absent) marks the event `status: "cancelled"`, `busy: "free"`.
+  - Single-occurrence cancel (`RECURRENCE-ID` present) excludes that occurrence from the parent series's `EXDATE` list and marks a single-occurrence override row `status: "cancelled"`, `busy: "free"`.
+  - Cancelled events remain visible on the calendar (struck through) until the person deletes them, and do not count as busy conflicts.
+
+Response (`200 OK`):
+```json
+{
+  "event_id": "cev_01abc...",
+  "action": "created",
+  "current_rsvp": "needs_action",
+  "conflicts": [
+    {
+      "title": "Existing Standup",
+      "start_utc": 1783958400,
+      "end_utc": 1783960200,
+      "source": "native"
+    }
+  ]
+}
+```
+
+`action` is one of `"created"`, `"updated"`, `"cancelled"`, `"unchanged"`, or `"ignored"`.
 
 ---
 
@@ -417,6 +471,28 @@ Response (`200 OK`):
 ```
 
 > Existing events already known by VisiCal `event_id` can also be updated via `POST /api/v1/events/{id}/rsvp` (`calendar:write`) with `{"status": "accepted" | "tentative" | "declined"}`.
+
+#### VisiCal → VisiMail reply hook (when answered in VisiCal)
+
+VisiCal never sends iTIP reply email itself. When a user answers a native email-invite event inside VisiCal (`POST /api/v1/events/{id}/rsvp`), VisiCal saves the answer locally and — when both `VISICAL_MAIL_URL` and `VISICAL_MAIL_SECRET` are configured — calls VisiMail to send the iTIP `METHOD:REPLY` from the user's mailbox:
+
+- **Endpoint called by VisiCal:** `POST {VISICAL_MAIL_URL}/api/calendar/invite-reply`
+- **Headers:**
+  - `Content-Type: application/json`
+  - `Authorization: Bearer <VISICAL_MAIL_SECRET>` (required: the same value as VisiMail's `VMAIL_VISICAL_SECRET`, at least 32 characters. VisiMail trusts the issuer and subject below only with it, and only for its own issuer and existing members. Without the secret VisiCal never calls.)
+  - `X-Visi-Issuer`: the signed-in account's OIDC issuer (e.g. `https://accounts.visioffice.app`)
+  - `X-Visi-Subject`: the signed-in account's OIDC `sub`
+  - `X-Visi-Email`: the signed-in account's email address
+- **Request body:**
+```json
+{
+  "uid": "meeting-42@example.com",
+  "recurrence_id": "",
+  "status": "accepted"
+}
+```
+- **Expected VisiMail response:** any `2xx` HTTP status means VisiMail accepted and sent the organizer reply (`organizer_notified: true`).
+- **Failure / unconfigured fallback:** If `VISICAL_MAIL_URL` or `VISICAL_MAIL_SECRET` is unset, or VisiMail returns a non-`2xx` / network error, VisiCal still saves the RSVP and returns `organizer_notified: false` with `notice: "Saved. The organizer wasn't told; answer from the email in VisiMail."` so the UI displays that message.
 
 ---
 

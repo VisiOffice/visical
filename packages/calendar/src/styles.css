@@ -195,6 +195,28 @@
   border-left: 3px solid var(--vc-cal-accent);
 }
 
+.vc-em-agenda-item.pending {
+  background: var(--vc-cal-bg);
+  border: 1.5px solid var(--vc-cal-accent);
+  border-left-width: 3px;
+}
+
+.vc-em-agenda-item.tentative {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--vc-cal-accent) 16%, var(--vc-cal-bg)) 0 6px,
+    var(--vc-cal-bg) 6px 12px
+  );
+  border: 1px dashed var(--vc-cal-accent);
+  border-left: 3px solid var(--vc-cal-accent);
+}
+
+.vc-em-agenda-item.cancelled,
+.vc-em-agenda-item.declined {
+  opacity: 0.56;
+  border-left-color: var(--vc-cal-muted);
+}
+
 .vc-em-slot-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
