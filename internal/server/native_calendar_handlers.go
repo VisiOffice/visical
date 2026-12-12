@@ -303,31 +303,31 @@ func (s *Server) handleDeleteNativeCalendar(w http.ResponseWriter, r *http.Reque
 }
 
 type expandedEventResp struct {
-	ID              string                `json:"id"`
-	EventID         string                `json:"event_id"`
-	UID             string                `json:"uid,omitempty"`
-	RecurrenceID    string                `json:"recurrence_id,omitempty"`
-	CalendarSource  string                `json:"calendar_source"`
-	CalendarID      string                `json:"calendar_id"`
-	CalendarName    string                `json:"calendar_name,omitempty"`
-	CalendarColor   string                `json:"calendar_color,omitempty"`
-	Title           string                `json:"title"`
-	Description     string                `json:"description,omitempty"`
-	Location        string                `json:"location,omitempty"`
-	MeetingURL      string                `json:"meeting_url,omitempty"`
-	StartUTC        int64                 `json:"start_utc"`
-	EndUTC          int64                 `json:"end_utc"`
-	AllDay          bool                  `json:"all_day"`
-	Timezone        string                `json:"timezone"`
-	RRule           string                `json:"rrule,omitempty"`
-	Recurring       bool                  `json:"recurring"`
-	Status          string                `json:"status"`
-	Busy            string                `json:"busy"`
-	OrganizerName   string                `json:"organizer_name,omitempty"`
-	OrganizerEmail  string                `json:"organizer_email,omitempty"`
-	Attendees       []store.EventAttendee `json:"attendees"`
-	RSVPStatus      string                `json:"rsvp_status"`
-	BookingID       string                `json:"booking_id,omitempty"`
+	ID             string                `json:"id"`
+	EventID        string                `json:"event_id"`
+	UID            string                `json:"uid,omitempty"`
+	RecurrenceID   string                `json:"recurrence_id,omitempty"`
+	CalendarSource string                `json:"calendar_source"`
+	CalendarID     string                `json:"calendar_id"`
+	CalendarName   string                `json:"calendar_name,omitempty"`
+	CalendarColor  string                `json:"calendar_color,omitempty"`
+	Title          string                `json:"title"`
+	Description    string                `json:"description,omitempty"`
+	Location       string                `json:"location,omitempty"`
+	MeetingURL     string                `json:"meeting_url,omitempty"`
+	StartUTC       int64                 `json:"start_utc"`
+	EndUTC         int64                 `json:"end_utc"`
+	AllDay         bool                  `json:"all_day"`
+	Timezone       string                `json:"timezone"`
+	RRule          string                `json:"rrule,omitempty"`
+	Recurring      bool                  `json:"recurring"`
+	Status         string                `json:"status"`
+	Busy           string                `json:"busy"`
+	OrganizerName  string                `json:"organizer_name,omitempty"`
+	OrganizerEmail string                `json:"organizer_email,omitempty"`
+	Attendees      []store.EventAttendee `json:"attendees"`
+	RSVPStatus     string                `json:"rsvp_status"`
+	BookingID      string                `json:"booking_id,omitempty"`
 }
 
 type calendarDisplayMeta struct {
@@ -907,7 +907,7 @@ func (s *Server) handleRSVPEvent(w http.ResponseWriter, r *http.Request, p *auth
 			return
 		}
 	}
-	ev.RSVPStatus = st
+	applyRSVPToEventState(ev, st)
 	for i := range ev.Attendees {
 		if strings.EqualFold(ev.Attendees[i].Email, p.Account.Email) {
 			ev.Attendees[i].RSVP = st
@@ -918,7 +918,23 @@ func (s *Server) handleRSVPEvent(w http.ResponseWriter, r *http.Request, p *auth
 		return
 	}
 	s.dispatchWebhookEvent(r.Context(), store.OwnerAccount, p.Account.ID, "event.updated", ev)
-	writeJSON(w, http.StatusOK, ev)
+
+	resp := struct {
+		*store.CalendarEvent
+		OrganizerNotified bool   `json:"organizer_notified"`
+		Notice            string `json:"notice,omitempty"`
+	}{
+		CalendarEvent:     ev,
+		OrganizerNotified: true,
+	}
+	if isEmailInviteEvent(ev, p.Account) {
+		uid, recID := extractEventUIDAndRecurrenceID(*ev)
+		if !s.sendMailInviteReply(r.Context(), p.Account, uid, recID, st) {
+			resp.OrganizerNotified = false
+			resp.Notice = mailReplyNotToldNotice
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleGetPublicCalendarFeed(w http.ResponseWriter, r *http.Request) {
@@ -968,58 +984,13 @@ func (s *Server) handleIngestICSInvite(w http.ResponseWriter, r *http.Request, p
 
 	// Check existing event by UID (or UID#rec:<RECURRENCE-ID> for single-occurrence overrides)
 	// and find conflicting calendar events in the invite's time window.
-	extKey := parsed.ExternalKey()
-	events, _ := s.store.ListCalendarEventsInRange(r.Context(), p.Account.ID, "", parsed.StartUTC-86400, parsed.EndUTC+86400)
 	existingEventID := ""
 	currentRSVP := "needs_action"
-	conflicts := make([]inviteConflictItem, 0)
-
-	for _, ev := range events {
-		if ev.ExternalEventID != "" && ev.ExternalEventID == extKey {
-			existingEventID = ev.ID
-			currentRSVP = ev.RSVPStatus
-			continue
-		}
-		if ev.Status == "cancelled" || ev.Busy == "free" || ev.RSVPStatus == "declined" {
-			continue
-		}
-		insts, err := calrrule.Expand(ev.StartUTC, ev.EndUTC, ev.Timezone, ev.RRule, ev.ExDates, parsed.StartUTC, parsed.EndUTC)
-		if err != nil {
-			continue
-		}
-		for _, inst := range insts {
-			// Skip the parent series's own original occurrence when ingesting a RECURRENCE-ID override.
-			if parsed.RecurrenceID != "" && ev.ExternalEventID == parsed.UID && inst.StartUTC == parsed.RecurrenceStartUTC {
-				continue
-			}
-			if inst.StartUTC < parsed.EndUTC && inst.EndUTC > parsed.StartUTC {
-				conflicts = append(conflicts, inviteConflictItem{
-					Title:    ev.Title,
-					StartUTC: inst.StartUTC,
-					EndUTC:   inst.EndUTC,
-					Source:   ev.CalendarSource,
-				})
-			}
-		}
+	if existing, _ := s.findExistingInviteEvent(r.Context(), p.Account.ID, parsed.ExternalKey()); existing != nil {
+		existingEventID = existing.ID
+		currentRSVP = existing.RSVPStatus
 	}
-
-	// Also include active VisiCal bookings overlapping this invite.
-	if bks, bErr := s.store.ListActiveBookingsInRange(r.Context(), store.OwnerAccount, p.Account.ID, parsed.StartUTC, parsed.EndUTC, s.nowFunc().Unix()); bErr == nil {
-		for _, b := range bks {
-			if b.StartUTC < parsed.EndUTC && b.EndUTC > parsed.StartUTC {
-				title := "VisiCal booking"
-				if len(b.Attendees) > 0 && b.Attendees[0].Name != "" {
-					title = "Booking with " + b.Attendees[0].Name
-				}
-				conflicts = append(conflicts, inviteConflictItem{
-					Title:    title,
-					StartUTC: b.StartUTC,
-					EndUTC:   b.EndUTC,
-					Source:   "booking",
-				})
-			}
-		}
-	}
+	conflicts := s.computeInviteConflicts(r.Context(), p.Account.ID, parsed)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"invite":            parsed,
@@ -1211,6 +1182,8 @@ func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *
 			if in.CalendarID == "" && existing.CalendarSource == "native" {
 				in.CalendarID = existing.CalendarID
 			}
+			parsed.Sequence = existing.Sequence
+			parsed.DTStampUTC = existing.DTStampUTC
 		}
 		if parsed.StartUTC <= 0 || parsed.EndUTC <= parsed.StartUTC {
 			writeErr(w, http.StatusBadRequest, "start_utc and end_utc are required when event is not yet on the calendar")
@@ -1264,24 +1237,7 @@ func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *
 	// If this invite is a RECURRENCE-ID single-occurrence override, exclude the original
 	// occurrence from the parent recurring series (if present) so it isn't duplicated or overwritten.
 	if parsed.RecurrenceID != "" && parsed.RecurrenceStartUTC > 0 {
-		if existing, listErr := s.store.ListCalendarEventsByCalendar(r.Context(), calID); listErr == nil {
-			for _, parent := range existing {
-				if parent.ExternalEventID == parsed.UID && parent.RRule != "" {
-					already := false
-					for _, ex := range parent.ExDates {
-						if ex == parsed.RecurrenceStartUTC {
-							already = true
-							break
-						}
-					}
-					if !already {
-						parent.ExDates = append(parent.ExDates, parsed.RecurrenceStartUTC)
-						_ = s.store.UpdateCalendarEvent(r.Context(), &parent, p.Actor())
-					}
-					break
-				}
-			}
-		}
+		s.excludeParentOccurrence(r.Context(), p.Account.ID, parsed.UID, parsed.RecurrenceStartUTC, p.Actor())
 	}
 
 	ev := &store.CalendarEvent{
@@ -1305,6 +1261,8 @@ func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *
 		OrganizerEmail:  parsed.OrganizerEmail,
 		Attendees:       atts,
 		RSVPStatus:      st,
+		Sequence:        parsed.Sequence,
+		DTStampUTC:      parsed.DTStampUTC,
 	}
 	if parsed.RecurrenceID != "" {
 		// Single-occurrence override must never inherit a recurrence rule.

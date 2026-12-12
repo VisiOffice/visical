@@ -26,15 +26,18 @@ import (
 )
 
 type Config struct {
-	PublicURL     string   // runtime site address for booking links, e.g. https://visical.app
-	AppURL        string   // host app origin for OAuth redirects, e.g. https://cal.visioffice.app (defaults to PublicURL)
-	AltAppURLs    []string // optional legacy/alternate app origins accepted during domain transitions (e.g. https://app.visical.app)
-	WebDir        string   // optional built SPA directory
-	Production    bool   // enforces https-only redirect URIs and Secure cookies
-	Calendar      *calendar.Service
-	Notify        *notify.Service
-	EncryptionBox *crypto.Box
-	DefaultTwilio notify.TwilioConfig
+	PublicURL      string   // runtime site address for booking links, e.g. https://visical.app
+	AppURL         string   // host app origin for OAuth redirects, e.g. https://cal.visioffice.app (defaults to PublicURL)
+	AltAppURLs     []string // optional legacy/alternate app origins accepted during domain transitions (e.g. https://app.visical.app)
+	WebDir         string   // optional built SPA directory
+	Production     bool     // enforces https-only redirect URIs and Secure cookies
+	Calendar       *calendar.Service
+	Notify         *notify.Service
+	EncryptionBox  *crypto.Box
+	DefaultTwilio  notify.TwilioConfig
+	MailURL        string       // optional VisiMail base URL (VISICAL_MAIL_URL) for sending iTIP replies when answered in VisiCal
+	MailSecret     string       // optional shared Bearer secret for VisiMail reply hook (VISICAL_MAIL_SECRET)
+	MailHTTPClient *http.Client // optional HTTP client for VisiMail reply hook (tests)
 }
 
 type RegisteredRoute struct {
@@ -66,14 +69,14 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 		box, _ = crypto.NewRandomBox()
 	}
 	s := &Server{
-		store:        st,
-		engine:       eng,
-		auth:         authMgr,
-		cal:          cfg.Calendar,
-		notify:       cfg.Notify,
-		box:          box,
-		cfg:          cfg,
-		mux:          http.NewServeMux(),
+		store:           st,
+		engine:          eng,
+		auth:            authMgr,
+		cal:             cfg.Calendar,
+		notify:          cfg.Notify,
+		box:             box,
+		cfg:             cfg,
+		mux:             http.NewServeMux(),
 		nowFunc:         func() time.Time { return time.Now().UTC() },
 		oauthLimiter:    newOAuthRateLimiter(oauthDefaultRateMax, oauthDefaultRateWindow),
 		oauthRegLimiter: newOAuthRateLimiter(10, time.Minute),
@@ -412,6 +415,7 @@ func (s *Server) registerAPIRoutes() {
 	s.handleOAuthAuthed("PATCH", "/api/v1/events/{id}", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleUpdateEvent)
 	s.handleOAuthAuthed("DELETE", "/api/v1/events/{id}", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleDeleteEvent)
 	s.handleOAuthAuthed("POST", "/api/v1/events/{id}/rsvp", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleRSVPEvent)
+	s.handleOAuthAuthed("POST", "/api/v1/invites", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleSaveICSInvite)
 	s.handleOAuthAuthed("GET", "/api/v1/invites/lookup", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleLookupInvite)
 	s.handleOAuthAuthed("POST", "/api/v1/invites/ingest", store.ScopeRead, store.OAuthScopeCalendarRead, s.handleIngestICSInvite)
 	s.handleOAuthAuthed("POST", "/api/v1/invites/rsvp", store.ScopeAct, store.OAuthScopeCalendarWrite, s.handleRSVPICSInvite)

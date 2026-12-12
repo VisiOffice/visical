@@ -94,6 +94,8 @@ func runServe(args []string) {
 	sesSecretKey := fs.String("ses-secret-key", envOr("VISICAL_SES_SECRET_ACCESS_KEY", os.Getenv("AWS_SECRET_ACCESS_KEY")), "AWS SES secret access key")
 	sesSessionToken := fs.String("ses-session-token", os.Getenv("AWS_SESSION_TOKEN"), "Optional AWS STS session token")
 	production := fs.Bool("production", os.Getenv("VISICAL_PRODUCTION") == "1", "Enable production cookie/HTTPS rules")
+	mailURL := fs.String("mail-url", os.Getenv("VISICAL_MAIL_URL"), "Optional VisiMail base URL for sending iTIP invite replies")
+	mailSecret := fs.String("mail-secret", os.Getenv("VISICAL_MAIL_SECRET"), "Optional Bearer token for VisiMail invite-reply hook")
 	_ = fs.Parse(args)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -208,6 +210,8 @@ func runServe(args []string) {
 		Calendar:      calSvc,
 		Notify:        notifySvc,
 		EncryptionBox: box,
+		MailURL:       *mailURL,
+		MailSecret:    *mailSecret,
 		DefaultTwilio: notify.TwilioConfig{
 			AccountSID: os.Getenv("VISICAL_TWILIO_ACCOUNT_SID"),
 			AuthToken:  os.Getenv("VISICAL_TWILIO_AUTH_TOKEN"),
