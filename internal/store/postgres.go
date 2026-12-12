@@ -39,6 +39,9 @@ var pgMigration0008 string
 //go:embed migrations/postgres/0009_calendar_prefs.sql
 var pgMigration0009 string
 
+//go:embed migrations/postgres/0010_invite_sequence.sql
+var pgMigration0010 string
+
 type sqlDialect int
 
 const (
@@ -200,6 +203,18 @@ func (s *SQLiteStore) migratePostgres(ctx context.Context) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (9, $1) ON CONFLICT DO NOTHING`, NowUnix()); err != nil {
+			return err
+		}
+	}
+	var v10 int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 10`).Scan(&v10); err != nil {
+		return err
+	}
+	if v10 == 0 {
+		if _, err := tx.ExecContext(ctx, pgMigration0010); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version, applied_at) VALUES (10, $1) ON CONFLICT DO NOTHING`, NowUnix()); err != nil {
 			return err
 		}
 	}

@@ -348,6 +348,8 @@ type CalendarEvent struct {
 	RSVPStatus      string          `json:"rsvp_status"` // accepted | tentative | declined | needs_action
 	BookingID       string          `json:"booking_id,omitempty"`
 	Color           string          `json:"color,omitempty"`
+	Sequence        int             `json:"sequence,omitempty"`
+	DTStampUTC      int64           `json:"dtstamp_utc,omitempty"`
 	CreatedAt       int64           `json:"created_at"`
 	UpdatedAt       int64           `json:"updated_at"`
 }
