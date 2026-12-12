@@ -1218,15 +1218,20 @@ func (s *Server) handleRSVPICSInvite(w http.ResponseWriter, r *http.Request, p *
 		})
 	}
 
-	// Determine target calendar (defaults to account's default native calendar).
+	// Determine target calendar (reusing existing native event's calendar when omitted,
+	// otherwise defaulting to the account's default native calendar).
 	calID := strings.TrimSpace(in.CalendarID)
 	if calID == "" {
-		defCal, err := s.store.EnsureDefaultNativeCalendar(r.Context(), p.Account.ID, p.Account.Timezone)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
+		if existing, fErr := s.findExistingInviteEvent(r.Context(), p.Account.ID, parsed.ExternalKey()); fErr == nil && existing != nil && existing.CalendarSource == "native" && existing.CalendarID != "" {
+			calID = existing.CalendarID
+		} else {
+			defCal, err := s.store.EnsureDefaultNativeCalendar(r.Context(), p.Account.ID, p.Account.Timezone)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			calID = defCal.ID
 		}
-		calID = defCal.ID
 	} else {
 		if cal, err := s.store.GetNativeCalendarByID(r.Context(), calID); err != nil || cal.AccountID != p.Account.ID {
 			writeErr(w, http.StatusNotFound, "native calendar not found")

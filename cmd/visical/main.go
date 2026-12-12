@@ -122,6 +122,9 @@ func runServe(args []string) {
 	if err != nil || sessionTTL <= 0 {
 		log.Fatalf("invalid session-ttl %q: %v", *sessionTTLStr, err)
 	}
+	if sec := strings.TrimSpace(*mailSecret); sec != "" && len(sec) < 32 {
+		log.Fatalf("VISICAL_MAIL_SECRET must be at least 32 characters")
+	}
 
 	authMgr, err := auth.NewManager(ctx, st, auth.Config{
 		OIDCIssuer:       *oidcIssuer,

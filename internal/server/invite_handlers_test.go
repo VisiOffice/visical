@@ -482,3 +482,56 @@ func TestSaveInviteOAuthScopeEnforcement(t *testing.T) {
 		t.Fatalf("expected 200 created for calendar:write on POST /api/v1/invites, got %d %+v", resp.StatusCode, okOut)
 	}
 }
+
+func TestRSVPICSInviteReusesSecondaryNativeCalendar(t *testing.T) {
+	ts, client := setupTestServer(t)
+
+	resp, _ := doJSON(t, client, "POST", ts.URL+"/api/v1/auth/setup", map[string]any{
+		"email": "robert@example.com", "name": "Robert", "slug": "robert",
+		"password": "supersecretpassword", "timezone": "UTC",
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("setup failed: %d", resp.StatusCode)
+	}
+
+	// Create a secondary native calendar.
+	resp, calOut := doJSON(t, client, "POST", ts.URL+"/api/v1/native-calendars", map[string]any{
+		"name": "Work", "color": "#6366f1", "timezone": "UTC",
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create secondary calendar failed: %d %+v", resp.StatusCode, calOut)
+	}
+	workCalID := calOut["id"].(string)
+
+	start := time.Date(2026, 7, 29, 15, 0, 0, 0, time.UTC)
+	ics := buildTestICS("REQUEST", "secondary-cal-1@example.com", "", 0, "20260710T100000Z", start, start.Add(time.Hour), "Work Sync", "", "", "")
+
+	// Save pending invite onto the secondary calendar.
+	resp, saveOut := doJSON(t, client, "POST", ts.URL+"/api/v1/invites", map[string]any{
+		"ics":         ics,
+		"calendar_id": workCalID,
+	}, nil)
+	if resp.StatusCode != http.StatusOK || saveOut["action"] != "created" {
+		t.Fatalf("save on work calendar failed: %d %+v", resp.StatusCode, saveOut)
+	}
+	origID := saveOut["event_id"].(string)
+
+	// RSVP via /api/v1/invites/rsvp with raw ics and omitted calendar_id -> must update origID on workCalID, not duplicate.
+	resp, rsvpOut := doJSON(t, client, "POST", ts.URL+"/api/v1/invites/rsvp", map[string]any{
+		"ics":    ics,
+		"status": "accepted",
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rsvp failed: %d %+v", resp.StatusCode, rsvpOut)
+	}
+	ev := rsvpOut["event"].(map[string]any)
+	if ev["id"] != origID || ev["calendar_id"] != workCalID || ev["rsvp_status"] != "accepted" {
+		t.Fatalf("expected RSVP to update existing event %q on %q, got %+v", origID, workCalID, ev)
+	}
+
+	listURL := fmt.Sprintf("%s/api/v1/events?start=%d&end=%d", ts.URL, start.Add(-time.Hour).Unix(), start.Add(2*time.Hour).Unix())
+	resp, listOut := doJSON(t, client, "GET", listURL, nil, nil)
+	if len(listOut["events"].([]any)) != 1 {
+		t.Fatalf("expected 1 event (no duplicate on default calendar), got %+v", listOut["events"])
+	}
+}

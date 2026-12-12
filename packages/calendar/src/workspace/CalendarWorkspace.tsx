@@ -751,7 +751,7 @@ export function CalendarWorkspace({
     const unkeyed: CalendarEventItem[] = [];
     for (const ev of filtered) {
       const normTitle = ev.title.trim().toLowerCase();
-      if (!normTitle) {
+      if (!normTitle || ev.status === "cancelled") {
         unkeyed.push(ev);
         continue;
       }
@@ -897,6 +897,49 @@ export function CalendarWorkspace({
     });
     return list.slice(0, 30);
   }, [events, searchPool, searchQuery, searchMainOnly, mainCalIds, nowSec]);
+
+  const deepLinkedEventRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const evId = params.get("event")?.trim();
+    if (!evId || deepLinkedEventRef.current === evId) return;
+    deepLinkedEventRef.current = evId;
+    let cancelled = false;
+    (async () => {
+      try {
+        const raw = await apiFetch<
+          Omit<CalendarEventItem, "event_id"> & { id: string; event_id?: string }
+        >(`/api/v1/events/${encodeURIComponent(evId)}`);
+        if (cancelled || !raw?.id) return;
+        const item: CalendarEventItem = {
+          ...raw,
+          event_id: raw.event_id || raw.id,
+          recurring: Boolean(raw.rrule),
+          attendees: raw.attendees || [],
+        };
+        const sp = getZonedParts(item.start_utc, primaryTZ);
+        setAnchorDate({ year: sp.year, month: sp.month, day: sp.day });
+        setDraft(null);
+        setInspected(item);
+        if (!item.all_day && scrollBodyRef.current) {
+          const targetPx = ((sp.hour * 60 + sp.minute) / 60) * hourHeight;
+          window.setTimeout(() => {
+            scrollBodyRef.current?.scrollTo({ top: Math.max(0, targetPx - 120), behavior: "smooth" });
+          }, 60);
+        }
+        const nextParams = new URLSearchParams(window.location.search);
+        nextParams.delete("event");
+        const qs = nextParams.toString();
+        window.history.replaceState(null, "", qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+      } catch {
+        // Event not found or inaccessible; keep calendar open normally.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiFetch, primaryTZ, hourHeight]);
 
   function jumpToEvent(ev: CalendarEventItem) {
     const sp = getZonedParts(ev.start_utc, primaryTZ);
