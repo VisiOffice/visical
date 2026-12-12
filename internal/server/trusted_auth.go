@@ -8,7 +8,7 @@ import (
 	"github.com/VisiOffice/visical/internal/auth"
 )
 
-func (s *Server) finishTrustedIdentity(w http.ResponseWriter, r *http.Request, reply auth.TrustedReply, email, timezone string) {
+func (s *Server) finishTrustedIdentity(w http.ResponseWriter, r *http.Request, reply auth.TrustedReply, email, timezone, next string) {
 	switch {
 	case reply.Status == http.StatusOK && reply.Identity != nil:
 		acc, err := s.auth.FindOrProvisionAccountWithTZ(
@@ -24,11 +24,16 @@ func (s *Server) finishTrustedIdentity(w http.ResponseWriter, r *http.Request, r
 			return
 		}
 		s.auth.ClearMFACookie(w)
+		s.auth.ClearSSOCheckedCookie(w)
 		if err := s.auth.IssueLocalSession(r.Context(), w, acc.ID); err != nil {
 			writeErr(w, http.StatusInternalServerError, "could not start session")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"account": acc})
+		resp := map[string]any{"account": acc}
+		if handoffURL := s.suiteHandoffStartURL(next); handoffURL != "" {
+			resp["handoff_url"] = handoffURL
+		}
+		writeJSON(w, http.StatusOK, resp)
 	case reply.Status == http.StatusAccepted && reply.ChallengeID != "":
 		s.auth.SetMFACookie(w, reply.ChallengeID)
 		writeJSON(w, http.StatusAccepted, map[string]any{
@@ -51,7 +56,7 @@ func (s *Server) finishTrustedIdentity(w http.ResponseWriter, r *http.Request, r
 	}
 }
 
-func (s *Server) handleTrustedLogin(w http.ResponseWriter, r *http.Request, email, password, turnstile, timezone string) {
+func (s *Server) handleTrustedLogin(w http.ResponseWriter, r *http.Request, email, password, turnstile, timezone, next string) {
 	tc := s.auth.Trusted()
 	if tc == nil {
 		writeErr(w, http.StatusServiceUnavailable, "headless sign-in is not configured")
@@ -62,7 +67,7 @@ func (s *Server) handleTrustedLogin(w http.ResponseWriter, r *http.Request, emai
 		"email":    email,
 		"password": password,
 	}, turnstile)
-	s.finishTrustedIdentity(w, r, reply, email, timezone)
+	s.finishTrustedIdentity(w, r, reply, email, timezone, next)
 }
 
 func (s *Server) handleAuthMFA(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +83,7 @@ func (s *Server) handleAuthMFA(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Code     string `json:"code"`
 		Timezone string `json:"timezone"`
+		Next     string `json:"next"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -88,7 +94,7 @@ func (s *Server) handleAuthMFA(w http.ResponseWriter, r *http.Request) {
 		"code":         strings.TrimSpace(in.Code),
 	}, "")
 	if reply.Status == http.StatusOK && reply.Identity != nil {
-		s.finishTrustedIdentity(w, r, reply, "", in.Timezone)
+		s.finishTrustedIdentity(w, r, reply, "", in.Timezone, in.Next)
 		return
 	}
 	if code, msg, ok := reply.Problem(); ok {

@@ -75,6 +75,9 @@ test("cal.visioffice.app forwards /api/*, /oauth/*, and /.well-known/* to api.vi
   try {
     for (const p of [
       "/api/v1/health",
+      "/auth/sso?return=%2Fcalendar",
+      "/auth/callback?code=abc&state=xyz",
+      "/auth/handoff?handoff_challenge=ch1&next=%2F",
       "/oauth/authorize?client_id=abc",
       "/.well-known/oauth-authorization-server",
       "/openapi.yaml",
@@ -94,6 +97,9 @@ test("cal.visioffice.app forwards /api/*, /oauth/*, and /.well-known/* to api.vi
       seen.map((s) => s.url),
       [
         "https://api.visical.app/api/v1/health",
+        "https://api.visical.app/auth/sso?return=%2Fcalendar",
+        "https://api.visical.app/auth/callback?code=abc&state=xyz",
+        "https://api.visical.app/auth/handoff?handoff_challenge=ch1&next=%2F",
         "https://api.visical.app/oauth/authorize?client_id=abc",
         "https://api.visical.app/.well-known/oauth-authorization-server",
         "https://api.visical.app/openapi.yaml",

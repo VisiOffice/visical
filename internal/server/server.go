@@ -22,6 +22,7 @@ import (
 	"github.com/VisiOffice/visical/internal/crypto"
 	"github.com/VisiOffice/visical/internal/notify"
 	"github.com/VisiOffice/visical/internal/store"
+	"github.com/VisiOffice/webauth"
 )
 
 type Config struct {
@@ -107,6 +108,7 @@ func New(st store.Store, eng *core.Engine, authMgr *auth.Manager, cfg Config) *S
 	}
 
 	s.auth.MountOIDCRoutes(s.mux)
+	s.registerSuiteAuthRoutes()
 	s.registerOAuthProtocolRoutes()
 	s.registerMCPRoutes()
 	s.registerAPIRoutes()
@@ -498,6 +500,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	webauth.NoStore(w)
 	count, _ := s.store.CountAccounts(r.Context())
 	resp := map[string]any{
 		"mode":        s.auth.Mode(),
@@ -510,6 +513,8 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	if p, err := s.auth.Authenticate(r); err == nil {
 		resp["signed_in"] = true
 		resp["account"] = p.Account
+	} else if s.auth.Mode() == "trusted" && !s.auth.HasSSOChecked(r) {
+		resp["sso_check_url"] = "/auth/sso"
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -625,13 +630,14 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		Password       string `json:"password"`
 		TurnstileToken string `json:"turnstile_token"`
 		Timezone       string `json:"timezone"`
+		Next           string `json:"next"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if s.auth.Mode() == "trusted" {
-		s.handleTrustedLogin(w, r, in.Email, in.Password, in.TurnstileToken, in.Timezone)
+		s.handleTrustedLogin(w, r, in.Email, in.Password, in.TurnstileToken, in.Timezone, in.Next)
 		return
 	}
 	if s.auth.Mode() != "local" {
@@ -656,7 +662,12 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auth.ClearLocalSession(r.Context(), w, r)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	resp := map[string]any{"ok": true}
+	if signoutURL := s.suiteSignoutURL(); signoutURL != "" {
+		s.auth.SetSSOCheckedCookie(w)
+		resp["signout_url"] = signoutURL
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleAuthLogoutAll(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -665,7 +676,12 @@ func (s *Server) handleAuthLogoutAll(w http.ResponseWriter, r *http.Request, p *
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_sessions": n})
+	resp := map[string]any{"ok": true, "revoked_sessions": n}
+	if signoutURL := s.suiteSignoutURL(); signoutURL != "" {
+		s.auth.SetSSOCheckedCookie(w)
+		resp["signout_url"] = signoutURL
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request, p *auth.Principal) {

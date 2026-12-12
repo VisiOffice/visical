@@ -219,7 +219,19 @@ export function SettingsTab({
     onNotice(null);
     setLoggingOutAll(true);
     try {
-      await apiFetch("/api/v1/auth/logout-all", { method: "POST" });
+      const res = await apiFetch<{ ok: boolean; signout_url?: string }>("/api/v1/auth/logout-all", {
+        method: "POST",
+      });
+      let isTop = false;
+      try {
+        isTop = window.self === window.top;
+      } catch {
+        isTop = false;
+      }
+      if (res.signout_url && isTop) {
+        window.location.assign(res.signout_url);
+        return;
+      }
       await onRefresh();
     } catch (err) {
       onError(err instanceof Error ? err.message : "Could not sign out everywhere");
