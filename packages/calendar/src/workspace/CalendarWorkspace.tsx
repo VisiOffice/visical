@@ -39,7 +39,15 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return el.tagName === "INPUT" && !NON_TEXT_INPUTS.has((el as HTMLInputElement).type);
 }
 
-type ViewMode = "day" | "4day" | "week" | "month";
+type ViewMode = "day" | "4day" | "week" | "month" | "agenda";
+
+function eventStateClass(ev: { status?: string; rsvp_status?: string }): string {
+  if (ev.status === "cancelled") return "cancelled";
+  if (ev.rsvp_status === "declined") return "declined";
+  if (ev.rsvp_status === "needs_action") return "pending";
+  if (ev.rsvp_status === "tentative" || ev.status === "tentative") return "tentative";
+  return "";
+}
 
 export interface CalendarWorkspaceProps extends VisiCalClientOptions {
   /** Optional pre-loaded account (auto-fetched from /api/v1/me when omitted). */
@@ -541,6 +549,10 @@ export function CalendarWorkspace({
   }, []);
 
   // Account Calendar Preferences (layout, zoom, filters, dedup, speedy meetings)
+  const [rsvpNotice, setRsvpNotice] = useState<string | null>(null);
+  const [showDeclinedOverride, setShowDeclinedOverride] = useState<boolean | null>(null);
+  const [savingDeclinedPref, setSavingDeclinedPref] = useState(false);
+
   const calPrefs = useMemo(() => {
     const raw = account.calendar_prefs;
     const z = raw?.zoom;
@@ -554,14 +566,22 @@ export function CalendarWorkspace({
       dimPastEvents: raw?.dim_past_events ?? true,
       mergeDuplicates: raw?.merge_duplicates ?? true,
       hideWeekends: Boolean(raw?.hide_weekends),
-      showDeclinedEvents: Boolean(raw?.show_declined_events),
+      showDeclinedEvents: showDeclinedOverride !== null ? showDeclinedOverride : Boolean(raw?.show_declined_events),
       defaultMeetingMin:
         raw?.default_meeting_min && raw.default_meeting_min >= 5 && raw.default_meeting_min <= 240
           ? raw.default_meeting_min
           : 30,
       speedyMeetings: Boolean(raw?.speedy_meetings),
     };
-  }, [account.calendar_prefs]);
+  }, [account.calendar_prefs, showDeclinedOverride]);
+
+  useEffect(() => {
+    setShowDeclinedOverride(null);
+  }, [account.calendar_prefs?.show_declined_events]);
+
+  useEffect(() => {
+    setRsvpNotice(null);
+  }, [inspected?.id]);
 
   const hourHeight =
     calPrefs.zoom === 25
@@ -580,7 +600,7 @@ export function CalendarWorkspace({
 
   // Auto-scroll to 8:00 AM on first mount or switching into day/week view
   useEffect(() => {
-    if (view !== "month" && scrollBodyRef.current) {
+    if (view !== "month" && view !== "agenda" && scrollBodyRef.current) {
       scrollBodyRef.current.scrollTop = 7.5 * hourHeight;
     }
   }, [view, hourHeight]);
@@ -653,6 +673,18 @@ export function CalendarWorkspace({
         const d = new Date(start.getTime() + i * 86400_000);
         return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
       });
+    }
+    if (view === "agenda") {
+      const days = Array.from({ length: 14 }, (_, i) => {
+        const d = new Date(base.getTime() + i * 86400_000);
+        return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate(), dow: d.getUTCDay() };
+      });
+      if (calPrefs.hideWeekends) {
+        return days
+          .filter((d) => d.dow !== 0 && d.dow !== 6)
+          .map(({ year, month, day }) => ({ year, month, day }));
+      }
+      return days.map(({ year, month, day }) => ({ year, month, day }));
     }
     // Month view: 6-week (42-day) grid starting Sunday (or Monday when weekends are hidden)
     const first = new Date(Date.UTC(anchorDate.year, anchorDate.month, 1, 12));
@@ -975,6 +1007,10 @@ export function CalendarWorkspace({
         }
         if (view === "week") {
           const d = new Date(Date.UTC(cur.year, cur.month, cur.day + delta * 7, 12));
+          return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
+        }
+        if (view === "agenda") {
+          const d = new Date(Date.UTC(cur.year, cur.month, cur.day + delta * 14, 12));
           return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate() };
         }
         const d = new Date(Date.UTC(cur.year, cur.month + delta, 1, 12));
@@ -2112,15 +2148,62 @@ export function CalendarWorkspace({
 
   async function handleRSVP(ev: CalendarEventItem, status: "accepted" | "tentative" | "declined") {
     onError(null);
+    setRsvpNotice(null);
     try {
-      await apiFetch(`/api/v1/events/${ev.event_id}/rsvp`, {
+      const res = await apiFetch<{
+        organizer_notified?: boolean;
+        notice?: string;
+        status?: string;
+        busy?: string;
+      }>(`/api/v1/events/${ev.event_id}/rsvp`, {
         method: "POST",
         body: JSON.stringify({ status }),
       });
-      setInspected((cur) => (cur ? { ...cur, rsvp_status: status } : null));
+      setInspected((cur) =>
+        cur
+          ? {
+              ...cur,
+              rsvp_status: status,
+              status: res.status || cur.status,
+              busy: res.busy || cur.busy,
+            }
+          : null,
+      );
+      if (res.notice) {
+        setRsvpNotice(res.notice);
+        flashToast(res.notice);
+      } else if (res.organizer_notified === false) {
+        const msg = "Saved. The organizer wasn't told; answer from the email in VisiMail.";
+        setRsvpNotice(msg);
+        flashToast(msg);
+      } else {
+        flashToast("Response saved.");
+      }
       await loadCalendarData();
     } catch (err) {
       onError(err instanceof Error ? err.message : "RSVP update failed.");
+    }
+  }
+
+  async function toggleShowDeclined(next: boolean) {
+    setShowDeclinedOverride(next);
+    setSavingDeclinedPref(true);
+    try {
+      await apiFetch("/api/v1/me", {
+        method: "PATCH",
+        body: JSON.stringify({
+          calendar_prefs: {
+            ...(account.calendar_prefs || {}),
+            show_declined_events: next,
+          },
+        }),
+      });
+      await onRefreshWorkspace();
+    } catch (err) {
+      setShowDeclinedOverride(null);
+      onError(err instanceof Error ? err.message : "Could not save calendar preference.");
+    } finally {
+      setSavingDeclinedPref(false);
     }
   }
 
@@ -2207,6 +2290,7 @@ export function CalendarWorkspace({
       { id: "4day", label: "Switch to 4-day view", kbd: "4", run: () => setView("4day") },
       { id: "week", label: "Switch to Week (7-day) view", kbd: "W", run: () => setView("week") },
       { id: "month", label: "Switch to Month view", kbd: "M", run: () => setView("month") },
+      { id: "agenda", label: "Switch to Agenda view", kbd: "", run: () => setView("agenda") },
       {
         id: "sync",
         label: "Sync connected Google / Outlook calendars now",
@@ -2399,6 +2483,7 @@ export function CalendarWorkspace({
                 ["4day", "4d"],
                 ["week", "Week"],
                 ["month", "Month"],
+                ["agenda", "Agenda"],
               ] as Array<[ViewMode, string]>
             ).map(([m, label]) => (
               <button
@@ -2487,7 +2572,75 @@ export function CalendarWorkspace({
             </div>
           )}
 
-          {view === "month" ? (
+          {view === "agenda" ? (
+            <div className="vcal-agenda-wrap">
+              {visibleDays.every((d) => {
+                const dStart = zonedWallTimeToUTC(d.year, d.month, d.day, 0, 0, primaryTZ);
+                const dEnd = zonedWallTimeToUTC(d.year, d.month, d.day + 1, 0, 0, primaryTZ);
+                return visibleEvents.filter((ev) => ev.start_utc < dEnd && ev.end_utc > dStart).length === 0;
+              }) ? (
+                <div className="vcal-agenda-empty muted">No events scheduled in this 14-day window.</div>
+              ) : (
+                visibleDays.map((d) => {
+                  const ymd = formatDayYMD(d.year, d.month, d.day);
+                  const isToday = ymd === todayYMD;
+                  const dStart = zonedWallTimeToUTC(d.year, d.month, d.day, 0, 0, primaryTZ);
+                  const dEnd = zonedWallTimeToUTC(d.year, d.month, d.day + 1, 0, 0, primaryTZ);
+                  const dayEvs = visibleEvents.filter((ev) => ev.start_utc < dEnd && ev.end_utc > dStart);
+                  if (dayEvs.length === 0) return null;
+                  const dayLabel = new Intl.DateTimeFormat(undefined, {
+                    timeZone: primaryTZ,
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                  }).format(new Date((dStart + 43200) * 1000));
+                  return (
+                    <div key={ymd} className="vcal-agenda-day">
+                      <div className={`vcal-agenda-day-head${isToday ? " today" : ""}`}>
+                        <span>{dayLabel}</span>
+                        {isToday && <span className="badge badge-accent">Today</span>}
+                      </div>
+                      <div className="vcal-agenda-list">
+                        {dayEvs.map((ev) => {
+                          const color = ev.calendar_color || calById.get(ev.calendar_id)?.color || "#14b8a6";
+                          const stateCls = eventStateClass(ev);
+                          const isPast = calPrefs.dimPastEvents && ev.end_utc <= nowSec;
+                          return (
+                            <button
+                              key={`${ymd}-${ev.id}`}
+                              type="button"
+                              className={`vcal-agenda-row${stateCls ? ` ${stateCls}` : ""}${isPast ? " past" : ""}`}
+                              style={{ "--ev-color": color } as React.CSSProperties}
+                              onClick={() => {
+                                setDraft(null);
+                                setInspected(ev);
+                              }}
+                            >
+                              <span className="vcal-agenda-time mono">
+                                {ev.all_day
+                                  ? "All day"
+                                  : `${formatClock(ev.start_utc, primaryTZ, hour12)} – ${formatClock(ev.end_utc, primaryTZ, hour12)}`}
+                              </span>
+                              <span className="vcal-agenda-main">
+                                <span className="vcal-agenda-title">{ev.title}</span>
+                                {ev.location && <span className="vcal-agenda-loc muted">{ev.location}</span>}
+                              </span>
+                              <span className="vcal-agenda-badges">
+                                {stateCls === "cancelled" && <span className="badge">Cancelled</span>}
+                                {stateCls === "pending" && <span className="badge badge-accent">Pending</span>}
+                                {stateCls === "tentative" && <span className="badge">Maybe</span>}
+                                {stateCls === "declined" && <span className="badge">Declined</span>}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : view === "month" ? (
             <div className="vcal-month-wrap">
               <div
                 className="vcal-month-weekdays"
@@ -2525,12 +2678,13 @@ export function CalendarWorkspace({
                         {dayEvs.slice(0, 3).map((ev) => {
                           const color = ev.calendar_color || calById.get(ev.calendar_id)?.color || "#14b8a6";
                           const isPast = calPrefs.dimPastEvents && ev.end_utc <= nowSec;
+                          const stateCls = eventStateClass(ev);
                           return (
                             <button
                               key={ev.id}
                               type="button"
-                              className={`vcal-month-pill${isPast ? " past" : ""}${ev.rsvp_status === "declined" ? " declined" : ""}`}
-                              style={{ borderLeftColor: color }}
+                              className={`vcal-month-pill${isPast ? " past" : ""}${stateCls ? ` ${stateCls}` : ""}`}
+                              style={{ "--ev-color": color, borderLeftColor: color } as React.CSSProperties}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setInspected(ev);
@@ -2652,13 +2806,14 @@ export function CalendarWorkspace({
                           </div>
                         )}
                         {allDayEvs.map((ev) => {
-                          const color = calById.get(ev.calendar_id)?.color || "#14b8a6";
+                          const color = ev.calendar_color || calById.get(ev.calendar_id)?.color || "#14b8a6";
+                          const stateCls = eventStateClass(ev);
                           return (
                             <button
                               key={ev.id}
                               type="button"
-                              className="vcal-allday-chip"
-                              style={{ borderLeftColor: color }}
+                              className={`vcal-allday-chip${stateCls ? ` ${stateCls}` : ""}`}
+                              style={{ "--ev-color": color, borderLeftColor: color } as React.CSSProperties}
                               onClick={() => {
                                 setDraft(null);
                                 setInspected(ev);
@@ -2862,23 +3017,23 @@ export function CalendarWorkspace({
                               const sMin = sp.hour * 60 + sp.minute;
                               displayHeight = Math.max(20, ((Math.max(15, drag.currentMin - sMin)) / 60) * hourHeight - 2);
                             }
-                            const declined = ev.rsvp_status === "declined";
+                            const stateCls = eventStateClass(ev);
                             const isPast = calPrefs.dimPastEvents && ev.end_utc <= nowSec;
                             const merged = mergedMetaByEventId.get(ev.id);
                             return (
                               <div
                                 key={ev.id}
-                                className={`vcal-event ${declined ? "declined" : ""} ${ev.busy === "free" ? "free" : ""} ${isPast ? "past" : ""} ${overlapping ? "overlapping" : ""}`}
+                                className={`vcal-event ${stateCls} ${ev.busy === "free" && stateCls === "" ? "free" : ""} ${isPast ? "past" : ""} ${overlapping ? "overlapping" : ""}`}
                                 title={merged ? `${ev.title} (${merged.names.join(" · ")})` : undefined}
                                 style={{
+                                  "--ev-color": color,
                                   top: topPx,
                                   height: displayHeight,
                                   left: `calc(${leftPct}% + 2px)`,
                                   width: `calc(${widthPct}% - 4px)`,
                                   zIndex,
                                   borderLeftColor: color,
-                                  background: `color-mix(in srgb, ${color} 15%, var(--bg-surface))`,
-                                }}
+                                } as React.CSSProperties}
                                 onPointerDown={(e) => {
                                   if (e.button !== 0) return;
                                   if ((e.target as HTMLElement).classList.contains("vcal-resize-handle")) return;
@@ -3393,7 +3548,14 @@ export function CalendarWorkspace({
                     className="vcal-cal-swatch"
                     style={{ background: calById.get(inspected.calendar_id)?.color || "#14b8a6" }}
                   />
-                  <strong style={{ fontSize: 15, overflow: "hidden", textOverflow: "ellipsis" }}>
+                  <strong
+                    style={{
+                      fontSize: 15,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      textDecoration: inspected.status === "cancelled" ? "line-through" : undefined,
+                    }}
+                  >
                     {inspected.title}
                   </strong>
                 </div>
@@ -3426,6 +3588,16 @@ export function CalendarWorkspace({
                     {calById.get(inspected.calendar_id)?.name || inspected.calendar_source}
                   </span>
                   {inspected.recurring && <span className="badge">Recurring</span>}
+                  {inspected.status === "cancelled" && <span className="badge">Cancelled</span>}
+                  {inspected.status !== "cancelled" && inspected.rsvp_status === "needs_action" && (
+                    <span className="badge badge-accent">Pending</span>
+                  )}
+                  {inspected.status !== "cancelled" && inspected.rsvp_status === "tentative" && (
+                    <span className="badge">Maybe</span>
+                  )}
+                  {inspected.status !== "cancelled" && inspected.rsvp_status === "declined" && (
+                    <span className="badge">Declined</span>
+                  )}
                   {inspected.busy === "free" && <span className="badge">Free</span>}
                 </div>
                 {inspected.meeting_url && (
@@ -3464,27 +3636,36 @@ export function CalendarWorkspace({
                   </div>
                 )}
 
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    paddingTop: 10,
-                    borderTop: "1px solid var(--border)",
-                  }}
-                >
-                  <span className="muted" style={{ fontSize: 12 }}>Going?</span>
-                  {(["accepted", "tentative", "declined"] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      className={`btn btn-sm ${inspected.rsvp_status === st ? "btn-primary" : ""}`}
-                      onClick={() => handleRSVP(inspected, st)}
-                    >
-                      {st === "accepted" ? "Yes" : st === "tentative" ? "Maybe" : "No"}
-                    </button>
-                  ))}
-                </div>
+                {inspected.status !== "cancelled" && (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      paddingTop: 10,
+                      borderTop: "1px solid var(--border)",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span className="muted" style={{ fontSize: 12 }}>Going?</span>
+                      {(["accepted", "tentative", "declined"] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          className={`btn btn-sm ${inspected.rsvp_status === st ? "btn-primary" : ""}`}
+                          onClick={() => handleRSVP(inspected, st)}
+                        >
+                          {st === "accepted" ? "Yes" : st === "tentative" ? "Maybe" : "No"}
+                        </button>
+                      ))}
+                    </div>
+                    {rsvpNotice && (
+                      <div className="muted" style={{ fontSize: 12, lineHeight: 1.4 }}>
+                        {rsvpNotice}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="vcal-inspector-foot" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
@@ -3705,6 +3886,17 @@ export function CalendarWorkspace({
                   </div>
                 </>
               )}
+              <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+                <label className="vcal-cal-toggle" style={{ fontSize: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={calPrefs.showDeclinedEvents}
+                    disabled={savingDeclinedPref}
+                    onChange={(e) => void toggleShowDeclined(e.target.checked)}
+                  />
+                  <span>Show declined events</span>
+                </label>
+              </div>
             </div>
 
             <div className="vcal-rail-section vcal-shortcuts-box">

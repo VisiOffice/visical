@@ -499,9 +499,9 @@
 }
 
 .vcal-allday-chip {
-  border: none;
-  border-left: 3px solid var(--accent);
-  background: var(--bg-elevated);
+  border: 1px solid transparent;
+  border-left: 3px solid var(--ev-color, var(--accent));
+  background: color-mix(in srgb, var(--ev-color, var(--accent)) 15%, var(--bg-elevated));
   color: var(--text-primary);
   font-size: 11px;
   font-weight: 500;
@@ -512,6 +512,28 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.vcal-allday-chip.pending {
+  background: var(--bg-surface);
+  border: 1.5px solid var(--ev-color, var(--accent));
+  border-left-width: 3px;
+}
+
+.vcal-allday-chip.tentative {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--ev-color, var(--accent)) 20%, var(--bg-surface)) 0 5px,
+    color-mix(in srgb, var(--ev-color, var(--accent)) 5%, var(--bg-surface)) 5px 10px
+  );
+  border: 1px dashed var(--ev-color, var(--accent));
+  border-left: 3px solid var(--ev-color, var(--accent));
+}
+
+.vcal-allday-chip.declined,
+.vcal-allday-chip.cancelled {
+  opacity: 0.52;
+  text-decoration: line-through;
 }
 
 .vcal-scroll-body {
@@ -601,6 +623,7 @@
   border-radius: 6px;
   border: 1px solid var(--border);
   border-left-width: 3px;
+  background: color-mix(in srgb, var(--ev-color, var(--accent)) 15%, var(--bg-surface));
   padding: 3px 6px 5px;
   overflow: hidden;
   cursor: grab;
@@ -617,8 +640,37 @@
   filter: brightness(1.06);
 }
 
+.vcal-event.pending {
+  background: var(--bg-surface);
+  border: 1.5px solid var(--ev-color, var(--accent));
+  border-left-width: 3px;
+}
+
+.vcal-event.tentative {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--ev-color, var(--accent)) 20%, var(--bg-surface)) 0 6px,
+    color-mix(in srgb, var(--ev-color, var(--accent)) 5%, var(--bg-surface)) 6px 12px
+  );
+  border: 1px dashed var(--ev-color, var(--accent));
+  border-left: 3px solid var(--ev-color, var(--accent));
+}
+
 .vcal-event.declined {
   opacity: 0.48;
+  text-decoration: line-through;
+}
+
+.vcal-event.cancelled {
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-strong);
+  border-left: 3px solid var(--text-tertiary);
+  opacity: 0.56;
+  text-decoration: line-through;
+}
+
+.vcal-event.cancelled .vcal-event-title,
+.vcal-event.declined .vcal-event-title {
   text-decoration: line-through;
 }
 
@@ -1956,9 +2008,155 @@
   opacity: 1;
 }
 
-.vcal-month-pill.declined {
+.vcal-month-pill.pending {
+  background: var(--bg-surface);
+  border: 1px solid var(--ev-color, var(--accent));
+  border-left-width: 3px;
+}
+
+.vcal-month-pill.tentative {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--ev-color, var(--accent)) 20%, var(--bg-surface)) 0 5px,
+    color-mix(in srgb, var(--ev-color, var(--accent)) 5%, var(--bg-surface)) 5px 10px
+  );
+  border: 1px dashed var(--ev-color, var(--accent));
+  border-left: 3px solid var(--ev-color, var(--accent));
+}
+
+.vcal-month-pill.declined,
+.vcal-month-pill.cancelled {
   opacity: 0.55;
   text-decoration: line-through;
+}
+
+.vcal-agenda-wrap {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.vcal-agenda-empty {
+  padding: 40px 16px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.vcal-agenda-day {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vcal-agenda-day-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vcal-agenda-day-head.today {
+  color: var(--text-primary);
+}
+
+.vcal-agenda-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vcal-agenda-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--ev-color, var(--accent));
+  background: color-mix(in srgb, var(--ev-color, var(--accent)) 12%, var(--bg-surface));
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.vcal-agenda-row:hover {
+  filter: brightness(1.05);
+}
+
+.vcal-agenda-row.pending {
+  background: var(--bg-surface);
+  border: 1.5px solid var(--ev-color, var(--accent));
+  border-left-width: 3px;
+}
+
+.vcal-agenda-row.tentative {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--ev-color, var(--accent)) 18%, var(--bg-surface)) 0 6px,
+    color-mix(in srgb, var(--ev-color, var(--accent)) 5%, var(--bg-surface)) 6px 12px
+  );
+  border: 1px dashed var(--ev-color, var(--accent));
+  border-left: 3px solid var(--ev-color, var(--accent));
+}
+
+.vcal-agenda-row.declined,
+.vcal-agenda-row.cancelled {
+  background: var(--bg-surface);
+  opacity: 0.56;
+}
+
+.vcal-agenda-row.declined .vcal-agenda-title,
+.vcal-agenda-row.cancelled .vcal-agenda-title {
+  text-decoration: line-through;
+}
+
+.vcal-agenda-row.past {
+  opacity: 0.55;
+}
+
+.vcal-agenda-time {
+  flex-shrink: 0;
+  min-width: 130px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.vcal-agenda-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.vcal-agenda-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-agenda-loc {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcal-agenda-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .vcal-event.overlapping {

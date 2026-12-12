@@ -31,6 +31,8 @@ export interface AgendaDrawerProps extends VisiCalClientOptions {
   theme?: "auto" | "light" | "dark";
   /** URL opened by the "Open VisiCal" pop-out link. */
   appUrl?: string;
+  /** Show declined events (default false). */
+  showDeclined?: boolean;
   /** Optional handler when a user clicks an agenda event row. */
   onEventClick?: (event: AgendaEvent) => void;
   className?: string;
@@ -88,6 +90,7 @@ export function AgendaDrawer({
   timezone,
   theme = "auto",
   appUrl = "https://cal.visioffice.app",
+  showDeclined = false,
   onEventClick,
   className,
 }: AgendaDrawerProps) {
@@ -111,7 +114,7 @@ export function AgendaDrawer({
         `/api/v1/events?start=${rangeStart}&end=${rangeEnd}`,
       );
       const sorted = (res.events || [])
-        .filter((e) => e.status !== "cancelled")
+        .filter((e) => showDeclined || e.rsvp_status !== "declined")
         .sort((a, b) => a.start_utc - b.start_utc);
       setEvents(sorted);
     } catch (err) {
@@ -119,7 +122,7 @@ export function AgendaDrawer({
     } finally {
       setLoading(false);
     }
-  }, [apiBaseUrl, authToken, rangeStart, rangeEnd]);
+  }, [apiBaseUrl, authToken, rangeStart, rangeEnd, showDeclined]);
 
   useEffect(() => {
     void loadEvents();
@@ -128,7 +131,11 @@ export function AgendaDrawer({
   const upNext = useMemo(() => {
     if (dayOffset !== 0) return null;
     const nowSec = Math.floor(Date.now() / 1000);
-    return events.find((e) => !e.all_day && e.end_utc > nowSec && e.rsvp_status !== "declined") || null;
+    return (
+      events.find(
+        (e) => !e.all_day && e.end_utc > nowSec && e.status !== "cancelled" && e.rsvp_status !== "declined",
+      ) || null
+    );
   }, [events, dayOffset]);
 
   async function handleQuickAdd(e: React.FormEvent) {
@@ -241,35 +248,63 @@ export function AgendaDrawer({
           <div className="vc-em-muted">No events scheduled for this day.</div>
         ) : (
           <div className="vc-em-agenda-list">
-            {events.map((ev) => (
-              <div
-                key={`${ev.id}-${ev.start_utc}`}
-                className="vc-em-agenda-item"
-                style={{ cursor: onEventClick ? "pointer" : "default" }}
-                onClick={onEventClick ? () => onEventClick(ev) : undefined}
-              >
-                <div>
-                  <div style={{ fontWeight: 550 }}>{ev.title}</div>
-                  <div className="vc-em-muted vc-em-mono">
-                    {ev.all_day
-                      ? "All day"
-                      : `${formatShortTime(ev.start_utc, tz)} - ${formatShortTime(ev.end_utc, tz)}`}
-                    {ev.location ? ` · ${ev.location}` : ""}
+            {events.map((ev) => {
+              const stateCls =
+                ev.status === "cancelled"
+                  ? "cancelled"
+                  : ev.rsvp_status === "declined"
+                    ? "declined"
+                    : ev.rsvp_status === "needs_action"
+                      ? "pending"
+                      : ev.rsvp_status === "tentative" || ev.status === "tentative"
+                        ? "tentative"
+                        : "";
+              return (
+                <div
+                  key={`${ev.id}-${ev.start_utc}`}
+                  className={`vc-em-agenda-item${stateCls ? ` ${stateCls}` : ""}`}
+                  style={{ cursor: onEventClick ? "pointer" : "default" }}
+                  onClick={onEventClick ? () => onEventClick(ev) : undefined}
+                >
+                  <div>
+                    <div
+                      style={{
+                        fontWeight: 550,
+                        textDecoration: stateCls === "cancelled" || stateCls === "declined" ? "line-through" : undefined,
+                      }}
+                    >
+                      {ev.title}
+                    </div>
+                    <div className="vc-em-muted vc-em-mono">
+                      {ev.all_day
+                        ? "All day"
+                        : `${formatShortTime(ev.start_utc, tz)} - ${formatShortTime(ev.end_utc, tz)}`}
+                      {ev.location ? ` · ${ev.location}` : ""}
+                      {stateCls === "cancelled"
+                        ? " · Cancelled"
+                        : stateCls === "pending"
+                          ? " · Pending"
+                          : stateCls === "tentative"
+                            ? " · Maybe"
+                            : stateCls === "declined"
+                              ? " · Declined"
+                              : ""}
+                    </div>
                   </div>
+                  {ev.meeting_url && stateCls !== "cancelled" && (
+                    <a
+                      className="vc-em-btn"
+                      href={ev.meeting_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      Join
+                    </a>
+                  )}
                 </div>
-                {ev.meeting_url && (
-                  <a
-                    className="vc-em-btn"
-                    href={ev.meeting_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    Join
-                  </a>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
