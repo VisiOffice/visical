@@ -17,10 +17,10 @@ import (
 var coreWASM []byte
 
 const (
-	wireMagic           uint32 = 0x5643414C // "VCAL"
-	wireVersion         uint32 = 1
-	statusOK            uint32 = 0
-	statusInvalidInput  uint32 = 1
+	wireMagic            uint32 = 0x5643414C // "VCAL"
+	wireVersion          uint32 = 1
+	statusOK             uint32 = 0
+	statusInvalidInput   uint32 = 1
 	statusOutputTooSmall uint32 = 2
 )
 

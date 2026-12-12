@@ -8,11 +8,11 @@ import (
 )
 
 var (
-	ErrOAuthCodeReused    = errors.New("oauth authorization code already used")
-	ErrOAuthCodeExpired   = errors.New("oauth authorization code expired")
-	ErrOAuthTokenRevoked  = errors.New("oauth token revoked")
-	ErrOAuthTokenExpired  = errors.New("oauth token expired")
-	ErrOAuthRefreshReplay = errors.New("oauth refresh token replay detected")
+	ErrOAuthCodeReused     = errors.New("oauth authorization code already used")
+	ErrOAuthCodeExpired    = errors.New("oauth authorization code expired")
+	ErrOAuthTokenRevoked   = errors.New("oauth token revoked")
+	ErrOAuthTokenExpired   = errors.New("oauth token expired")
+	ErrOAuthRefreshReplay  = errors.New("oauth refresh token replay detected")
 	ErrOAuthClientMismatch = errors.New("oauth client mismatch")
 )
 

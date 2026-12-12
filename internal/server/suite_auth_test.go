@@ -34,13 +34,13 @@ func TestSuiteSSOCheckHappyPathAndLoginRequiredNoLoop(t *testing.T) {
 	defer eng.Close(ctx)
 
 	var (
-		mu             sync.Mutex
-		suiteSignedIn  bool
-		lastAuthQuery  url.Values
-		fix            *fixture.Issuer
-		issuer         *httptest.Server
-		appServer      *httptest.Server
-		srv            *server.Server
+		mu            sync.Mutex
+		suiteSignedIn bool
+		lastAuthQuery url.Values
+		fix           *fixture.Issuer
+		issuer        *httptest.Server
+		appServer     *httptest.Server
+		srv           *server.Server
 	)
 
 	issuer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

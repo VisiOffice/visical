@@ -416,8 +416,8 @@ func TestRoutingFormsWorkflowsAndTwilioSMS(t *testing.T) {
 	// 4. Book a meeting 3 hours in the future (13:00 UTC on Wed 2026-06-10) -> triggers booking_created email + signed webhook immediately, schedules before_start & after_end.
 	start1 := getNow().Add(3 * time.Hour).Unix()
 	code, booking1 := doJSON(http.MethodPost, "/api/v1/public/events/alice/enterprise-demo/bookings", map[string]any{
-		"owner_slug": "alice",
-		"event_slug": "enterprise-demo",
+		"owner_slug":       "alice",
+		"event_slug":       "enterprise-demo",
 		"start_utc":        start1,
 		"invitee_name":     "Elena Prospect",
 		"invitee_email":    "elena@prospect.io",
@@ -500,8 +500,8 @@ func TestRoutingFormsWorkflowsAndTwilioSMS(t *testing.T) {
 	// 5. Book meeting #2 (next day 14:00 UTC) and immediately cancel -> cancels pending before_start/after_end runs & fires booking_cancelled SMS to host!
 	start2 := time.Date(2026, 6, 11, 14, 0, 0, 0, time.UTC).Unix()
 	code, booking2 := doJSON(http.MethodPost, "/api/v1/public/events/alice/enterprise-demo/bookings", map[string]any{
-		"owner_slug": "alice",
-		"event_slug": "enterprise-demo",
+		"owner_slug":       "alice",
+		"event_slug":       "enterprise-demo",
 		"start_utc":        start2,
 		"invitee_name":     "Frank Canceller",
 		"invitee_email":    "frank@prospect.io",

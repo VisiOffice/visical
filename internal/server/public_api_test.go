@@ -19,16 +19,16 @@ import (
 )
 
 type pubAPIEnv struct {
-	t      *testing.T
-	ctx    context.Context
-	st     store.Store
-	srv    *server.Server
-	ts     *httptest.Server
-	token  string
-	now    time.Time
-	nowMu  sync.Mutex
-	accID  string
-	etID   string
+	t     *testing.T
+	ctx   context.Context
+	st    store.Store
+	srv   *server.Server
+	ts    *httptest.Server
+	token string
+	now   time.Time
+	nowMu sync.Mutex
+	accID string
+	etID  string
 }
 
 func newPublicAPIEnv(t *testing.T, production bool) *pubAPIEnv {

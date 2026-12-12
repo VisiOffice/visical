@@ -271,7 +271,7 @@ func (s *SQLiteStore) GetCalendarEventByID(ctx context.Context, id string) (*Cal
 }
 
 // ListCalendarEventsInRange returns all single events overlapping [rangeStartUTC, rangeEndUTC)
-// PLUS all recurring master events (rrule != '') starting before rangeEndUTC so the caller can expand RRULEs.
+// PLUS all recurring master events (rrule != ”) starting before rangeEndUTC so the caller can expand RRULEs.
 func (s *SQLiteStore) ListCalendarEventsInRange(ctx context.Context, accountID, calendarID string, rangeStartUTC, rangeEndUTC int64) ([]CalendarEvent, error) {
 	query := `
 		SELECT ` + calEventCols + ` FROM calendar_events

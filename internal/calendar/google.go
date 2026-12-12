@@ -517,16 +517,16 @@ func (g *GoogleProvider) SyncEvents(ctx context.Context, accessToken, calendarID
 			NextPageToken string `json:"nextPageToken"`
 			NextSyncToken string `json:"nextSyncToken"`
 			Items         []struct {
-				ID               string `json:"id"`
-				ETag             string `json:"etag"`
-				Status           string `json:"status"`
-				Summary          string `json:"summary"`
-				Description      string `json:"description"`
-				Location         string `json:"location"`
-				Transparency     string `json:"transparency"`
-				HangoutLink      string `json:"hangoutLink"`
-				RecurringEventID string `json:"recurringEventId"`
-				Recurrence       []string `json:"recurrence"`
+				ID                string   `json:"id"`
+				ETag              string   `json:"etag"`
+				Status            string   `json:"status"`
+				Summary           string   `json:"summary"`
+				Description       string   `json:"description"`
+				Location          string   `json:"location"`
+				Transparency      string   `json:"transparency"`
+				HangoutLink       string   `json:"hangoutLink"`
+				RecurringEventID  string   `json:"recurringEventId"`
+				Recurrence        []string `json:"recurrence"`
 				OriginalStartTime *struct {
 					DateTime string `json:"dateTime"`
 					Date     string `json:"date"`

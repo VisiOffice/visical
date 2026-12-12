@@ -54,8 +54,10 @@ func NewMicrosoftProvider(cfg MicrosoftConfig) *MicrosoftProvider {
 	return &MicrosoftProvider{cfg: cfg}
 }
 
-func (m *MicrosoftProvider) Name() string     { return ProviderMicrosoft }
-func (m *MicrosoftProvider) Configured() bool { return m.cfg.ClientID != "" && m.cfg.ClientSecret != "" }
+func (m *MicrosoftProvider) Name() string { return ProviderMicrosoft }
+func (m *MicrosoftProvider) Configured() bool {
+	return m.cfg.ClientID != "" && m.cfg.ClientSecret != ""
+}
 
 func (m *MicrosoftProvider) AuthURL(state, redirectURI string) string {
 	v := url.Values{

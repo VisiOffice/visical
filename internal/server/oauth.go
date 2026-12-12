@@ -23,12 +23,12 @@ import (
 )
 
 const (
-	oauthAuthCodeTTLSec     = 60              // 60 seconds, single-use
-	oauthAccessTokenTTLSec  = 3600            // 1 hour
-	oauthRefreshTokenTTLSec = 90 * 24 * 3600  // 90 days sliding
-	oauthRefreshGraceSec    = 10              // 10-second concurrent refresh grace window
+	oauthAuthCodeTTLSec     = 60             // 60 seconds, single-use
+	oauthAccessTokenTTLSec  = 3600           // 1 hour
+	oauthRefreshTokenTTLSec = 90 * 24 * 3600 // 90 days sliding
+	oauthRefreshGraceSec    = 10             // 10-second concurrent refresh grace window
 	oauthCSRFCookieName     = "visical_oauth_csrf"
-	oauthDefaultRateMax     = 60              // requests per window per client
+	oauthDefaultRateMax     = 60 // requests per window per client
 	oauthDefaultRateWindow  = time.Minute
 )
 
@@ -380,17 +380,17 @@ func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 	issuer := s.oauthIssuer()
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                     issuer,
-		"authorization_endpoint":                     issuer + "/oauth/authorize",
-		"token_endpoint":                             issuer + "/oauth/token",
-		"revocation_endpoint":                        issuer + "/oauth/revoke",
-		"registration_endpoint":                      issuer + "/oauth/register",
-		"response_types_supported":                   []string{"code"},
-		"grant_types_supported":                      []string{"authorization_code", "refresh_token"},
-		"token_endpoint_auth_methods_supported":      []string{"client_secret_basic", "none"},
-		"revocation_endpoint_auth_methods_supported": []string{"client_secret_basic", "none"},
-		"code_challenge_methods_supported":           []string{"S256"},
-		"scopes_supported":                           store.AllOAuthScopes(),
+		"issuer":                                         issuer,
+		"authorization_endpoint":                         issuer + "/oauth/authorize",
+		"token_endpoint":                                 issuer + "/oauth/token",
+		"revocation_endpoint":                            issuer + "/oauth/revoke",
+		"registration_endpoint":                          issuer + "/oauth/register",
+		"response_types_supported":                       []string{"code"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+		"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "none"},
+		"revocation_endpoint_auth_methods_supported":     []string{"client_secret_basic", "none"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"scopes_supported":                               store.AllOAuthScopes(),
 		"authorization_response_iss_parameter_supported": true,
 	})
 }
