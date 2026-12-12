@@ -95,7 +95,7 @@ func runServe(args []string) {
 	sesSessionToken := fs.String("ses-session-token", os.Getenv("AWS_SESSION_TOKEN"), "Optional AWS STS session token")
 	production := fs.Bool("production", os.Getenv("VISICAL_PRODUCTION") == "1", "Enable production cookie/HTTPS rules")
 	mailURL := fs.String("mail-url", os.Getenv("VISICAL_MAIL_URL"), "Optional VisiMail base URL for sending iTIP invite replies")
-	mailSecret := fs.String("mail-secret", os.Getenv("VISICAL_MAIL_SECRET"), "Optional Bearer token for VisiMail invite-reply hook")
+	mailSecret := fs.String("mail-secret", os.Getenv("VISICAL_MAIL_SECRET"), "Shared secret for the VisiMail invite-reply hook (VisiMail's VMAIL_VISICAL_SECRET); the hook is off without it")
 	_ = fs.Parse(args)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

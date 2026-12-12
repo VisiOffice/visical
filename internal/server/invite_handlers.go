@@ -479,7 +479,10 @@ func isEmailInviteEvent(ev *store.CalendarEvent, acc *store.Account) bool {
 // when a user answers an email invite directly inside VisiCal.
 func (s *Server) sendMailInviteReply(ctx context.Context, acc *store.Account, uid, recurrenceID, status string) bool {
 	base := strings.TrimRight(strings.TrimSpace(s.cfg.MailURL), "/")
-	if base == "" || uid == "" {
+	secret := strings.TrimSpace(s.cfg.MailSecret)
+	// Mail trusts the person named in X-Visi-Issuer/Subject only with the
+	// shared secret, so never call without it.
+	if base == "" || secret == "" || uid == "" {
 		return false
 	}
 	payload, err := json.Marshal(map[string]string{
@@ -498,9 +501,7 @@ func (s *Server) sendMailInviteReply(ctx context.Context, acc *store.Account, ui
 		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if sec := strings.TrimSpace(s.cfg.MailSecret); sec != "" {
-		req.Header.Set("Authorization", "Bearer "+sec)
-	}
+	req.Header.Set("Authorization", "Bearer "+secret)
 	if acc != nil {
 		if acc.Issuer != "" {
 			req.Header.Set("X-Visi-Issuer", acc.Issuer)

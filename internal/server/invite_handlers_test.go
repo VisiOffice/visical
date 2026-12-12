@@ -430,6 +430,27 @@ func TestEventRSVPReplyHookToVisiMail(t *testing.T) {
 	if rsvpUnconf["organizer_notified"] != false || rsvpUnconf["notice"] != wantNotice {
 		t.Fatalf("expected organizer_notified=false and notice %q, got %+v", wantNotice, rsvpUnconf)
 	}
+
+	// 4. Mail URL set but no shared secret -> Mail is never called.
+	mu.Lock()
+	before := len(calls)
+	mu.Unlock()
+	ts3, client3, stop3 := newServer(fakeMail.URL, "")
+	defer stop3()
+	resp, saveOut3 := doJSON(t, client3, "POST", ts3.URL+"/api/v1/invites", map[string]any{"ics": ics}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save invite 3 failed: %d", resp.StatusCode)
+	}
+	resp, rsvpNoSecret := doJSON(t, client3, "POST", ts3.URL+"/api/v1/events/"+saveOut3["event_id"].(string)+"/rsvp", map[string]any{"status": "accepted"}, nil)
+	if resp.StatusCode != http.StatusOK || rsvpNoSecret["organizer_notified"] != false {
+		t.Fatalf("no secret: expected 200 and organizer_notified=false, got %d %+v", resp.StatusCode, rsvpNoSecret)
+	}
+	mu.Lock()
+	after := len(calls)
+	mu.Unlock()
+	if after != before {
+		t.Fatalf("Mail was called without the shared secret (%d -> %d calls)", before, after)
+	}
 }
 
 func TestSaveInviteOAuthScopeEnforcement(t *testing.T) {

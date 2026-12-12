@@ -474,12 +474,12 @@ Response (`200 OK`):
 
 #### VisiCal → VisiMail reply hook (when answered in VisiCal)
 
-VisiCal never sends iTIP reply email itself. When a user answers a native email-invite event inside VisiCal (`POST /api/v1/events/{id}/rsvp`), VisiCal saves the answer locally and — when `VISICAL_MAIL_URL` is configured — calls VisiMail to send the iTIP `METHOD:REPLY` from the user's mailbox:
+VisiCal never sends iTIP reply email itself. When a user answers a native email-invite event inside VisiCal (`POST /api/v1/events/{id}/rsvp`), VisiCal saves the answer locally and — when both `VISICAL_MAIL_URL` and `VISICAL_MAIL_SECRET` are configured — calls VisiMail to send the iTIP `METHOD:REPLY` from the user's mailbox:
 
 - **Endpoint called by VisiCal:** `POST {VISICAL_MAIL_URL}/api/calendar/invite-reply`
 - **Headers:**
   - `Content-Type: application/json`
-  - `Authorization: Bearer <VISICAL_MAIL_SECRET>` (sent when `VISICAL_MAIL_SECRET` is configured)
+  - `Authorization: Bearer <VISICAL_MAIL_SECRET>` (required: the same value as VisiMail's `VMAIL_VISICAL_SECRET`, at least 32 characters. VisiMail trusts the issuer and subject below only with it, and only for its own issuer and existing members. Without the secret VisiCal never calls.)
   - `X-Visi-Issuer`: the signed-in account's OIDC issuer (e.g. `https://accounts.visioffice.app`)
   - `X-Visi-Subject`: the signed-in account's OIDC `sub`
   - `X-Visi-Email`: the signed-in account's email address
@@ -492,7 +492,7 @@ VisiCal never sends iTIP reply email itself. When a user answers a native email-
 }
 ```
 - **Expected VisiMail response:** any `2xx` HTTP status means VisiMail accepted and sent the organizer reply (`organizer_notified: true`).
-- **Failure / unconfigured fallback:** If `VISICAL_MAIL_URL` is unset or VisiMail returns a non-`2xx` / network error, VisiCal still saves the RSVP and returns `organizer_notified: false` with `notice: "Saved. The organizer wasn't told; answer from the email in VisiMail."` so the UI displays that message.
+- **Failure / unconfigured fallback:** If `VISICAL_MAIL_URL` or `VISICAL_MAIL_SECRET` is unset, or VisiMail returns a non-`2xx` / network error, VisiCal still saves the RSVP and returns `organizer_notified: false` with `notice: "Saved. The organizer wasn't told; answer from the email in VisiMail."` so the UI displays that message.
 
 ---
 
