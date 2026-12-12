@@ -301,12 +301,21 @@ export function App() {
   return <HostApp />;
 }
 
+function isTopLevelWindow(): boolean {
+  try {
+    return window.self === window.top;
+  } catch {
+    return false;
+  }
+}
+
 function HostApp() {
   const [authStatus, setAuthStatus] = useState<{
     mode: string;
     needs_setup: boolean;
     signed_in: boolean;
     turnstile_site_key?: string;
+    sso_check_url?: string;
     account?: Account;
   } | null>(null);
 
@@ -426,6 +435,17 @@ function HostApp() {
   async function refreshAll() {
     try {
       const status = await apiFetch<NonNullable<typeof authStatus>>("/api/v1/auth/status");
+      if (
+        !status.signed_in &&
+        status.sso_check_url &&
+        isTopLevelWindow() &&
+        window.location.pathname !== "/auth/reset"
+      ) {
+        const ret = window.location.pathname + window.location.search;
+        const sep = status.sso_check_url.includes("?") ? "&" : "?";
+        window.location.replace(`${status.sso_check_url}${sep}return=${encodeURIComponent(ret)}`);
+        return;
+      }
       setAuthStatus(status);
       if (!status.signed_in) return;
       const nextParam = new URLSearchParams(window.location.search).get("next");
@@ -932,10 +952,17 @@ function HostApp() {
                     setAccountMenuOpen(false);
                     if (authStatus.mode === "oidc") {
                       await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+                      await refreshAll();
                     } else {
-                      await apiFetch("/api/v1/auth/logout", { method: "POST" });
+                      const res = await apiFetch<{ ok: boolean; signout_url?: string }>("/api/v1/auth/logout", {
+                        method: "POST",
+                      });
+                      if (res.signout_url && isTopLevelWindow()) {
+                        window.location.assign(res.signout_url);
+                        return;
+                      }
+                      await refreshAll();
                     }
-                    await refreshAll();
                   }}
                 >
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">

@@ -31,6 +31,30 @@ interface AuthScreenProps {
 
 type TrustedView = "login" | "mfa" | "register" | "forgot" | "reset" | "unverified";
 
+function isTopLevelWindow(): boolean {
+  try {
+    return window.self === window.top;
+  } catch {
+    return false;
+  }
+}
+
+function computePostAuthNext(): string {
+  const params = new URLSearchParams(window.location.search);
+  const nextParam = params.get("next");
+  if (nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") && !nextParam.includes("\\")) {
+    return nextParam;
+  }
+  if (window.location.pathname === "/auth/reset") {
+    return "/";
+  }
+  const path = window.location.pathname || "/";
+  const cleanParams = new URLSearchParams(window.location.search);
+  cleanParams.delete("confirmed");
+  const qs = cleanParams.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
 function TurnstileWidget({
   siteKey,
   onToken,
@@ -180,6 +204,7 @@ export function AuthScreen({
     setError(null);
     setInfo(null);
     setBusy(true);
+    let navigating = false;
     try {
       const resp = await fetch("/api/v1/auth/login", {
         method: "POST",
@@ -190,6 +215,7 @@ export function AuthScreen({
           password,
           turnstile_token: turnstileToken,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+          next: computePostAuthNext(),
         }),
       });
       const data = await resp.json().catch(() => ({}));
@@ -207,12 +233,17 @@ export function AuthScreen({
         setTurnstileReset((n) => n + 1);
         return;
       }
+      if (typeof data.handoff_url === "string" && data.handoff_url && isTopLevelWindow()) {
+        navigating = true;
+        window.location.assign(data.handoff_url);
+        return;
+      }
       await onAuthenticated();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign in failed");
       setTurnstileReset((n) => n + 1);
     } finally {
-      setBusy(false);
+      if (!navigating) setBusy(false);
     }
   }
 
@@ -220,19 +251,26 @@ export function AuthScreen({
     e.preventDefault();
     setError(null);
     setBusy(true);
+    let navigating = false;
     try {
-      await apiFetch("/api/v1/auth/mfa", {
+      const res = await apiFetch<{ handoff_url?: string }>("/api/v1/auth/mfa", {
         method: "POST",
         body: JSON.stringify({
           code: mfaCode,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+          next: computePostAuthNext(),
         }),
       });
+      if (res.handoff_url && isTopLevelWindow()) {
+        navigating = true;
+        window.location.assign(res.handoff_url);
+        return;
+      }
       await onAuthenticated();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid code");
     } finally {
-      setBusy(false);
+      if (!navigating) setBusy(false);
     }
   }
 

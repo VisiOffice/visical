@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -135,6 +136,38 @@ func (c *TrustedClient) Call(ctx context.Context, route string, body any, turnst
 		}
 	}
 	return reply
+}
+
+// Handoff mints a single-use suite session handoff URL via POST {issuer}/api/apps/auth/handoff
+// (HTTP Basic authenticated) and validates that the returned URL stays on the issuer's origin.
+func (c *TrustedClient) Handoff(ctx context.Context, sub, challenge, returnTo string) (string, error) {
+	if c == nil || c.Issuer == "" || c.ClientID == "" || c.ClientSecret == "" {
+		return "", ErrTrustedAuthDisabled
+	}
+	reply := c.Call(ctx, "handoff", map[string]string{
+		"sub":       sub,
+		"challenge": challenge,
+		"return_to": returnTo,
+	}, "")
+	if reply.Status != http.StatusOK {
+		return "", errors.New("suite handoff rejected by issuer")
+	}
+	var out struct {
+		URL       string `json:"url"`
+		ExpiresIn int    `json:"expires_in"`
+	}
+	if err := json.Unmarshal(reply.Raw, &out); err != nil || strings.TrimSpace(out.URL) == "" {
+		return "", errors.New("suite handoff returned invalid payload")
+	}
+	issURL, err := url.Parse(c.Issuer)
+	if err != nil || issURL.Scheme == "" || issURL.Host == "" {
+		return "", errors.New("invalid issuer url")
+	}
+	targetURL, err := url.Parse(out.URL)
+	if err != nil || targetURL.User != nil || targetURL.Scheme != issURL.Scheme || !strings.EqualFold(targetURL.Host, issURL.Host) {
+		return "", errors.New("suite handoff url is not on issuer origin")
+	}
+	return out.URL, nil
 }
 
 var ErrTrustedAuthDisabled = errors.New("trusted headless auth is not enabled")

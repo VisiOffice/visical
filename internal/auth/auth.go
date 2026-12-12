@@ -110,6 +110,7 @@ type Manager struct {
 	cfg     Config
 	oidc    *webauth.Auth
 	trusted *TrustedClient
+	suite   *suiteSSO
 }
 
 func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, error) {
@@ -124,6 +125,7 @@ func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, erro
 			ClientSecret: cfg.OIDCClientSecret,
 			HTTPClient:   cfg.TrustedHTTPClient,
 		}
+		m.suite = newSuiteSSO(cfg)
 		return m, nil
 	}
 	if cfg.OIDCIssuer != "" {
@@ -169,6 +171,15 @@ func (m *Manager) Trusted() *TrustedClient { return m.trusted }
 func (m *Manager) TurnstileSiteKey() string { return m.cfg.TurnstileSiteKey }
 
 func (m *Manager) Issuer() string { return strings.TrimRight(m.cfg.OIDCIssuer, "/") }
+
+func (m *Manager) ClientID() string { return m.cfg.OIDCClientID }
+
+func (m *Manager) CallbackURL() string {
+	if m.oidc != nil {
+		return m.oidc.Callback()
+	}
+	return strings.TrimRight(m.cfg.PublicOrigin, "/") + webauth.CallbackPath
+}
 
 func (m *Manager) sessionCookieName() string {
 	if m.cfg.Production {
@@ -412,6 +423,9 @@ func (m *Manager) nowUnix() int64 {
 // SetNowFunc overrides the clock used for token/session expiry checks (for tests).
 func (m *Manager) SetNowFunc(fn func() time.Time) {
 	m.cfg.Now = fn
+	if m.suite != nil {
+		m.suite.now = fn
+	}
 }
 
 // AuthenticateBrowser authenticates ONLY a browser session cookie (OIDC webauth
