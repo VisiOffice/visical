@@ -47,6 +47,9 @@ var migration0010 string
 //go:embed migrations/0011_invite_sequence.sql
 var migration0011 string
 
+//go:embed migrations/0012_session_sid.sql
+var migration0012 string
+
 type SQLiteStore struct {
 	db      *sql.DB
 	dialect sqlDialect
@@ -207,6 +210,18 @@ func (s *SQLiteStore) migrate(ctx context.Context) error {
 			return err
 		}
 		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (11, ?)`, NowUnix()); err != nil {
+			return err
+		}
+	}
+	var v12 int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = 12`).Scan(&v12); err != nil {
+		return err
+	}
+	if v12 == 0 {
+		if _, err := s.db.ExecContext(ctx, migration0012); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (12, ?)`, NowUnix()); err != nil {
 			return err
 		}
 	}
@@ -420,19 +435,31 @@ func (s *SQLiteStore) CreateSession(ctx context.Context, sess *Session) error {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.exec(ctx, `INSERT INTO sessions(id, account_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`,
-		sess.ID, sess.AccountID, sess.TokenHash, sess.ExpiresAt, sess.CreatedAt)
+	_, err := s.exec(ctx, `INSERT INTO sessions(id, account_id, token_hash, sid, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		sess.ID, sess.AccountID, sess.TokenHash, sess.SID, sess.ExpiresAt, sess.CreatedAt)
 	return err
 }
 
 func (s *SQLiteStore) GetSessionByTokenHash(ctx context.Context, hash string) (*Session, error) {
 	var sess Session
-	err := s.queryRow(ctx, `SELECT id, account_id, token_hash, expires_at, created_at FROM sessions WHERE token_hash = ?`, hash).
-		Scan(&sess.ID, &sess.AccountID, &sess.TokenHash, &sess.ExpiresAt, &sess.CreatedAt)
+	err := s.queryRow(ctx, `SELECT id, account_id, token_hash, sid, expires_at, created_at FROM sessions WHERE token_hash = ?`, hash).
+		Scan(&sess.ID, &sess.AccountID, &sess.TokenHash, &sess.SID, &sess.ExpiresAt, &sess.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return &sess, err
+}
+
+func (s *SQLiteStore) UpdateSessionSIDByTokenHash(ctx context.Context, hash, sid string) error {
+	if hash == "" || sid == "" {
+		return nil
+	}
+	if s.dialect == dialectSQLite {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+	}
+	_, err := s.exec(ctx, `UPDATE sessions SET sid = ? WHERE token_hash = ?`, sid, hash)
+	return err
 }
 
 func (s *SQLiteStore) DeleteSessionByTokenHash(ctx context.Context, hash string) error {

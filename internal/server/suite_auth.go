@@ -1,11 +1,13 @@
 package server
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/VisiOffice/visical/internal/auth"
 	"github.com/VisiOffice/webauth"
 )
 
@@ -24,6 +26,9 @@ func safeSuiteReturn(raw string) string {
 }
 
 func (s *Server) registerSuiteAuthRoutes() {
+	if s.auth.Mode() == "trusted" || s.auth.Mode() == "oidc" {
+		s.mux.HandleFunc("POST "+auth.BackchannelLogoutPath, s.handleBackchannelLogout)
+	}
 	if s.auth.Mode() != "trusted" {
 		return
 	}
@@ -50,7 +55,7 @@ func (s *Server) suiteHandoffStartURL(next string) string {
 }
 
 func (s *Server) suiteSignoutURL() string {
-	if s.auth.Mode() != "trusted" {
+	if s.auth.Mode() != "trusted" && s.auth.Mode() != "oidc" {
 		return ""
 	}
 	issuer := s.auth.SuiteIssuer()
@@ -122,7 +127,7 @@ func (s *Server) handleSuiteSSOCallback(w http.ResponseWriter, r *http.Request) 
 	}
 	s.auth.ClearMFACookie(w)
 	s.auth.ClearSSOCheckedCookie(w)
-	if err := s.auth.IssueLocalSession(r.Context(), w, acc.ID); err != nil {
+	if err := s.auth.IssueLocalSessionWithSID(r.Context(), w, acc.ID, res.SID); err != nil {
 		log.Printf("visical: suite sso session issue failed: %v", err)
 		s.auth.SetSSOCheckedCookie(w)
 		http.Redirect(w, r, returnPath, http.StatusSeeOther)
@@ -149,11 +154,48 @@ func (s *Server) handleSuiteHandoff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	finalReturnTo := s.cfg.AppURL + nextPath
-	finishURL, err := s.auth.Trusted().Handoff(r.Context(), p.Account.Subject, challenge, finalReturnTo)
+	finishURL, sid, err := s.auth.Trusted().Handoff(r.Context(), p.Account.Subject, challenge, finalReturnTo)
 	if err != nil {
 		log.Printf("visical: suite handoff mint failed (continuing into app): %v", err)
 		http.Redirect(w, r, nextPath, http.StatusSeeOther)
 		return
 	}
+	if sid != "" {
+		_ = s.auth.AttachSessionSID(r.Context(), r, sid)
+	}
 	http.Redirect(w, r, finishURL, http.StatusSeeOther)
+}
+
+// handleBackchannelLogout implements OpenID Connect Back-Channel Logout 1.0
+// (POST /auth/backchannel-logout). Requires no cookie and no CSRF token; the
+// signed logout_token JWT is the credential.
+func (s *Server) handleBackchannelLogout(w http.ResponseWriter, r *http.Request) {
+	webauth.NoStore(w)
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid form body")
+		return
+	}
+	rawToken := strings.TrimSpace(r.PostFormValue("logout_token"))
+	if rawToken == "" {
+		writeErr(w, http.StatusBadRequest, "missing logout_token")
+		return
+	}
+	claims, err := s.auth.VerifyLogoutToken(r.Context(), rawToken)
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalidLogoutToken) {
+			log.Printf("visical: backchannel logout rejected: %v", err)
+			writeErr(w, http.StatusBadRequest, "invalid logout_token")
+			return
+		}
+		log.Printf("visical: backchannel logout verification unavailable: %v", err)
+		writeErr(w, http.StatusServiceUnavailable, "backchannel logout temporarily unavailable")
+		return
+	}
+	if err := s.auth.RevokeBackchannelLogout(r.Context(), claims); err != nil {
+		log.Printf("visical: backchannel logout revoke failed: %v", err)
+		writeErr(w, http.StatusInternalServerError, "could not end session")
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }

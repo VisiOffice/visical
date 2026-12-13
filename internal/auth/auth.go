@@ -138,6 +138,7 @@ func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, erro
 			CookiePrefix: "visical",
 			SessionTTL:   cfg.SessionTTL,
 			Sessions:     st.WebSessions(),
+			ValidCache:   -1, // disable in-memory positive cache so back-channel logout takes effect immediately
 			HTTPClient:   cfg.OIDCHTTPClient,
 			Now:          cfg.Now,
 		}, webauth.Hooks{})
@@ -145,6 +146,9 @@ func NewManager(ctx context.Context, st store.Store, cfg Config) (*Manager, erro
 			return nil, err
 		}
 		m.oidc = wa
+		if cfg.OIDCClientID != "" {
+			m.suite = newSuiteSSO(cfg)
+		}
 	}
 	return m, nil
 }
@@ -330,6 +334,10 @@ func CheckPassword(hash, pw string) bool {
 }
 
 func (m *Manager) IssueLocalSession(ctx context.Context, w http.ResponseWriter, accountID string) error {
+	return m.IssueLocalSessionWithSID(ctx, w, accountID, "")
+}
+
+func (m *Manager) IssueLocalSessionWithSID(ctx context.Context, w http.ResponseWriter, accountID, sid string) error {
 	raw := store.NewSecretToken()
 	now := store.NowUnix()
 	ttl := m.cfg.SessionTTL
@@ -339,6 +347,7 @@ func (m *Manager) IssueLocalSession(ctx context.Context, w http.ResponseWriter, 
 	sess := &store.Session{
 		AccountID: accountID,
 		TokenHash: HashToken(raw),
+		SID:       strings.TrimSpace(sid),
 		ExpiresAt: now + int64(ttl.Seconds()),
 		CreatedAt: now,
 	}
@@ -355,6 +364,19 @@ func (m *Manager) IssueLocalSession(ctx context.Context, w http.ResponseWriter, 
 		MaxAge:   int(ttl.Seconds()),
 	})
 	return nil
+}
+
+// AttachSessionSID associates an OIDC sid with the request's current local session cookie.
+func (m *Manager) AttachSessionSID(ctx context.Context, r *http.Request, sid string) error {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return nil
+	}
+	c, err := r.Cookie(m.sessionCookieName())
+	if err != nil || c.Value == "" {
+		return nil
+	}
+	return m.store.UpdateSessionSIDByTokenHash(ctx, HashToken(c.Value), sid)
 }
 
 func (m *Manager) ClearLocalSession(ctx context.Context, w http.ResponseWriter, r *http.Request) {

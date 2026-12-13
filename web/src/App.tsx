@@ -950,19 +950,14 @@ function HostApp() {
                   role="menuitem"
                   onClick={async () => {
                     setAccountMenuOpen(false);
-                    if (authStatus.mode === "oidc") {
-                      await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-                      await refreshAll();
-                    } else {
-                      const res = await apiFetch<{ ok: boolean; signout_url?: string }>("/api/v1/auth/logout", {
-                        method: "POST",
-                      });
-                      if (res.signout_url && isTopLevelWindow()) {
-                        window.location.assign(res.signout_url);
-                        return;
-                      }
-                      await refreshAll();
+                    const res = await apiFetch<{ ok: boolean; signout_url?: string }>("/api/v1/auth/logout", {
+                      method: "POST",
+                    });
+                    if (res.signout_url && isTopLevelWindow()) {
+                      window.location.assign(res.signout_url);
+                      return;
                     }
+                    await refreshAll();
                   }}
                 >
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
