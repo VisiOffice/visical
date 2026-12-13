@@ -418,6 +418,7 @@ type Session struct {
 	ID        string
 	AccountID string
 	TokenHash string
+	SID       string
 	ExpiresAt int64
 	CreatedAt int64
 }
@@ -526,8 +527,11 @@ type Store interface {
 
 	CreateSession(ctx context.Context, s *Session) error
 	GetSessionByTokenHash(ctx context.Context, hash string) (*Session, error)
+	UpdateSessionSIDByTokenHash(ctx context.Context, hash, sid string) error
 	DeleteSessionByTokenHash(ctx context.Context, hash string) error
 	DeleteSessionsByAccount(ctx context.Context, accountID string) (int64, error)
+	DeleteSessionsBySID(ctx context.Context, issuer, subject, sid string) (int64, error)
+	DeleteSessionsByIssuerSubject(ctx context.Context, issuer, subject string) (int64, error)
 	WebSessions() WebSessionStore
 
 	// Resources

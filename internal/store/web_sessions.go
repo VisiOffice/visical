@@ -14,6 +14,7 @@ import (
 type WebSessionStore interface {
 	webauth.SessionStore
 	DeleteFor(ctx context.Context, issuer, subject string) (int64, error)
+	DeleteBySID(ctx context.Context, issuer, subject, sid string) (int64, error)
 	CountFor(ctx context.Context, issuer, subject string) (int, error)
 }
 
@@ -150,6 +151,31 @@ func (w *WebSessions) CountFor(ctx context.Context, issuer, subject string) (int
 	return n, err
 }
 
+// DeleteBySID ends every web_sessions row created from the given OIDC sid
+// (scoped to issuer and optionally subject).
+func (w *WebSessions) DeleteBySID(ctx context.Context, issuer, subject, sid string) (int64, error) {
+	if sid == "" {
+		return 0, nil
+	}
+	if w.s.dialect == dialectSQLite {
+		w.s.writeMu.Lock()
+		defer w.s.writeMu.Unlock()
+	}
+	var (
+		res sql.Result
+		err error
+	)
+	if subject != "" {
+		res, err = w.s.exec(ctx, `DELETE FROM web_sessions WHERE owner_issuer = ? AND owner_subject = ? AND sid = ?`, issuer, subject, sid)
+	} else {
+		res, err = w.s.exec(ctx, `DELETE FROM web_sessions WHERE owner_issuer = ? AND sid = ?`, issuer, sid)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // DeleteSessionsByAccount ends every local/headless session row for an account ("Sign out everywhere").
 func (s *SQLiteStore) DeleteSessionsByAccount(ctx context.Context, accountID string) (int64, error) {
 	if s.dialect == dialectSQLite {
@@ -157,6 +183,58 @@ func (s *SQLiteStore) DeleteSessionsByAccount(ctx context.Context, accountID str
 		defer s.writeMu.Unlock()
 	}
 	res, err := s.exec(ctx, `DELETE FROM sessions WHERE account_id = ?`, accountID)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// DeleteSessionsBySID ends every session row created from the given OIDC sid
+// (scoped to issuer and optionally subject).
+func (s *SQLiteStore) DeleteSessionsBySID(ctx context.Context, issuer, subject, sid string) (int64, error) {
+	if sid == "" {
+		return 0, nil
+	}
+	if s.dialect == dialectSQLite {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+	}
+	var (
+		res sql.Result
+		err error
+	)
+	if subject != "" {
+		res, err = s.exec(ctx, `
+			DELETE FROM sessions
+			WHERE sid = ?
+			  AND account_id IN (SELECT id FROM accounts WHERE issuer = ? AND subject = ?)`,
+			sid, issuer, subject)
+	} else {
+		res, err = s.exec(ctx, `
+			DELETE FROM sessions
+			WHERE sid = ?
+			  AND account_id IN (SELECT id FROM accounts WHERE issuer = ?)`,
+			sid, issuer)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// DeleteSessionsByIssuerSubject ends every session row belonging to (issuer, subject).
+func (s *SQLiteStore) DeleteSessionsByIssuerSubject(ctx context.Context, issuer, subject string) (int64, error) {
+	if issuer == "" || subject == "" {
+		return 0, nil
+	}
+	if s.dialect == dialectSQLite {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+	}
+	res, err := s.exec(ctx, `
+		DELETE FROM sessions
+		WHERE account_id IN (SELECT id FROM accounts WHERE issuer = ? AND subject = ?)`,
+		issuer, subject)
 	if err != nil {
 		return 0, err
 	}

@@ -38,6 +38,7 @@ var (
 type SuiteCheckResult struct {
 	ReturnPath string
 	Issuer     string
+	SID        string
 	Identity   *TrustedIdentity // non-nil when the user is signed in on the suite issuer
 	Error      string           // e.g. "login_required" when the issuer has no session
 }
@@ -52,8 +53,10 @@ type ssoTransaction struct {
 
 type discoveredOIDC struct {
 	issuer   string
+	jwksURI  string
 	oauth    oauth2.Config
 	verifier *oidc.IDTokenVerifier
+	keySet   *oidc.RemoteKeySet
 }
 
 type suiteSSO struct {
@@ -69,6 +72,9 @@ type suiteSSO struct {
 
 	mu      sync.Mutex
 	pending map[string]*ssoTransaction
+
+	jtiMu   sync.Mutex
+	seenJTI map[string]time.Time
 }
 
 func newSuiteSSO(cfg Config) *suiteSSO {
@@ -92,6 +98,7 @@ func newSuiteSSO(cfg Config) *suiteSSO {
 		httpClient:   hc,
 		now:          now,
 		pending:      make(map[string]*ssoTransaction),
+		seenJTI:      make(map[string]time.Time),
 	}
 }
 
@@ -125,6 +132,7 @@ func (s *suiteSSO) ensureDiscovered(ctx context.Context) (*discoveredOIDC, error
 	}
 	var meta struct {
 		Issuer  string   `json:"issuer"`
+		JWKSURI string   `json:"jwks_uri"`
 		Methods []string `json:"code_challenge_methods_supported"`
 		Auth    []string `json:"token_endpoint_auth_methods_supported"`
 	}
@@ -147,8 +155,13 @@ func (s *suiteSSO) ensureDiscovered(ctx context.Context) (*discoveredOIDC, error
 	if issuer == "" {
 		issuer = s.issuer
 	}
+	jwksURI := strings.TrimSpace(meta.JWKSURI)
+	if jwksURI == "" {
+		jwksURI = issuer + "/oidc/jwks"
+	}
 	d := &discoveredOIDC{
-		issuer: issuer,
+		issuer:  issuer,
+		jwksURI: jwksURI,
 		oauth: oauth2.Config{
 			ClientID:     s.clientID,
 			ClientSecret: s.clientSecret,
@@ -160,6 +173,7 @@ func (s *suiteSSO) ensureDiscovered(ctx context.Context) (*discoveredOIDC, error
 			ClientID: s.clientID,
 			Now:      s.currentNow,
 		}),
+		keySet: oidc.NewRemoteKeySet(jwksCtx, jwksURI),
 	}
 
 	s.discMu.Lock()
@@ -186,6 +200,36 @@ func (s *suiteSSO) sweepLocked(now time.Time) {
 			delete(s.pending, k)
 		}
 	}
+}
+
+// markJTISeen records jti until expiresAt and returns false if it was already seen.
+func (s *suiteSSO) markJTISeen(jti string, now, expiresAt time.Time) bool {
+	s.jtiMu.Lock()
+	defer s.jtiMu.Unlock()
+	for k, exp := range s.seenJTI {
+		if !now.Before(exp) {
+			delete(s.seenJTI, k)
+		}
+	}
+	if exp, exists := s.seenJTI[jti]; exists && now.Before(exp) {
+		return false
+	}
+	if len(s.seenJTI) >= logoutJTIMaxEntries {
+		// Evict the earliest-expiring entry if cache is saturated.
+		var oldestKey string
+		var oldestExp time.Time
+		for k, exp := range s.seenJTI {
+			if oldestKey == "" || exp.Before(oldestExp) {
+				oldestKey = k
+				oldestExp = exp
+			}
+		}
+		if oldestKey != "" {
+			delete(s.seenJTI, oldestKey)
+		}
+	}
+	s.seenJTI[jti] = expiresAt
+	return true
 }
 
 func (m *Manager) ssoCheckedCookieName() string {
@@ -428,6 +472,7 @@ func (m *Manager) FinishSuiteCheck(ctx context.Context, w http.ResponseWriter, r
 
 	var claims struct {
 		Subject       string          `json:"sub"`
+		SID           string          `json:"sid"`
 		Email         string          `json:"email"`
 		EmailVerified json.RawMessage `json:"email_verified"`
 		Name          string          `json:"name"`
@@ -446,6 +491,7 @@ func (m *Manager) FinishSuiteCheck(ctx context.Context, w http.ResponseWriter, r
 	return &SuiteCheckResult{
 		ReturnPath: t.returnPath,
 		Issuer:     idt.Issuer,
+		SID:        strings.TrimSpace(claims.SID),
 		Identity: &TrustedIdentity{
 			Sub:   claims.Subject,
 			Email: claims.Email,
