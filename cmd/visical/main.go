@@ -94,6 +94,7 @@ func runServe(args []string) {
 	sesSecretKey := fs.String("ses-secret-key", envOr("VISICAL_SES_SECRET_ACCESS_KEY", os.Getenv("AWS_SECRET_ACCESS_KEY")), "AWS SES secret access key")
 	sesSessionToken := fs.String("ses-session-token", os.Getenv("AWS_SESSION_TOKEN"), "Optional AWS STS session token")
 	production := fs.Bool("production", os.Getenv("VISICAL_PRODUCTION") == "1", "Enable production cookie/HTTPS rules")
+	disableBackgroundJobs := fs.Bool("disable-background-jobs", os.Getenv("VISICAL_DISABLE_BACKGROUND_JOBS") == "1", "Disable periodic reminders, workflows, webhook retries, and calendar sync")
 	mailURL := fs.String("mail-url", os.Getenv("VISICAL_MAIL_URL"), "Optional VisiMail base URL for sending iTIP invite replies")
 	mailSecret := fs.String("mail-secret", os.Getenv("VISICAL_MAIL_SECRET"), "Shared secret for the VisiMail invite-reply hook (VisiMail's VMAIL_VISICAL_SECRET); the hook is off without it")
 	_ = fs.Parse(args)
@@ -223,24 +224,29 @@ func runServe(args []string) {
 	})
 
 	// Background workers: pre-meeting reminders & workflow runs (1m), calendar fallback reconciliation (5m).
-	go func() {
-		remTick := time.NewTicker(time.Minute)
-		calTick := time.NewTicker(5 * time.Minute)
-		defer remTick.Stop()
-		defer calTick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-remTick.C:
-				_, _ = notifySvc.SendDueReminders(ctx)
-				_, _ = srv.ProcessDueWorkflowRuns(ctx)
-				_, _ = srv.ProcessDueWebhookDeliveries(ctx)
-			case <-calTick.C:
-				_, _ = calSvc.ReconcileAll(ctx)
+	jobsLabel := "enabled"
+	if *disableBackgroundJobs {
+		jobsLabel = "disabled"
+	} else {
+		go func() {
+			remTick := time.NewTicker(time.Minute)
+			calTick := time.NewTicker(5 * time.Minute)
+			defer remTick.Stop()
+			defer calTick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-remTick.C:
+					_, _ = notifySvc.SendDueReminders(ctx)
+					_, _ = srv.ProcessDueWorkflowRuns(ctx)
+					_, _ = srv.ProcessDueWebhookDeliveries(ctx)
+				case <-calTick.C:
+					_, _ = calSvc.ReconcileAll(ctx)
+				}
 			}
-		}
-	}()
+		}()
+	}
 
 	httpSrv := &http.Server{
 		Addr:              *addr,
@@ -253,7 +259,7 @@ func runServe(args []string) {
 		dbLabel = "postgres"
 	}
 	go func() {
-		log.Printf("VisiCal listening on %s (public=%s, auth=%s, email=%s, db=%s)", *addr, *publicURL, authMgr.Mode(), notifySvc.SenderName(), dbLabel)
+		log.Printf("VisiCal listening on %s (public=%s, auth=%s, email=%s, db=%s, jobs=%s)", *addr, *publicURL, authMgr.Mode(), notifySvc.SenderName(), dbLabel, jobsLabel)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("listen: %v", err)
 		}

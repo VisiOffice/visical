@@ -48,3 +48,7 @@ pnpm --filter @visioffice/booking build
 pnpm --filter @visioffice/calendar build
 pnpm --filter @visical/web dev
 ```
+
+## Production Deployment
+
+See [docs/deploy.md](docs/deploy.md) for deploying the Go API container with [`deploy/production`](deploy/production) (`VISICAL_REMOTE`, `VISICAL_PROXY_TLS=0` behind a TLS-terminating proxy, dedicated Postgres setup, and safe pre-cut-over rehearsals).

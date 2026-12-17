@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Deploy the VisiCal Go API to visiapi (visihub-api, 5.78.104.194) behind kamal-proxy
-# at api.visical.app, using its own `visical` schema inside visigrid-production-db.
-# The React frontend deploys separately to Cloudflare Workers at cal.visioffice.app (`pnpm --filter @visical/web run deploy`), with app.visical.app redirecting to cal.visioffice.app.
+# Deploy the VisiCal Go API container to a Docker host behind kamal-proxy.
+# - Set VISICAL_REMOTE to an SSH alias for the target host (configured in ~/.ssh/config).
+# - Set VISICAL_PROXY_TLS=0 when a TLS-terminating proxy sits in front of kamal-proxy.
+# - Postgres is managed separately and supplied via DATABASE_URL.
+# - The React frontend deploys separately (`pnpm --filter @visical/web run deploy`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -10,13 +12,20 @@ PUBLIC_URL="${VISICAL_PUBLIC_URL:-https://visical.app}"
 APP_URL="${VISICAL_APP_URL:-https://cal.visioffice.app}"
 ALT_APP_URLS="${VISICAL_ALT_APP_URLS:-https://app.visical.app}"
 REMOTE_HOST="${VISICAL_REMOTE:-visiapi}"
+PROXY_TLS="${VISICAL_PROXY_TLS:-1}"
+SKIP_PUBLIC_HEALTHCHECK="${VISICAL_SKIP_PUBLIC_HEALTHCHECK:-0}"
+
+case "$PROXY_TLS" in
+  0|1) ;;
+  *) echo "VISICAL_PROXY_TLS must be 0 or 1 (got: $PROXY_TLS)" >&2; exit 1 ;;
+esac
 
 remote=(ssh -o ConnectTimeout=10)
 if [[ -r ~/.ssh/config ]]; then remote+=(-F "$HOME/.ssh/config"); fi
 remote+=("$REMOTE_HOST")
 
 if [[ -z "${DATABASE_URL:-}" ]]; then
-  echo "DATABASE_URL is required (e.g. postgres://visical:<pw>@visigrid-production-db:5432/visigrid_production?sslmode=disable&search_path=visical)" >&2
+  echo "DATABASE_URL is required (e.g. postgres://visical:<pw>@visical-db:5432/visical?sslmode=disable&search_path=visical)" >&2
   exit 1
 fi
 if [[ -z "${VISICAL_ENCRYPTION_KEY:-}" ]]; then
@@ -82,12 +91,13 @@ activate=$(cat <<'REMOTE'
   IFS= read -r -d "" VISICAL_TWILIO_FROM_NUMBER
   IFS= read -r -d "" VISICAL_MAIL_URL
   IFS= read -r -d "" VISICAL_MAIL_SECRET
+  IFS= read -r -d "" VISICAL_DISABLE_BACKGROUND_JOBS
   export DATABASE_URL VISICAL_ENCRYPTION_KEY VISICAL_PUBLIC_URL VISICAL_APP_URL VISICAL_ALT_APP_URLS \
     VISICAL_OIDC_ISSUER VISICAL_OIDC_CLIENT_ID VISICAL_OIDC_CLIENT_SECRET VISICAL_TRUSTED_AUTH VISICAL_TURNSTILE_SITE_KEY \
     VISICAL_EMAIL_FROM VISICAL_RESEND_API_KEY VISICAL_SES_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY \
     VISICAL_GOOGLE_CLIENT_ID VISICAL_GOOGLE_CLIENT_SECRET VISICAL_MICROSOFT_CLIENT_ID VISICAL_MICROSOFT_CLIENT_SECRET \
     VISICAL_TWILIO_ACCOUNT_SID VISICAL_TWILIO_AUTH_TOKEN VISICAL_TWILIO_FROM_NUMBER \
-    VISICAL_MAIL_URL VISICAL_MAIL_SECRET
+    VISICAL_MAIL_URL VISICAL_MAIL_SECRET VISICAL_DISABLE_BACKGROUND_JOBS
 
   exec 9>/run/lock/visical-api.lock; flock 9
   old=$(docker ps -aq --filter label=visical.service=api)
@@ -101,11 +111,14 @@ activate=$(cat <<'REMOTE'
     -e VISICAL_EMAIL_FROM -e VISICAL_RESEND_API_KEY -e VISICAL_SES_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
     -e VISICAL_GOOGLE_CLIENT_ID -e VISICAL_GOOGLE_CLIENT_SECRET -e VISICAL_MICROSOFT_CLIENT_ID -e VISICAL_MICROSOFT_CLIENT_SECRET \
     -e VISICAL_TWILIO_ACCOUNT_SID -e VISICAL_TWILIO_AUTH_TOKEN -e VISICAL_TWILIO_FROM_NUMBER \
-    -e VISICAL_MAIL_URL -e VISICAL_MAIL_SECRET \
+    -e VISICAL_MAIL_URL -e VISICAL_MAIL_SECRET -e VISICAL_DISABLE_BACKGROUND_JOBS \
     "$1" >/dev/null
 
-  if ! docker exec kamal-proxy kamal-proxy deploy visical-api --host="$2" --tls \
-    --target="$candidate:8080" --health-check-path=/up --deploy-timeout=60s; then
+  proxy_args=(visical-api --host="$2" --target="$candidate:8080" --health-check-path=/up --deploy-timeout=60s)
+  if [[ "$3" == "1" ]]; then
+    proxy_args+=(--tls)
+  fi
+  if ! docker exec kamal-proxy kamal-proxy deploy "${proxy_args[@]}"; then
     docker logs "$candidate" || true
     docker rm -f "$candidate" >/dev/null
     exit 1
@@ -115,7 +128,7 @@ activate=$(cat <<'REMOTE'
 REMOTE
 )
 
-echo "Activating visical-api for https://$API_HOST behind kamal-proxy..."
+echo "Activating visical-api for $API_HOST behind kamal-proxy (proxy_tls=$PROXY_TLS)..."
 printf "%s\0" \
   "$DATABASE_URL" \
   "$VISICAL_ENCRYPTION_KEY" \
@@ -141,8 +154,19 @@ printf "%s\0" \
   "${VISICAL_TWILIO_FROM_NUMBER:-}" \
   "${VISICAL_MAIL_URL:-}" \
   "${VISICAL_MAIL_SECRET:-}" \
-  | "${remote[@]}" "bash -c '$activate' _ $image $API_HOST"
+  "${VISICAL_DISABLE_BACKGROUND_JOBS:-}" \
+  | "${remote[@]}" "bash -c '$activate' _ $image $API_HOST $PROXY_TLS"
 
-echo "Checking https://$API_HOST/api/v1/health ..."
-curl -fsS --retry 5 --retry-delay 2 --retry-all-errors "https://$API_HOST/api/v1/health"
-echo ""
+if [[ "$SKIP_PUBLIC_HEALTHCHECK" == "1" ]]; then
+  echo "Checking $API_HOST/api/v1/health locally on $REMOTE_HOST..."
+  if [[ "$PROXY_TLS" == "1" ]]; then
+    "${remote[@]}" "curl -fsSk --resolve '$API_HOST:443:127.0.0.1' 'https://$API_HOST/api/v1/health'"
+  else
+    "${remote[@]}" "curl -fsS -H 'Host: $API_HOST' 'http://127.0.0.1/api/v1/health'"
+  fi
+  echo ""
+else
+  echo "Checking https://$API_HOST/api/v1/health ..."
+  curl -fsS --retry 5 --retry-delay 2 --retry-all-errors "https://$API_HOST/api/v1/health"
+  echo ""
+fi
