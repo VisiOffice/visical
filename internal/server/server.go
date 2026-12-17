@@ -26,18 +26,19 @@ import (
 )
 
 type Config struct {
-	PublicURL      string   // runtime site address for booking links, e.g. https://visical.app
-	AppURL         string   // host app origin for OAuth redirects, e.g. https://cal.visioffice.app (defaults to PublicURL)
-	AltAppURLs     []string // optional legacy/alternate app origins accepted during domain transitions (e.g. https://app.visical.app)
-	WebDir         string   // optional built SPA directory
-	Production     bool     // enforces https-only redirect URIs and Secure cookies
-	Calendar       *calendar.Service
-	Notify         *notify.Service
-	EncryptionBox  *crypto.Box
-	DefaultTwilio  notify.TwilioConfig
-	MailURL        string       // optional VisiMail base URL (VISICAL_MAIL_URL) for sending iTIP replies when answered in VisiCal
-	MailSecret     string       // optional shared Bearer secret for VisiMail reply hook (VISICAL_MAIL_SECRET)
-	MailHTTPClient *http.Client // optional HTTP client for VisiMail reply hook (tests)
+	PublicURL             string   // runtime site address for booking links, e.g. https://visical.app
+	AppURL                string   // host app origin for OAuth redirects, e.g. https://cal.visioffice.app (defaults to PublicURL)
+	AltAppURLs            []string // optional legacy/alternate app origins accepted during domain transitions (e.g. https://app.visical.app)
+	WebDir                string   // optional built SPA directory
+	Production            bool     // enforces https-only redirect URIs and Secure cookies
+	Calendar              *calendar.Service
+	Notify                *notify.Service
+	EncryptionBox         *crypto.Box
+	DefaultTwilio         notify.TwilioConfig
+	MailURL               string       // optional VisiMail base URL (VISICAL_MAIL_URL) for sending iTIP replies when answered in VisiCal
+	MailSecret            string       // optional shared Bearer secret for VisiMail reply hook (VISICAL_MAIL_SECRET)
+	MailHTTPClient        *http.Client // optional HTTP client for VisiMail reply hook (tests)
+	TrustedOAuthClientIDs []string     // pre-registered confidential OAuth client_ids that skip consent for calendar scopes (VISICAL_OAUTH_TRUSTED_CLIENTS)
 }
 
 type RegisteredRoute struct {

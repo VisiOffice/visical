@@ -97,6 +97,7 @@ func runServe(args []string) {
 	disableBackgroundJobs := fs.Bool("disable-background-jobs", os.Getenv("VISICAL_DISABLE_BACKGROUND_JOBS") == "1", "Disable periodic reminders, workflows, webhook retries, and calendar sync")
 	mailURL := fs.String("mail-url", os.Getenv("VISICAL_MAIL_URL"), "Optional VisiMail base URL for sending iTIP invite replies")
 	mailSecret := fs.String("mail-secret", os.Getenv("VISICAL_MAIL_SECRET"), "Shared secret for the VisiMail invite-reply hook (VisiMail's VMAIL_VISICAL_SECRET); the hook is off without it")
+	oauthTrustedClients := fs.String("oauth-trusted-clients", os.Getenv("VISICAL_OAUTH_TRUSTED_CLIENTS"), "Comma-separated confidential OAuth client_ids trusted as first-party suite apps (skip consent for calendar scopes)")
 	_ = fs.Parse(args)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -205,17 +206,27 @@ func runServe(args []string) {
 		}
 	}
 
+	var trustedOAuthClientIDs []string
+	if rawTrusted := strings.TrimSpace(*oauthTrustedClients); rawTrusted != "" {
+		for _, part := range strings.Split(rawTrusted, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				trustedOAuthClientIDs = append(trustedOAuthClientIDs, trimmed)
+			}
+		}
+	}
+
 	srv := server.New(st, eng, authMgr, server.Config{
-		PublicURL:     *publicURL,
-		AppURL:        authOrigin,
-		AltAppURLs:    altAppURLs,
-		WebDir:        *webDir,
-		Production:    *production,
-		Calendar:      calSvc,
-		Notify:        notifySvc,
-		EncryptionBox: box,
-		MailURL:       *mailURL,
-		MailSecret:    *mailSecret,
+		PublicURL:             *publicURL,
+		AppURL:                authOrigin,
+		AltAppURLs:            altAppURLs,
+		WebDir:                *webDir,
+		Production:            *production,
+		Calendar:              calSvc,
+		Notify:                notifySvc,
+		EncryptionBox:         box,
+		MailURL:               *mailURL,
+		MailSecret:            *mailSecret,
+		TrustedOAuthClientIDs: trustedOAuthClientIDs,
 		DefaultTwilio: notify.TwilioConfig{
 			AccountSID: os.Getenv("VISICAL_TWILIO_ACCOUNT_SID"),
 			AuthToken:  os.Getenv("VISICAL_TWILIO_AUTH_TOKEN"),
