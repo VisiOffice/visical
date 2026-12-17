@@ -95,15 +95,15 @@ Every `grant_type=refresh_token` call rotates the refresh token and returns a ne
 
 ## 5. OAuth Flow
 
-### 5.1 Registering a Client (Admin CLI)
+### 5.1 Registering a Confidential Client (Admin CLI)
 
-Dynamic client registration is disabled. Operators register clients with the VisiCal binary:
+Confidential OAuth clients (such as first-party suite apps) are registered with the VisiCal binary:
 
 ```bash
 visical oauth-client create \
   --name "Visi Mail" \
-  --redirect-uri "https://mail.visioffice.app/api/visical/oauth/callback" \
-  --redirect-uri "http://localhost:8080/api/visical/oauth/callback" \
+  --redirect-uri "https://mail.visioffice.app/api/apps/oauth/callback" \
+  --redirect-uri "http://localhost:8080/api/apps/oauth/callback" \
   --scopes "calendar:read calendar:write"
 ```
 
@@ -111,6 +111,7 @@ visical oauth-client create \
 - Redirect URIs are matched by **exact string equality** (no wildcards, no prefix matching).
 - The command prints `client_id` and `client_secret` **once**; store `client_secret` in VisiPass (or your secret manager).
 - Other commands: `visical oauth-client list` and `visical oauth-client revoke --client-id <vco_...>`.
+- **First-party trusted suite clients:** pass the client's `client_id` in `VISICAL_OAUTH_TRUSTED_CLIENTS` (comma-separated, `--oauth-trusted-clients`). Only **confidential** clients (`client_secret_basic` + PKCE `S256`) listed there skip the interactive consent card, and only for `profile:read`, `calendar:read`, and `calendar:write` (elevated scopes still require consent). The grant is still created per user and remains visible and revocable in Settings → Connected Apps.
 
 ### 5.2 Authorization Request
 
@@ -120,21 +121,26 @@ Redirect the user's browser to `authorization_endpoint`:
 GET /oauth/authorize
   ?response_type=code
   &client_id=vco_...
-  &redirect_uri=https%3A%2F%2Fmail.visioffice.app%2Fapi%2Fvisical%2Foauth%2Fcallback
+  &redirect_uri=https%3A%2F%2Fmail.visioffice.app%2Fapi%2Fapps%2Foauth%2Fcallback
   &scope=calendar%3Aread+calendar%3Awrite
   &state=<opaque-csrf-token>
   &code_challenge=<BASE64URL(SHA256(code_verifier))>
   &code_challenge_method=S256
+  [&prompt=none|consent]
 ```
 
 Behavior:
 1. If `client_id` is unknown/revoked or `redirect_uri` does not exactly match a registered URI (or uses `http://` in production), VisiCal renders a `400 Bad Request` error page directly and **never redirects** to `redirect_uri`.
-2. If `response_type`, `code_challenge`, `code_challenge_method` (`S256` only), or `scope` is invalid, VisiCal redirects to `redirect_uri` with `error`, `error_description`, `state`, and `iss`.
-3. If the browser is not signed into VisiCal, VisiCal redirects to VisiCal sign-in (`/?next=/oauth/authorize?...` in headless/local mode, or `/auth/login?return=/oauth/authorize?...` in OIDC redirect mode) and returns to `/oauth/authorize` after sign-in.
+2. If `response_type`, `code_challenge`, `code_challenge_method` (`S256` only), `prompt` (must be omitted, `none`, or `consent`), or `scope` is invalid, VisiCal redirects to `redirect_uri` with `error`, `error_description`, `state`, and `iss`.
+3. If the browser is not signed into VisiCal:
+   - Normally: redirects to VisiCal sign-in (`/?next=/oauth/authorize?...` in headless/local mode, or `/auth/login?return=/oauth/authorize?...` in OIDC redirect mode) and returns to `/oauth/authorize` after sign-in.
+   - With **`prompt=none`**: in suite `trusted` mode, if no suite SSO quick check has run yet in the cooldown window, VisiCal runs one silent `/auth/sso` round-trip so a browser already signed in on another suite app links silently without ever having visited VisiCal. If still signed out (or already checked), VisiCal redirects immediately to `redirect_uri` with `error=login_required`, `state`, and `iss` (never renders a sign-in page, never loops).
 4. **Consent:**
-   - First connection (or after revocation): shows the consent card.
-   - Re-authorizing the same client with the **same or fewer scopes**: skips the consent card and immediately redirects with a fresh code.
-   - Requesting **additional scopes** not yet granted: shows the consent card again.
+   - First connection (or after revocation): shows the consent card — unless the client is a configured confidential trusted suite client (`VISICAL_OAUTH_TRUSTED_CLIENTS`) requesting only `profile:read`, `calendar:read`, and/or `calendar:write`, in which case VisiCal creates the active grant and immediately redirects with a code.
+   - Re-authorizing the same client with the **same or fewer scopes**: skips the consent card and immediately redirects with a fresh code (unless `prompt=consent` is passed).
+   - Requesting **additional scopes** not yet granted (or elevated scopes on a trusted client): shows the consent card again.
+   - With **`prompt=none`**: if consent would be required, VisiCal never renders a consent page and immediately redirects to `redirect_uri` with `error=consent_required`, `state`, and `iss`.
+   - **Top-level navigation required:** `/oauth/authorize` sets `X-Frame-Options: DENY` and session cookies use `SameSite=Lax`, so silent `prompt=none` linking must use a top-level redirect rather than a hidden iframe.
 5. **Callback redirect (success):**
    ```text
    302 Found

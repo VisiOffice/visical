@@ -541,6 +541,63 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
+// trustedOAuthAutoConsentScopes is the maximum scope ceiling that a configured
+// first-party confidential OAuth client (TrustedOAuthClientIDs) may receive
+// without showing an interactive consent screen. Elevated scopes (bookings,
+// scheduling, automations/webhooks) always require explicit consent.
+var trustedOAuthAutoConsentScopes = map[string]bool{
+	store.OAuthScopeProfileRead:   true,
+	store.OAuthScopeCalendarRead:  true,
+	store.OAuthScopeCalendarWrite: true,
+}
+
+func (s *Server) isTrustedOAuthAutoConsent(cli *store.OAuthClient, scopes []string) bool {
+	if cli == nil || cli.IsPublic() || len(scopes) == 0 {
+		return false
+	}
+	trusted := false
+	for _, id := range s.cfg.TrustedOAuthClientIDs {
+		if strings.TrimSpace(id) == cli.ClientID {
+			trusted = true
+			break
+		}
+	}
+	if !trusted {
+		return false
+	}
+	for _, sc := range scopes {
+		if !trustedOAuthAutoConsentScopes[sc] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) upsertActiveOAuthGrant(r *http.Request, accountID, clientID string, scopes []string, canonicalScope string) (*store.OAuthGrant, error) {
+	now := s.nowFunc().Unix()
+	grant, gErr := s.store.GetActiveOAuthGrant(r.Context(), accountID, clientID)
+	if gErr == nil && grant != nil {
+		merged := mergeScopes(grant.Scopes, scopes)
+		if err := s.store.UpdateOAuthGrantScopes(r.Context(), grant.ID, merged, now); err != nil {
+			return nil, err
+		}
+		grant.Scopes = merged
+		grant.UpdatedAt = now
+		return grant, nil
+	}
+	grant = &store.OAuthGrant{
+		AccountID: accountID,
+		ClientID:  clientID,
+		Scopes:    canonicalScope,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.store.CreateOAuthGrant(r.Context(), grant); err != nil {
+		return nil, err
+	}
+	return grant, nil
+}
+
 // --- GET /oauth/authorize ---
 
 func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request) {
@@ -556,6 +613,7 @@ func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request)
 	state := q.Get("state")
 	codeChallenge := strings.TrimSpace(q.Get("code_challenge"))
 	codeChallengeMethod := strings.TrimSpace(q.Get("code_challenge_method"))
+	prompt := strings.TrimSpace(q.Get("prompt"))
 
 	// RFC 6749 §4.1.2.1: never redirect if client_id or redirect_uri is invalid.
 	if clientID == "" || redirectURI == "" {
@@ -585,6 +643,10 @@ func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request)
 		s.redirectOAuthError(w, r, redirectURI, state, "invalid_request", "code_challenge_method must be S256")
 		return
 	}
+	if prompt != "" && prompt != "none" && prompt != "consent" {
+		s.redirectOAuthError(w, r, redirectURI, state, "invalid_request", "unsupported prompt value (supported: none, consent)")
+		return
+	}
 	if scopeRaw == "" && cli.AllowedScopes != "" {
 		scopeRaw = defaultRequestedOAuthScopes(cli.AllowedScopes)
 	}
@@ -599,6 +661,17 @@ func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request)
 	p, err := s.auth.AuthenticateBrowser(r)
 	if err != nil {
 		returnTo := r.URL.RequestURI()
+		if prompt == "none" {
+			// In suite trusted mode, attempt one silent prompt=none SSO check against the
+			// suite issuer before reporting login_required so a browser signed in on another
+			// suite app can link without ever having opened VisiCal first.
+			if s.auth.Mode() == "trusted" && s.auth.SuiteIssuer() != "" && !s.auth.HasSSOChecked(r) {
+				http.Redirect(w, r, "/auth/sso?return="+url.QueryEscape(returnTo), http.StatusSeeOther)
+				return
+			}
+			s.redirectOAuthError(w, r, redirectURI, state, "login_required", "user is not signed in")
+			return
+		}
 		if s.auth.Mode() == "oidc" {
 			http.Redirect(w, r, "/auth/login?return="+url.QueryEscape(returnTo), http.StatusSeeOther)
 			return
@@ -607,15 +680,35 @@ func (s *Server) handleOAuthAuthorizeGet(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Skip consent when the user already has an active grant covering all requested scopes.
+	// Skip consent when the user already has an active grant covering all requested scopes,
+	// or when the client is a configured first-party confidential suite client requesting
+	// only calendar/profile scopes (unless prompt=consent explicitly asks for re-review).
 	existingGrant, gErr := s.store.GetActiveOAuthGrant(r.Context(), p.Account.ID, cli.ClientID)
-	if gErr == nil && existingGrant != nil && scopesSubset(scopes, existingGrant.Scopes) {
+	if prompt != "consent" && gErr == nil && existingGrant != nil && scopesSubset(scopes, existingGrant.Scopes) {
 		rawCode, err := s.issueOAuthAuthCode(r, cli.ClientID, p.Account.ID, existingGrant.ID, redirectURI, canonicalScope, codeChallenge)
 		if err != nil {
 			s.redirectOAuthError(w, r, redirectURI, state, "server_error", "could not issue authorization code")
 			return
 		}
 		s.redirectOAuthCode(w, r, redirectURI, rawCode, state)
+		return
+	}
+	if prompt != "consent" && s.isTrustedOAuthAutoConsent(cli, scopes) {
+		grant, err := s.upsertActiveOAuthGrant(r, p.Account.ID, cli.ClientID, scopes, canonicalScope)
+		if err != nil {
+			s.redirectOAuthError(w, r, redirectURI, state, "server_error", "could not create grant")
+			return
+		}
+		rawCode, err := s.issueOAuthAuthCode(r, cli.ClientID, p.Account.ID, grant.ID, redirectURI, canonicalScope, codeChallenge)
+		if err != nil {
+			s.redirectOAuthError(w, r, redirectURI, state, "server_error", "could not issue authorization code")
+			return
+		}
+		s.redirectOAuthCode(w, r, redirectURI, rawCode, state)
+		return
+	}
+	if prompt == "none" {
+		s.redirectOAuthError(w, r, redirectURI, state, "consent_required", "user consent is required")
 		return
 	}
 
@@ -826,26 +919,10 @@ func (s *Server) handleOAuthAuthorizePost(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	now := s.nowFunc().Unix()
-	grant, gErr := s.store.GetActiveOAuthGrant(r.Context(), p.Account.ID, cli.ClientID)
-	if gErr == nil && grant != nil {
-		merged := mergeScopes(grant.Scopes, scopes)
-		if err := s.store.UpdateOAuthGrantScopes(r.Context(), grant.ID, merged, now); err != nil {
-			s.redirectOAuthError(w, r, redirectURI, state, "server_error", "could not update grant")
-			return
-		}
-	} else {
-		grant = &store.OAuthGrant{
-			AccountID: p.Account.ID,
-			ClientID:  cli.ClientID,
-			Scopes:    canonicalScope,
-			CreatedAt: now,
-			UpdatedAt: now,
-		}
-		if err := s.store.CreateOAuthGrant(r.Context(), grant); err != nil {
-			s.redirectOAuthError(w, r, redirectURI, state, "server_error", "could not create grant")
-			return
-		}
+	grant, err := s.upsertActiveOAuthGrant(r, p.Account.ID, cli.ClientID, scopes, canonicalScope)
+	if err != nil {
+		s.redirectOAuthError(w, r, redirectURI, state, "server_error", "could not save grant")
+		return
 	}
 
 	rawCode, err := s.issueOAuthAuthCode(r, cli.ClientID, p.Account.ID, grant.ID, redirectURI, canonicalScope, codeChallenge)
