@@ -1062,6 +1062,24 @@
   transition: top 90ms ease, height 90ms ease;
 }
 
+/* Short drafts (e.g. 30 min at default zoom): title and time on one line */
+.vcal-ghost-event.compact {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+}
+
+.vcal-ghost-event.compact .vcal-ghost-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.vcal-ghost-event.compact .vcal-ghost-time {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .vcal-ghost-event.conflict {
   border-color: #f59e0b;
   background: color-mix(in srgb, #f59e0b 18%, var(--bg-surface));

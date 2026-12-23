@@ -1017,6 +1017,14 @@ export function CalendarWorkspace({
   const todayParts = useMemo(() => getZonedParts(nowSec, primaryTZ), [nowSec, primaryTZ]);
   const todayYMD = formatDayYMD(todayParts.year, todayParts.month, todayParts.day);
 
+  // Every address that is "you": the VisiCal account plus each connected calendar account.
+  const selfEmails = useMemo(() => {
+    const s = new Set<string>();
+    if (account.email) s.add(account.email.toLowerCase());
+    for (const c of connections) if (c.provider_email) s.add(c.provider_email.toLowerCase());
+    return s;
+  }, [account.email, connections]);
+
   // Recent contacts extracted from loaded events for attendee autocomplete & "with Alex" NLP resolution.
   const knownContacts = useMemo<NLPContact[]>(() => {
     const byEmail = new Map<string, NLPContact>();
@@ -3018,28 +3026,31 @@ export function CalendarWorkspace({
                           )}
 
                           {/* Live ghost block synced to docked NLP Event Composer */}
-                          {draft && draftPreview && !draft.allDay && draft.dateStr === ymd && (
-                            <div
-                              className={`vcal-ghost-event ${draftPreview.conflicts.length > 0 ? "conflict" : ""}`}
-                              style={{
-                                top: (draftPreview.startMin / 60) * hourHeight,
-                                height: Math.max(
-                                  24,
-                                  ((draftPreview.endMin - draftPreview.startMin) / 60) * hourHeight - 2,
-                                ),
-                                borderLeftColor: calById.get(draft.calendarId)?.color || "var(--accent)",
-                              }}
-                            >
-                              <div className="vcal-ghost-title">
-                                {draft.title.trim() || "(No title)"}
+                          {draft && draftPreview && !draft.allDay && draft.dateStr === ymd && (() => {
+                            const ghostHeight = Math.max(
+                              24,
+                              ((draftPreview.endMin - draftPreview.startMin) / 60) * hourHeight - 2,
+                            );
+                            const timeLabel = `${formatClock(draftPreview.startUTC, primaryTZ, hour12)} – ${formatClock(draftPreview.endUTC, primaryTZ, hour12)}${draftPreview.conflicts.length > 0 ? " · Conflict" : ""}`;
+                            // Same rule as saved events: below 34px there is room for one line only.
+                            const compact = ghostHeight < 34;
+                            return (
+                              <div
+                                className={`vcal-ghost-event ${compact ? "compact" : ""} ${draftPreview.conflicts.length > 0 ? "conflict" : ""}`}
+                                title={timeLabel}
+                                style={{
+                                  top: (draftPreview.startMin / 60) * hourHeight,
+                                  height: ghostHeight,
+                                  borderLeftColor: calById.get(draft.calendarId)?.color || "var(--accent)",
+                                }}
+                              >
+                                <div className="vcal-ghost-title">
+                                  {draft.title.trim() || "(No title)"}
+                                </div>
+                                <div className="vcal-ghost-time">{timeLabel}</div>
                               </div>
-                              <div className="vcal-ghost-time">
-                                {formatClock(draftPreview.startUTC, primaryTZ, hour12)} –{" "}
-                                {formatClock(draftPreview.endUTC, primaryTZ, hour12)}
-                                {draftPreview.conflicts.length > 0 ? " · Conflict" : ""}
-                              </div>
-                            </div>
-                          )}
+                            );
+                          })()}
 
                           {/* Drag-to-move ghost */}
                           {drag?.kind === "move" && drag.moved && drag.dayIndex === dayIdx && drag.event && (
@@ -3683,7 +3694,10 @@ export function CalendarWorkspace({
                   </div>
                 )}
 
-                {inspected.status !== "cancelled" && (
+                {/* RSVP only makes sense on someone else's invite, not on an event you organized. */}
+                {inspected.status !== "cancelled" &&
+                  !!inspected.organizer_email &&
+                  !selfEmails.has(inspected.organizer_email.toLowerCase()) && (
                   <div
                     style={{
                       display: "flex",
